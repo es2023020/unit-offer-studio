@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795293506059,
+      "tag": "0000_create_unit_offer_workspace",
+      "breakpoints": true
+    }
+  ]
+}
