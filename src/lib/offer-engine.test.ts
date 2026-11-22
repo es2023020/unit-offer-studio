@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildPaymentSchedule,
+  createOfferSnapshot,
+  validatePaymentPlan,
+  validateUnitForOffer,
+  type OfferUnit,
+  type PaymentPlan,
+} from "@/lib/offer-engine";
+
+function sampleUnit(overrides: Partial<OfferUnit> = {}): OfferUnit {
+  return {
+    id: "unit-1",
+    code: "A-07-03",
+    floor: "7",
+    unitNumber: "03",
+    area: 84,
+    bedrooms: 2,
+    finishing: "Turnkey",
+    deliveryPeriod: "Q4 2027",
+    status: "available",
+    listPrice: 1000,
+    garagePrice: 101,
+    priceValidUntil: "2026-12-31",
+    maintenancePercent: 5,
+    maintenanceBase: "list_plus_garage",
+    ...overrides,
+  };
+}
+
+function samplePlan(overrides: Partial<PaymentPlan> = {}): PaymentPlan {
+  return {
+    name: "Build and handover",
+    discountPercent: 0,
+    startDate: "2026-01-31",
+    monthsBetweenInstallments: 1,
+    scheduleRows: [
+      { label: "Reservation", percentage: 10, installments: 1, remainder: false, deliveryMilestone: false },
+      { label: "Handover", percentage: 20, installments: 1, remainder: false, deliveryMilestone: true },
+      { label: "Construction", percentage: null, installments: 2, remainder: true, deliveryMilestone: false },
+    ],
+    garageInstallments: 2,
+    validityStart: "2026-01-01",
+    validityEnd: "2026-12-31",
+    ...overrides,
+  };
+}
+
+describe("payment plan rules", () => {
+  it("requires fixed percentages to total 100% when there is no remainder row", () => {
+    const plan = samplePlan({
+      scheduleRows: [
+        { label: "Reservation", percentage: 40, installments: 1, remainder: false, deliveryMilestone: true },
+        { label: "Construction", percentage: 55, installments: 2, remainder: false, deliveryMilestone: false },
+      ],
+    });
+
+    expect(validatePaymentPlan(plan)).toContain("Payment percentages must total 100%.");
+  });
+
+  it("requires exactly one single-payment delivery milestone", () => {
+    const plan = samplePlan({
+      scheduleRows: [
+        { label: "Reservation", percentage: 10, installments: 1, remainder: false, deliveryMilestone: true },
+        { label: "Handover", percentage: 20, installments: 1, remainder: false, deliveryMilestone: true },
+        { label: "Construction", percentage: null, installments: 2, remainder: true, deliveryMilestone: false },
+      ],
+    });
+
+    expect(validatePaymentPlan(plan)).toContain("Exactly one payment row must mark delivery.");
+  });
+
+  it("splits the remainder, rounds payments up, and makes the totals exact", () => {
+    const result = buildPaymentSchedule(sampleUnit(), samplePlan());
+
+    expect(result.planPrice).toBe(1000);
+    expect(result.installments.map((item) => item.amount)).toEqual([100, 200, 350, 350]);
+    expect(result.installments.reduce((sum, item) => sum + item.amount, 0)).toBe(result.planPrice);
+    expect(result.installments.map((item) => item.garageAmount)).toEqual([51, 50, 0, 0]);
+    expect(result.installments.reduce((sum, item) => sum + item.garageAmount, 0)).toBe(101);
+  });
+
+  it("steps dates from the original start date, keeping month ends aligned", () => {
+    const result = buildPaymentSchedule(sampleUnit(), samplePlan());
+
+    expect(result.installments.map((item) => item.date)).toEqual([
+      "2026-01-31",
+      "2026-02-28",
+      "2026-03-31",
+      "2026-04-30",
+    ]);
+  });
+
+  it("calculates maintenance separately on the list price plus garage", () => {
+    const result = buildPaymentSchedule(sampleUnit(), samplePlan());
+
+    expect(result.maintenanceAmount).toBe(56);
+  });
+
+  it("rejects a unit whose price validity date has passed", () => {
+    expect(validateUnitForOffer(sampleUnit({ priceValidUntil: "2026-01-01" }), "2026-01-02"))
+      .toContain("This unit’s price has expired. Update the price before creating an offer.");
+  });
+
+  it("requires a master-plan pin before creating an offer", () => {
+    expect(() => createOfferSnapshot({
+      project: { name: "Northline", master_plan_path: "northline/master.png" },
+      unit: sampleUnit(),
+      building: { id: "building-1", code: "A", master_plan_x: null, master_plan_y: 50 },
+      buildingType: null,
+      includedBrochurePages: [],
+      plans: [],
+    })).toThrow("Set this building’s pin on the master plan before creating an offer.");
+  });
+
+  it("keeps an offer snapshot unchanged when the source project changes", () => {
+    const input = {
+      project: { name: "Northline", master_plan_path: "northline/master.png" },
+      unit: sampleUnit(),
+      building: { id: "building-1", code: "A", master_plan_x: 35, master_plan_y: 62 },
+      buildingType: null,
+      includedBrochurePages: [],
+      plans: [],
+    };
+    const snapshot = createOfferSnapshot(input);
+
+    input.project.name = "Renamed Northline";
+
+    expect(snapshot.project.name).toBe("Northline");
+  });
+});

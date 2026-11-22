@@ -203,11 +203,21 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
   };
 }
 
+export function validateUnitForOffer(unit: OfferUnit, offerDate: string): string[] {
+  const errors: string[] = [];
+  if (unit.status !== "available") errors.push("Only available units can be offered.");
+  if (unit.listPrice <= 0) errors.push("This unit needs a list price before an offer can be made.");
+  if (unit.priceValidUntil && unit.priceValidUntil < offerDate) {
+    errors.push("This unit’s price has expired. Update the price before creating an offer.");
+  }
+  return errors;
+}
+
 export function createOfferSnapshot(input: OfferSnapshotInput): OfferSnapshotInput {
   if (input.building.master_plan_x === null || input.building.master_plan_y === null) {
     throw new Error("Set this building’s pin on the master plan before creating an offer.");
   }
-  if (!input.project.master_plan_path) {
+  if (!input.project["master_plan_path"]) {
     throw new Error("Upload a master plan before creating an offer.");
   }
   return JSON.parse(JSON.stringify(input)) as OfferSnapshotInput;
