@@ -127,6 +127,6 @@ describe("payment plan rules", () => {
 
     input.project.name = "Renamed Northline";
 
-    expect(snapshot.project.name).toBe("Northline");
+    expect(snapshot.project["name"]).toBe("Northline");
   });
 });
