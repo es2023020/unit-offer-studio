@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthenticatedAppRouteRouteImport } from './routes/_authenticated/app/route'
 import { Route as AuthenticatedAppIndexRouteImport } from './routes/_authenticated/app/index'
+import { Route as AuthenticatedAppOffersRouteImport } from './routes/_authenticated/app/offers'
 import { Route as AuthenticatedAppPlansRouteImport } from './routes/_authenticated/app/plans'
 import { Route as AuthenticatedAppProjectsRouteImport } from './routes/_authenticated/app/projects'
 import { Route as AuthenticatedAppUnitsRouteImport } from './routes/_authenticated/app/units'
@@ -36,6 +37,11 @@ const AuthenticatedAppIndexRoute = AuthenticatedAppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthenticatedAppRouteRoute,
 } as any)
+const AuthenticatedAppOffersRoute = AuthenticatedAppOffersRouteImport.update({
+  id: '/offers',
+  path: '/offers',
+  getParentRoute: () => AuthenticatedAppRouteRoute,
+} as any)
 const AuthenticatedAppPlansRoute = AuthenticatedAppPlansRouteImport.update({
   id: '/plans',
   path: '/plans',
@@ -56,6 +62,7 @@ const AuthenticatedAppUnitsRoute = AuthenticatedAppUnitsRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/app': typeof AuthenticatedAppRouteRouteWithChildren
+  '/app/offers': typeof AuthenticatedAppOffersRoute
   '/app/plans': typeof AuthenticatedAppPlansRoute
   '/app/projects': typeof AuthenticatedAppProjectsRoute
   '/app/units': typeof AuthenticatedAppUnitsRoute
@@ -63,6 +70,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/app/offers': typeof AuthenticatedAppOffersRoute
   '/app/plans': typeof AuthenticatedAppPlansRoute
   '/app/projects': typeof AuthenticatedAppProjectsRoute
   '/app/units': typeof AuthenticatedAppUnitsRoute
@@ -73,6 +81,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/_authenticated/app': typeof AuthenticatedAppRouteRouteWithChildren
+  '/_authenticated/app/offers': typeof AuthenticatedAppOffersRoute
   '/_authenticated/app/plans': typeof AuthenticatedAppPlansRoute
   '/_authenticated/app/projects': typeof AuthenticatedAppProjectsRoute
   '/_authenticated/app/units': typeof AuthenticatedAppUnitsRoute
@@ -81,14 +90,22 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/app' | '/app/plans' | '/app/projects' | '/app/units' | '/app/'
+    | '/'
+    | '/app'
+    | '/app/offers'
+    | '/app/plans'
+    | '/app/projects'
+    | '/app/units'
+    | '/app/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/app/plans' | '/app/projects' | '/app/units' | '/app'
+  to:
+    '/' | '/app/offers' | '/app/plans' | '/app/projects' | '/app/units' | '/app'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/_authenticated/app'
+    | '/_authenticated/app/offers'
     | '/_authenticated/app/plans'
     | '/_authenticated/app/projects'
     | '/_authenticated/app/units'
@@ -130,6 +147,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAppIndexRouteImport
       parentRoute: typeof AuthenticatedAppRouteRoute
     }
+    '/_authenticated/app/offers': {
+      id: '/_authenticated/app/offers'
+      path: '/offers'
+      fullPath: '/app/offers'
+      preLoaderRoute: typeof AuthenticatedAppOffersRouteImport
+      parentRoute: typeof AuthenticatedAppRouteRoute
+    }
     '/_authenticated/app/plans': {
       id: '/_authenticated/app/plans'
       path: '/plans'
@@ -155,6 +179,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedAppRouteRouteChildren {
+  AuthenticatedAppOffersRoute: typeof AuthenticatedAppOffersRoute
   AuthenticatedAppPlansRoute: typeof AuthenticatedAppPlansRoute
   AuthenticatedAppProjectsRoute: typeof AuthenticatedAppProjectsRoute
   AuthenticatedAppUnitsRoute: typeof AuthenticatedAppUnitsRoute
@@ -162,6 +187,7 @@ interface AuthenticatedAppRouteRouteChildren {
 }
 
 const AuthenticatedAppRouteRouteChildren: AuthenticatedAppRouteRouteChildren = {
+  AuthenticatedAppOffersRoute: AuthenticatedAppOffersRoute,
   AuthenticatedAppPlansRoute: AuthenticatedAppPlansRoute,
   AuthenticatedAppProjectsRoute: AuthenticatedAppProjectsRoute,
   AuthenticatedAppUnitsRoute: AuthenticatedAppUnitsRoute,

@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Building2, FileImage, FilePlus2, MapPin, Plus, Upload } from "lucide-react";
@@ -281,6 +282,8 @@ function ProjectsPage() {
       </div>
     );
   }
+
+  if (!activeProject) return null;
 
   return (
     <div className="space-y-8">

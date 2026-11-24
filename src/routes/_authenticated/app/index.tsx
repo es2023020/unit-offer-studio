@@ -73,7 +73,7 @@ function DashboardPage() {
           {offers.length ? (
             <div className="divide-y divide-border border-y border-border">
               {offers.map((offer) => (
-                <Link className="flex flex-wrap items-center justify-between gap-3 py-4 transition-colors hover:bg-muted/50" key={offer.id} params={{ offerId: offer.id }} to="/app/offers/$offerId">
+                <Link className="flex flex-wrap items-center justify-between gap-3 py-4 transition-colors hover:bg-muted/50" key={offer.id} to="/app/offers">
                   <div>
                     <p className="font-medium">{offer.client_name}</p>
                     <p className="mt-1 text-sm text-muted-foreground">{formatDate(offer.created_at)}</p>

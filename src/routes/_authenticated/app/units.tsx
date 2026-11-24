@@ -1,4 +1,5 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import * as React from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { FileSpreadsheet, Plus, Search, Upload, Warehouse } from "lucide-react";
 

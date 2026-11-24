@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useState, type FormEvent } from "react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { CalendarClock, Plus, Trash2 } from "lucide-react";
