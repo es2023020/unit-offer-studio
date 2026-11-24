@@ -1,9 +1,14 @@
+export type PaymentTimingMode = "sequence" | "immediate" | "months_after_start" | "custom_date";
+
 export type PaymentScheduleRow = {
   label: string;
   percentage: number | null;
   installments: number;
   remainder: boolean;
   deliveryMilestone: boolean;
+  timingMode?: PaymentTimingMode;
+  offsetMonths?: number | null;
+  customDate?: string | null;
 };
 
 export type PaymentPlan = {
@@ -31,7 +36,7 @@ export type OfferUnit = {
   garagePrice: number;
   priceValidUntil: string | null;
   maintenancePercent: number;
-  maintenanceBase: "list_price" | "list_plus_garage";
+  maintenanceBase: "list_price" | "list_plus_garage" | "plan_price";
 };
 
 export type PaymentInstallment = {
@@ -74,7 +79,11 @@ export function validatePaymentPlan(plan: PaymentPlan): string[] {
   const deliveryCount = plan.scheduleRows.filter((row) => row.deliveryMilestone).length;
 
   if (!plan.name.trim()) errors.push("Enter a plan name.");
-  if (!Number.isFinite(plan.discountPercent) || plan.discountPercent < 0 || plan.discountPercent > 100) {
+  if (
+    !Number.isFinite(plan.discountPercent) ||
+    plan.discountPercent < 0 ||
+    plan.discountPercent > 100
+  ) {
     errors.push("The discount must be between 0% and 100%.");
   }
   if (!Number.isInteger(plan.monthsBetweenInstallments) || plan.monthsBetweenInstallments < 1) {
@@ -97,10 +106,14 @@ export function validatePaymentPlan(plan: PaymentPlan): string[] {
   if (remainderRows.length === 0 && Math.abs(fixedPercent - 100) > 0.0001) {
     errors.push("Payment percentages must total 100%.");
   }
-  if (fixedRows.some((row) => row.percentage === null || row.percentage < 0 || row.percentage > 100)) {
+  if (
+    fixedRows.some((row) => row.percentage === null || row.percentage < 0 || row.percentage > 100)
+  ) {
     errors.push("Each fixed payment row needs a percentage from 0% to 100%.");
   }
-  if (plan.scheduleRows.some((row) => !Number.isInteger(row.installments) || row.installments < 1)) {
+  if (
+    plan.scheduleRows.some((row) => !Number.isInteger(row.installments) || row.installments < 1)
+  ) {
     errors.push("Every payment row needs at least one installment.");
   }
   if (plan.scheduleRows.some((row) => row.remainder && row.percentage !== null)) {
@@ -110,6 +123,27 @@ export function validatePaymentPlan(plan: PaymentPlan): string[] {
   if (plan.scheduleRows.some((row) => row.deliveryMilestone && row.installments !== 1)) {
     errors.push("The delivery milestone must be a single installment.");
   }
+  if (
+    plan.scheduleRows.some(
+      (row) =>
+        row.timingMode === "months_after_start" &&
+        (row.offsetMonths === null ||
+          row.offsetMonths === undefined ||
+          !Number.isInteger(row.offsetMonths) ||
+          row.offsetMonths < 0),
+    )
+  ) {
+    errors.push("Month-offset payment rows need a non-negative whole number of months.");
+  }
+  if (
+    plan.scheduleRows.some(
+      (row) =>
+        row.timingMode === "custom_date" &&
+        (!row.customDate || Number.isNaN(Date.parse(`${row.customDate}T00:00:00Z`))),
+    )
+  ) {
+    errors.push("Custom-date payment rows need a valid target date.");
+  }
 
   return errors;
 }
@@ -118,7 +152,9 @@ function addMonthsFromStart(startDate: string, months: number): string {
   const source = new Date(`${startDate}T00:00:00.000Z`);
   const targetMonth = source.getUTCMonth() + months;
   const firstDay = new Date(Date.UTC(source.getUTCFullYear(), targetMonth, 1));
-  const lastDay = new Date(Date.UTC(firstDay.getUTCFullYear(), firstDay.getUTCMonth() + 1, 0)).getUTCDate();
+  const lastDay = new Date(
+    Date.UTC(firstDay.getUTCFullYear(), firstDay.getUTCMonth() + 1, 0),
+  ).getUTCDate();
   const day = Math.min(source.getUTCDate(), lastDay);
   return new Date(Date.UTC(firstDay.getUTCFullYear(), firstDay.getUTCMonth(), day))
     .toISOString()
@@ -146,28 +182,58 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
   const validationErrors = validatePaymentPlan(plan);
   if (validationErrors.length > 0) throw new Error(validationErrors.join(" "));
 
-  if (unit.listPrice <= 0) throw new Error("This unit needs a list price before an offer can be made.");
+  if (unit.listPrice <= 0)
+    throw new Error("This unit needs a list price before an offer can be made.");
   if (unit.status !== "available") throw new Error("Only available units can be offered.");
 
   const fixedPercent = plan.scheduleRows
     .filter((row) => !row.remainder)
     .reduce((total, row) => total + (row.percentage ?? 0), 0);
   const planPrice = roundMoney(unit.listPrice * (1 - plan.discountPercent / 100));
+
+  let sequenceStep = 0;
+  let hasImmediateAtStart = false;
   const rawInstallments = plan.scheduleRows.flatMap((row) => {
     const percentage = row.remainder ? 100 - fixedPercent : (row.percentage ?? 0);
-    return Array.from({ length: row.installments }, (_, index) => ({
-      label: row.installments > 1 ? `${row.label} ${index + 1}/${row.installments}` : row.label,
-      percentage: percentage / row.installments,
-      rawAmount: (planPrice * percentage) / row.installments / 100,
-      deliveryMilestone: row.deliveryMilestone,
-    }));
+    const mode: PaymentTimingMode = row.timingMode ?? "sequence";
+    return Array.from({ length: row.installments }, (_, index) => {
+      let date: string;
+      if (mode === "immediate") {
+        date = plan.startDate;
+        hasImmediateAtStart = true;
+      } else if (mode === "months_after_start") {
+        const baseOffset = row.offsetMonths ?? 0;
+        date = addMonthsFromStart(
+          plan.startDate,
+          baseOffset + index * plan.monthsBetweenInstallments,
+        );
+      } else if (mode === "custom_date" && row.customDate) {
+        date =
+          index === 0
+            ? row.customDate
+            : addMonthsFromStart(row.customDate, index * plan.monthsBetweenInstallments);
+      } else {
+        const effectiveStep = hasImmediateAtStart && sequenceStep === 0 ? 1 : sequenceStep;
+        date = addMonthsFromStart(plan.startDate, effectiveStep * plan.monthsBetweenInstallments);
+        sequenceStep = effectiveStep + 1;
+      }
+
+      return {
+        label: row.installments > 1 ? `${row.label} ${index + 1}/${row.installments}` : row.label,
+        date,
+        percentage: percentage / row.installments,
+        rawAmount: (planPrice * percentage) / row.installments / 100,
+        deliveryMilestone: row.deliveryMilestone,
+      };
+    });
   });
 
   let paid = 0;
   const principal = rawInstallments.map((installment, index) => {
-    const amount = index === rawInstallments.length - 1
-      ? roundMoney(planPrice - paid)
-      : Math.ceil(installment.rawAmount);
+    const amount =
+      index === rawInstallments.length - 1
+        ? roundMoney(planPrice - paid)
+        : Math.ceil(installment.rawAmount);
     if (amount < 0) {
       throw new Error("Rounding the earlier installments would exceed the plan price.");
     }
@@ -175,10 +241,16 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
     return amount;
   });
 
-  const garage = splitWholeCurrency(unit.garagePrice, Math.min(plan.garageInstallments, rawInstallments.length));
-  const maintenanceBase = unit.maintenanceBase === "list_price"
-    ? unit.listPrice
-    : unit.listPrice + unit.garagePrice;
+  const garage = splitWholeCurrency(
+    unit.garagePrice,
+    Math.min(plan.garageInstallments, rawInstallments.length),
+  );
+  const maintenanceBase =
+    unit.maintenanceBase === "list_price"
+      ? unit.listPrice
+      : unit.maintenanceBase === "plan_price"
+        ? planPrice
+        : unit.listPrice + unit.garagePrice;
   const maintenanceAmount = Math.ceil((maintenanceBase * unit.maintenancePercent) / 100);
 
   const installments = rawInstallments.map((installment, index) => {
@@ -186,7 +258,7 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
     return {
       number: index + 1,
       label: installment.label,
-      date: addMonthsFromStart(plan.startDate, index * plan.monthsBetweenInstallments),
+      date: installment.date,
       percentage: installment.percentage,
       amount: principal[index] ?? 0,
       garageAmount,

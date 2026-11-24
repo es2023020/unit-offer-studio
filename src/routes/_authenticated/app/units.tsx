@@ -1,20 +1,65 @@
 import * as React from "react";
-import { useMemo, useState, type FormEvent } from "react";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { FileSpreadsheet, Plus, Search, Upload, Warehouse } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Warehouse,
+  X,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { UploadDropzone } from "@/components/upload-dropzone";
+import { Textarea } from "@/components/ui/textarea";
 import { useCurrentRole } from "@/hooks/use-current-role";
-import { parseCsv } from "@/lib/csv";
-import { formatCurrency, type Building, type Project, type Unit } from "@/lib/app-data";
-import { supabase } from "@/integrations/supabase/client";
+import { objectsToCsvDocument, parseSpreadsheetFile } from "@/lib/csv";
+import {
+  formatCurrency,
+  formatDate,
+  signedAssetUrl,
+  uploadProjectAsset,
+  type Building,
+  type BuildingType,
+  type Unit,
+} from "@/lib/app-data";
+import { downloadInventoryPdf } from "@/lib/offer-pdf";
+import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
+import {
+  bulkUpdateUnits,
+  createUnits,
+  deleteUnit,
+  getWorkspaceSettings,
+  listBuildingTypes,
+  listBuildings,
+  listProjects,
+  listUnits,
+  updateUnit,
+} from "@/lib/workspace-store";
 
 const importFields = [
   { key: "code", label: "Unit code", required: true },
   { key: "building", label: "Building", required: true },
+  { key: "building_type", label: "Floor-plan type", required: false },
   { key: "floor", label: "Floor", required: false },
   { key: "unit_number", label: "Unit number", required: false },
   { key: "area", label: "Area", required: true },
@@ -26,88 +71,161 @@ const importFields = [
   { key: "garage_price", label: "Garage price", required: false },
   { key: "price_valid_until", label: "Price valid until", required: false },
   { key: "maintenance_percent", label: "Maintenance %", required: false },
+  { key: "maintenance_base", label: "Maintenance base", required: false },
 ] as const;
 
 type ImportField = (typeof importFields)[number]["key"];
 type ImportMapping = Record<ImportField, string>;
-type PreparedUnit = {
-  project_id: string;
-  building_id: string;
-  code: string;
-  floor: string;
-  unit_number: string;
-  area: number;
-  bedrooms: number;
-  finishing: string;
-  delivery_period: string;
-  status: string;
-  list_price: number;
-  garage_price: number;
-  price_valid_until: string | null;
-  maintenance_percent: number;
-  maintenance_base: "list_plus_garage";
-};
+type PreparedUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
+type SortKey = "code" | "area" | "list_price" | "status";
+type SortDir = "asc" | "desc";
 
 export const Route = createFileRoute("/_authenticated/app/units")({
+  validateSearch: (search: Record<string, unknown>): { projectId?: string } =>
+    typeof search["projectId"] === "string" ? { projectId: search["projectId"] } : {},
   head: () => ({
     meta: [
-      { title: "Units · Unit Offer" },
-      { name: "description", content: "Review availability, specifications, and current unit pricing." },
-      { property: "og:title", content: "Unit inventory · Unit Offer" },
-      { property: "og:description", content: "Review availability, specifications, and current unit pricing." },
+      { title: "Units · Unit Offer Studio" },
+      {
+        name: "description",
+        content: "Review availability, specifications, and current unit pricing.",
+      },
+      { property: "og:title", content: "Unit inventory · Unit Offer Studio" },
+      {
+        property: "og:description",
+        content: "Review availability, specifications, and current unit pricing.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => {
-    const [projectsResult, unitsResult, buildingsResult] = await Promise.all([
-      supabase.from("projects").select("id, name, currency").order("name"),
-      supabase.from("units").select("*").order("code"),
-      supabase.from("buildings").select("*").order("code"),
-    ]);
-    if (projectsResult.error) throw projectsResult.error;
-    if (unitsResult.error) throw unitsResult.error;
-    if (buildingsResult.error) throw buildingsResult.error;
-    return { projects: projectsResult.data, units: unitsResult.data, buildings: buildingsResult.data };
-  },
+  loader: async () => ({
+    projects: listProjects(),
+    units: listUnits(),
+    buildings: listBuildings(),
+    buildingTypes: listBuildingTypes(),
+  }),
   component: UnitsPage,
 });
 
 function UnitsPage() {
-  const { projects, units, buildings } = Route.useLoaderData();
+  const { projects, units, buildings, buildingTypes } = Route.useLoaderData();
+  const searchParams = Route.useSearch();
   const router = useRouter();
   const role = useCurrentRole();
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  const isAdmin = role === "admin";
+
+  const [projectId, setProjectId] = useState(searchParams.projectId ?? projects[0]?.id ?? "");
   const [search, setSearch] = useState("");
+  const [buildingFilter, setBuildingFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [sortKey, setSortKey] = useState<SortKey>("code");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkStatus, setBulkStatus] = useState<Unit["status"] | "keep">("keep");
+  const [bulkPricePercent, setBulkPricePercent] = useState("");
   const [formOpen, setFormOpen] = useState(false);
+  const [editingUnit, setEditingUnit] = useState<Unit | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvName, setCsvName] = useState("");
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<ImportMapping>(() => emptyMapping());
+  const [newFloorPlanPath, setNewFloorPlanPath] = useState<string | null>(null);
+  const [editFloorPlanPath, setEditFloorPlanPath] = useState<string | null>(null);
+  const [aiImportText, setAiImportText] = useState("");
+  const [aiImportBusy, setAiImportBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const project = projects.find((item) => item.id === projectId) ?? projects[0] ?? null;
-  const projectUnits = units.filter((unit) => unit.project_id === project?.id);
-  const projectBuildings = buildings.filter((building) => building.project_id === project?.id);
-  const importCheck = useMemo(
-    () => validateRows(rows, headers, mapping, project?.id ?? "", projectBuildings, projectUnits),
-    [rows, headers, mapping, project?.id, projectBuildings, projectUnits],
-  );
-  const visibleUnits = projectUnits.filter((unit) => {
-    const query = search.trim().toLowerCase();
-    return (!query || unit.code.toLowerCase().includes(query) || unit.floor.toLowerCase().includes(query))
-      && (statusFilter === "all" || unit.status === statusFilter);
-  });
 
-  function handleCsv(file: File | undefined) {
+  useEffect(() => {
+    if (searchParams.projectId) {
+      setProjectId(searchParams.projectId);
+    }
+  }, [searchParams.projectId]);
+
+  const project = projects.find((item) => item.id === projectId) ?? projects[0] ?? null;
+  const projectUnits = useMemo(
+    () => units.filter((unit) => unit.project_id === project?.id),
+    [units, project?.id],
+  );
+  const projectBuildings = useMemo(
+    () => buildings.filter((building) => building.project_id === project?.id),
+    [buildings, project?.id],
+  );
+  const projectBuildingTypes = useMemo(
+    () => buildingTypes.filter((item) => item.project_id === project?.id),
+    [buildingTypes, project?.id],
+  );
+
+  const importCheck = useMemo(
+    () =>
+      validateRows(
+        rows,
+        headers,
+        mapping,
+        project?.id ?? "",
+        projectBuildings,
+        projectBuildingTypes,
+        projectUnits,
+      ),
+    [rows, headers, mapping, project?.id, projectBuildings, projectBuildingTypes, projectUnits],
+  );
+
+  const visibleUnits = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const filtered = projectUnits.filter((unit) => {
+      const matchesSearch =
+        !query ||
+        unit.code.toLowerCase().includes(query) ||
+        unit.floor.toLowerCase().includes(query) ||
+        unit.finishing.toLowerCase().includes(query) ||
+        unit.unit_number.toLowerCase().includes(query);
+      const matchesBuilding = buildingFilter === "all" || unit.building_id === buildingFilter;
+      const matchesStatus = statusFilter === "all" || unit.status === statusFilter;
+      return matchesSearch && matchesBuilding && matchesStatus;
+    });
+    const statusOrder: Record<Unit["status"], number> = {
+      available: 0,
+      reserved: 1,
+      sold: 2,
+    };
+    const factor = sortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sortKey === "area") return (a.area - b.area) * factor;
+      if (sortKey === "list_price") return (a.list_price - b.list_price) * factor;
+      if (sortKey === "status") return (statusOrder[a.status] - statusOrder[b.status]) * factor;
+      return (
+        a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: "base" }) * factor
+      );
+    });
+  }, [projectUnits, search, buildingFilter, statusFilter, sortKey, sortDir]);
+
+  function toggleSort(nextKey: SortKey) {
+    if (sortKey === nextKey) {
+      setSortDir((current) => (current === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(nextKey);
+      setSortDir("asc");
+    }
+  }
+
+  const availableUnits = projectUnits.filter((u) => u.status === "available");
+  const reservedCount = projectUnits.filter((u) => u.status === "reserved").length;
+  const soldCount = projectUnits.filter((u) => u.status === "sold").length;
+  const availableValue = availableUnits.reduce((sum, u) => sum + u.list_price, 0);
+
+  async function handleSpreadsheet(file: File | undefined) {
     if (!file) return;
     setError("");
-    void file.text().then((text) => {
-      const parsed = parseCsv(text);
+    setNotice("");
+    try {
+      const parsed = await parseSpreadsheetFile(file);
       if (!parsed.headers.length || !parsed.rows.length) {
-        setError("That file does not contain a header row and unit data.");
+        setError("That availability sheet does not contain a header row and unit data.");
         return;
       }
       setCsvName(file.name);
@@ -115,92 +233,567 @@ function UnitsPage() {
       setRows(parsed.rows);
       setMapping(suggestMapping(parsed.headers));
       setCsvOpen(true);
-    }).catch(() => setError("The CSV file could not be read."));
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The spreadsheet file could not be read. Upload a CSV or Excel (.xlsx) workbook.",
+      );
+    }
   }
 
-  async function createUnit(event: FormEvent<HTMLFormElement>) {
+  function downloadTemplate() {
+    const firstBuildingCode = projectBuildings[0]?.code ?? "A";
+    const firstTypeName = projectBuildingTypes[0]?.name ?? "";
+    const csvContent = [
+      "code,building,building_type,floor,unit_number,area,bedrooms,finishing,delivery_period,status,list_price,garage_price,price_valid_until,maintenance_percent,maintenance_base",
+      `${firstBuildingCode}-09-01,${firstBuildingCode},${escapeCsvCell(firstTypeName)},9,01,96,2,Turnkey,Q4 2027,available,285000,18000,2027-12-31,5,list_plus_garage`,
+    ].join("\n");
+    triggerCsvDownload(
+      `${(project?.name || "unit-template").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-template.csv`,
+      csvContent,
+    );
+  }
+
+  function exportInventoryCsv() {
+    if (!project) return;
+    const buildingCodeById = new Map(projectBuildings.map((b) => [b.id, b.code]));
+    const typeNameById = new Map(projectBuildingTypes.map((t) => [t.id, t.name]));
+    const headerRow =
+      "code,building,building_type,floor,unit_number,area,bedrooms,finishing,delivery_period,status,list_price,garage_price,price_valid_until,maintenance_percent,maintenance_base";
+    const dataRows = visibleUnits.map((unit) =>
+      [
+        escapeCsvCell(unit.code),
+        escapeCsvCell(buildingCodeById.get(unit.building_id) ?? ""),
+        escapeCsvCell(unit.building_type_id ? (typeNameById.get(unit.building_type_id) ?? "") : ""),
+        escapeCsvCell(unit.floor),
+        escapeCsvCell(unit.unit_number),
+        unit.area,
+        unit.bedrooms,
+        escapeCsvCell(unit.finishing),
+        escapeCsvCell(unit.delivery_period),
+        unit.status,
+        unit.list_price,
+        unit.garage_price,
+        unit.price_valid_until ?? "",
+        unit.maintenance_percent,
+        unit.maintenance_base,
+      ].join(","),
+    );
+    triggerCsvDownload(
+      `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-units.csv`,
+      [headerRow, ...dataRows].join("\n"),
+    );
+    setNotice(
+      `Exported ${visibleUnits.length} unit${visibleUnits.length === 1 ? "" : "s"} to CSV.`,
+    );
+  async function handleExportInventoryPdf() {
+    if (!project) return;
+    setError("");
+    setNotice("");
+    setPdfBusy(true);
+    try {
+      const logoSrc = project.logo_path ? await signedAssetUrl(project.logo_path) : null;
+      const filename = await downloadInventoryPdf(
+        project,
+        visibleUnits,
+        projectBuildings,
+        projectBuildingTypes,
+        logoSrc,
+      );
+      setNotice(`Downloaded ${filename}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not export inventory PDF.");
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
+  async function uploadUnitFloorPlanFile(file: File | undefined, mode: "new" | "edit") {
+    if (!project || !file) return;
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+    if (!isPdf && !isImage) {
+      setError("Upload an image or PDF file for the unit floor plan.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      let assetFile = file;
+      if (isPdf) {
+        const { renderPdfPages } = await import("@/lib/pdf-pages");
+        const [firstPage] = await renderPdfPages(file, { maxPages: 1, scale: 2 });
+        if (!firstPage) throw new Error("No readable page found in that PDF.");
+        assetFile = new File([firstPage], `${file.name.replace(/\.pdf$/i, "")}.png`, {
+          type: "image/png",
+        });
+      }
+      const path = await uploadProjectAsset(project.id, "unit-floor-plans", assetFile);
+      if (mode === "new") setNewFloorPlanPath(path);
+      else setEditFloorPlanPath(path);
+      setNotice("Unit custom floor plan attached.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not attach unit floor plan.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAiExtractUnits(options: { file?: File; text?: string }) {
+    if (!project) return;
+    setError("");
+    setNotice("");
+    setAiImportBusy(true);
+    try {
+      const settings = getWorkspaceSettings();
+      let documentText = options.text?.trim() ?? "";
+      let imageDataUrls: string[] = [];
+
+      if (options.file) {
+        const file = options.file;
+        const lowerName = file.name.toLowerCase();
+        const isPdf = file.type === "application/pdf" || lowerName.endsWith(".pdf");
+        const isSpreadsheet =
+          lowerName.endsWith(".csv") ||
+          lowerName.endsWith(".tsv") ||
+          lowerName.endsWith(".xlsx") ||
+          lowerName.endsWith(".json");
+
+        if (isSpreadsheet) {
+          await handleSpreadsheet(file);
+          return;
+        }
+        if (isPdf) {
+          const { extractPdfContent } = await import("@/lib/pdf-pages");
+          const extracted = await extractPdfContent(file, {
+            maxTextPages: 10,
+            maxImagePages: 3,
+            scale: 1.25,
+          });
+          documentText = extracted.text;
+          imageDataUrls = extracted.imageDataUrls;
+        } else if (file.type.startsWith("image/")) {
+          imageDataUrls = [await fileToBoundedDataUrl(file, 1600)];
+        } else {
+          documentText = await file.text();
+        }
+      }
+
+      if (!documentText && !imageDataUrls.length) {
+        throw new Error("Upload a price-sheet PDF/image or paste unit rows first.");
+      }
+
+      const response = await runOpenRouterTask({
+        task: "extract_units",
+        ...(settings.aiModel ? { model: settings.aiModel } : {}),
+        ...(documentText ? { documentText } : {}),
+        ...(imageDataUrls.length ? { imageDataUrls } : {}),
+        context: {
+          projectName: project.name,
+          currency: project.currency,
+          buildings: projectBuildings.map((b) => b.code),
+          buildingTypes: projectBuildingTypes.map((t) => t.name),
+        },
+      });
+      if (response.task !== "extract_units" || !response.data.length) {
+        throw new Error("AI could not find structured unit rows in that source.");
+      }
+
+      const csvDoc = objectsToCsvDocument(response.data as Array<Record<string, unknown>>);
+      setCsvName(options.file ? `AI: ${options.file.name}` : "AI Extracted Price Sheet");
+      setHeaders(csvDoc.headers);
+      setRows(csvDoc.rows);
+      setMapping(suggestMapping(csvDoc.headers));
+      setCsvOpen(true);
+      setNotice(
+        `AI extracted ${csvDoc.rows.length} unit row${csvDoc.rows.length === 1 ? "" : "s"}. Review column mapping below before importing.`,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "AI extraction failed.");
+    } finally {
+      setAiImportBusy(false);
+    }
+  }
+
+  async function saveNewUnit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!project) return;
     setError("");
+    setNotice("");
     setBusy(true);
-    const form = new FormData(event.currentTarget);
-    const { error: insertError } = await supabase.from("units").insert({
-      project_id: project.id,
-      building_id: String(form.get("building_id") ?? ""),
-      code: String(form.get("code") ?? "").trim(),
-      floor: String(form.get("floor") ?? "").trim(),
-      unit_number: String(form.get("unit_number") ?? "").trim(),
-      area: Number(form.get("area")),
-      bedrooms: Number(form.get("bedrooms") ?? 0),
-      finishing: String(form.get("finishing") ?? "").trim(),
-      delivery_period: String(form.get("delivery_period") ?? "").trim(),
-      status: String(form.get("status") ?? "available"),
-      list_price: Number(form.get("list_price")),
-      garage_price: Number(form.get("garage_price") ?? 0),
-      price_valid_until: String(form.get("price_valid_until") ?? "") || null,
-      maintenance_percent: Number(form.get("maintenance_percent") ?? 0),
-      maintenance_base: "list_plus_garage",
-    });
-    setBusy(false);
-    if (insertError) setError(insertError.message);
-    else {
+    try {
+      const form = new FormData(event.currentTarget);
+      const buildingId = String(form.get("building_id") ?? projectBuildings[0]?.id ?? "");
+      if (!buildingId) {
+        throw new Error("Select a building before saving the unit.");
+      }
+      const code = String(form.get("code") ?? "").trim();
+      const area = Number(form.get("area"));
+      const listPrice = Number(form.get("list_price"));
+      if (
+        !code ||
+        !Number.isFinite(area) ||
+        area <= 0 ||
+        !Number.isFinite(listPrice) ||
+        listPrice <= 0
+      ) {
+        throw new Error("Unit code, positive area, and positive list price are required.");
+      }
+      const rawTypeOverride = String(form.get("building_type_id") ?? "__building_default");
+      const created = createUnits([
+        {
+          project_id: project.id,
+          building_id: buildingId,
+          building_type_id: rawTypeOverride === "__building_default" ? null : rawTypeOverride,
+          ...(newFloorPlanPath ? { floor_plan_path: newFloorPlanPath } : {}),
+          code,
+          floor: String(form.get("floor") ?? "").trim(),
+          unit_number: String(form.get("unit_number") ?? "").trim(),
+          area,
+          bedrooms: Math.max(0, Number(form.get("bedrooms") ?? 0)),
+          finishing: String(form.get("finishing") ?? "").trim(),
+          delivery_period: String(form.get("delivery_period") ?? "").trim(),
+          status: parseUnitStatus(String(form.get("status") ?? "available")),
+          list_price: listPrice,
+          garage_price: Math.max(0, Number(form.get("garage_price") ?? 0)),
+          price_valid_until: String(form.get("price_valid_until") ?? "") || null,
+          maintenance_percent: Math.max(0, Number(form.get("maintenance_percent") ?? 0)),
+          maintenance_base: parseMaintenanceBase(
+            String(form.get("maintenance_base") ?? "list_plus_garage"),
+          ),
+        },
+      ]);
+      setNewFloorPlanPath(null);
       setFormOpen(false);
+      setNotice(`Added unit ${created[0]?.code ?? code}.`);
       await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save unit.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEditedUnit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingUnit) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const form = new FormData(event.currentTarget);
+      const code = String(form.get("code") ?? "").trim();
+      const area = Number(form.get("area"));
+      const listPrice = Number(form.get("list_price"));
+      if (
+        !code ||
+        !Number.isFinite(area) ||
+        area <= 0 ||
+        !Number.isFinite(listPrice) ||
+        listPrice <= 0
+      ) {
+        throw new Error("Unit code, positive area, and positive list price are required.");
+      }
+      const rawTypeOverride = String(form.get("building_type_id") ?? "__building_default");
+      updateUnit(editingUnit.id, {
+        building_id: String(form.get("building_id") ?? editingUnit.building_id),
+        building_type_id: rawTypeOverride === "__building_default" ? null : rawTypeOverride,
+        floor_plan_path: editFloorPlanPath,
+        code,
+        floor: String(form.get("floor") ?? "").trim(),
+        unit_number: String(form.get("unit_number") ?? "").trim(),
+        area,
+        bedrooms: Math.max(0, Number(form.get("bedrooms") ?? 0)),
+        finishing: String(form.get("finishing") ?? "").trim(),
+        delivery_period: String(form.get("delivery_period") ?? "").trim(),
+        status: parseUnitStatus(String(form.get("status") ?? editingUnit.status)),
+        list_price: listPrice,
+        garage_price: Math.max(0, Number(form.get("garage_price") ?? 0)),
+        price_valid_until: String(form.get("price_valid_until") ?? "") || null,
+        maintenance_percent: Math.max(0, Number(form.get("maintenance_percent") ?? 0)),
+        maintenance_base: parseMaintenanceBase(
+          String(form.get("maintenance_base") ?? editingUnit.maintenance_base),
+        ),
+      });
+      setEditingUnit(null);
+      setEditFloorPlanPath(null);
+      setNotice(`Updated unit ${code}.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update unit.");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function importUnits() {
     if (!project || !importCheck.ready.length) return;
     setError("");
+    setNotice("");
     setBusy(true);
-    const { error: insertError } = await supabase.from("units").insert(importCheck.ready);
-    setBusy(false);
-    if (insertError) setError(insertError.message);
-    else {
+    try {
+      const inserted = createUnits(importCheck.ready);
       setCsvOpen(false);
       setCsvName("");
       setHeaders([]);
       setRows([]);
+      setNotice(`Imported ${inserted.length} unit${inserted.length === 1 ? "" : "s"}.`);
       await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not import units.");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function changeUnitStatus(unit: Unit, status: string) {
-    const { error: updateError } = await supabase.from("units").update({ status }).eq("id", unit.id);
-    if (updateError) setError(updateError.message);
-    else await router.invalidate();
+    setError("");
+    setNotice("");
+    try {
+      updateUnit(unit.id, { status: parseUnitStatus(status) });
+      setNotice(`Updated ${unit.code} availability to ${status}.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update unit status.");
+    }
+  }
+
+  async function confirmRemoveUnit(unit: Unit) {
+    setError("");
+    setNotice("");
+    try {
+      deleteUnit(unit.id);
+      setConfirmDeleteId(null);
+      setSelectedIds((curr) => curr.filter((id) => id !== unit.id));
+      if (editingUnit?.id === unit.id) setEditingUnit(null);
+      setNotice(`Removed unit ${unit.code}.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not delete unit.");
+    }
+  }
+
+  async function applyBulkActions() {
+    if (!selectedIds.length) return;
+    const pct = bulkPricePercent.trim() ? Number(bulkPricePercent) : 0;
+    if (bulkPricePercent.trim() && (!Number.isFinite(pct) || pct <= -100 || pct > 500)) {
+      setError("Enter a valid percentage adjustment between -99% and +500%.");
+      return;
+    }
+    if (bulkStatus === "keep" && pct === 0) {
+      setError("Choose a new availability status or enter a list price percentage change.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    const count = bulkUpdateUnits(selectedIds, {
+      ...(bulkStatus !== "keep" ? { status: bulkStatus } : {}),
+      ...(pct !== 0 ? { priceAdjustmentPercent: pct } : {}),
+    });
+    setSelectedIds([]);
+    setBulkStatus("keep");
+    setBulkPricePercent("");
+    setNotice(`Updated ${count} selected unit${count === 1 ? "" : "s"}.`);
+    await router.invalidate();
+  }
+
+  const allVisibleSelected =
+    visibleUnits.length > 0 && visibleUnits.every((unit) => selectedIds.includes(unit.id));
+
+  function toggleSelectAllVisible(checked: boolean) {
+    if (checked) {
+      setSelectedIds(visibleUnits.map((u) => u.id));
+    } else {
+      const visibleSet = new Set(visibleUnits.map((u) => u.id));
+      setSelectedIds((curr) => curr.filter((id) => !visibleSet.has(id)));
+    }
+  }
+
+  function toggleUnitSelection(id: string) {
+    setSelectedIds((curr) =>
+      curr.includes(id) ? curr.filter((item) => item !== id) : [...curr, id],
+    );
   }
 
   if (!projects.length) {
-    return <div className="border-y border-border py-16 text-center"><Warehouse aria-hidden="true" className="mx-auto size-8 text-muted-foreground" /><h1 className="mt-4 font-display text-4xl">Units</h1><p className="mt-2 text-sm text-muted-foreground">Add a project before entering units.</p></div>;
+    return (
+      <div className="border-y border-border py-16 text-center">
+        <Warehouse aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
+        <h1 className="mt-4 font-display text-4xl">Units</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Add a project before entering units.</p>
+        <Button asChild className="mt-6 whitespace-nowrap" variant="outline">
+          <Link to="/app/projects">Open projects</Link>
+        </Button>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><p className="text-sm font-medium text-primary">Inventory</p><h1 className="mt-2 font-display text-4xl sm:text-5xl">Units</h1><p className="mt-3 text-sm text-muted-foreground">Availability and prices used to prepare new offers.</p></div>
-        <div className="flex flex-wrap gap-2">
-          {role === "admin" ? (
+        <div>
+          <p className="text-sm font-medium text-primary">Inventory</p>
+          <h1 className="mt-2 font-display text-4xl sm:text-5xl">Units</h1>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Manage availability, specifications, and verified unit pricing for client proposals.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {projectUnits.length > 0 ? (
             <>
-              <Button onClick={() => setCsvOpen(!csvOpen)} type="button" variant="outline"><FileSpreadsheet aria-hidden="true" /> Import CSV</Button>
-              <Button onClick={() => setFormOpen(!formOpen)} type="button"><Plus aria-hidden="true" /> Add unit</Button>
+              <Button
+                className="whitespace-nowrap"
+                disabled={pdfBusy}
+                onClick={() => void handleExportInventoryPdf()}
+                type="button"
+                variant="outline"
+              >
+                <Download aria-hidden="true" /> {pdfBusy ? "Exporting PDF…" : "Export PDF"}
+              </Button>
+              <Button
+                className="whitespace-nowrap"
+                onClick={exportInventoryCsv}
+                type="button"
+                variant="outline"
+              >
+                <Download aria-hidden="true" /> Export CSV
+              </Button>
+            </>
+          ) : null}
+          {isAdmin ? (
+            <>
+              <Button
+                className="whitespace-nowrap"
+                onClick={() => {
+                  setCsvOpen((open) => !open);
+                  setFormOpen(false);
+                }}
+                type="button"
+                variant="outline"
+              >
+                <FileSpreadsheet aria-hidden="true" /> Import Sheet / AI PDF
+              </Button>
+              <Button
+                className="whitespace-nowrap"
+                onClick={() => {
+                  setFormOpen((open) => !open);
+                  setCsvOpen(false);
+                  setEditingUnit(null);
+                  setNewFloorPlanPath(null);
+                }}
+                type="button"
+              >
+                <Plus aria-hidden="true" /> Add unit
+              </Button>
             </>
           ) : null}
         </div>
       </div>
 
-      {error ? <p className="border-l-2 border-destructive px-3 py-2 text-sm text-destructive" role="alert">{error}</p> : null}
-      <div className="flex flex-wrap items-center gap-3">
-        <Select onValueChange={setProjectId} value={project?.id ?? ""}>
-          <SelectTrigger aria-label="Choose project" className="w-full sm:w-64"><SelectValue /></SelectTrigger>
-          <SelectContent>{projects.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
-        </Select>
-        <div className="relative min-w-[200px] flex-1 sm:max-w-sm">
-          <Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input aria-label="Search units" className="pl-9" onChange={(event) => setSearch(event.target.value)} placeholder="Search unit or floor" value={search} />
+      {error ? (
+        <div
+          className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+          role="alert"
+        >
+          {error}
         </div>
+      ) : null}
+      {notice ? (
+        <div
+          className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground"
+          role="status"
+        >
+          {notice}
+        </div>
+      ) : null}
+
+      {project ? (
+        <section
+          aria-label="Project unit summary"
+          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        >
+          <SummaryCell
+            detail={project.name}
+            icon={<Warehouse aria-hidden="true" className="size-4" />}
+            label="Total units"
+            value={projectUnits.length.toLocaleString()}
+          />
+          <SummaryCell
+            detail={formatCurrency(availableValue, project.currency)}
+            icon={<CheckCircle2 aria-hidden="true" className="size-4" />}
+            label="Available"
+            value={availableUnits.length.toLocaleString()}
+          />
+          <SummaryCell
+            detail="Pending contract"
+            icon={<Clock aria-hidden="true" className="size-4" />}
+            label="Reserved"
+            value={reservedCount.toLocaleString()}
+          />
+          <SummaryCell
+            detail="Closed inventory"
+            icon={<Building2 aria-hidden="true" className="size-4" />}
+            label="Sold"
+            value={soldCount.toLocaleString()}
+          />
+        </section>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-card p-3.5 shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
+        <Select
+          onValueChange={(value) => {
+            setProjectId(value);
+            setBuildingFilter("all");
+            setEditingUnit(null);
+            setSelectedIds([]);
+          }}
+          value={project?.id ?? ""}
+        >
+          <SelectTrigger aria-label="Choose project" className="w-full sm:w-64">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {projects.map((item) => (
+              <SelectItem key={item.id} value={item.id}>
+                {item.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <div className="relative min-w-[200px] flex-1 sm:max-w-sm">
+          <Search
+            aria-hidden="true"
+            className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            aria-label="Search units"
+            className="pl-9"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search unit code, floor, finishing"
+            value={search}
+          />
+        </div>
+
+        <Select onValueChange={setBuildingFilter} value={buildingFilter}>
+          <SelectTrigger aria-label="Filter by building" className="w-40">
+            <SelectValue placeholder="All buildings" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All buildings</SelectItem>
+            {projectBuildings.map((bldg) => (
+              <SelectItem key={bldg.id} value={bldg.id}>
+                Building {bldg.code}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
         <Select onValueChange={setStatusFilter} value={statusFilter}>
-          <SelectTrigger aria-label="Filter by availability" className="w-40"><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label="Filter by availability" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All availability</SelectItem>
             <SelectItem value="available">Available</SelectItem>
@@ -208,100 +801,868 @@ function UnitsPage() {
             <SelectItem value="sold">Sold</SelectItem>
           </SelectContent>
         </Select>
+
+        {search || buildingFilter !== "all" || statusFilter !== "all" ? (
+          <Button
+            className="h-9 text-xs whitespace-nowrap"
+            onClick={() => {
+              setSearch("");
+              setBuildingFilter("all");
+              setStatusFilter("all");
+            }}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Clear filters
+          </Button>
+        ) : null}
       </div>
 
-      {formOpen && role === "admin" ? (
-        <form className="grid gap-3 border border-border bg-card p-5 sm:grid-cols-3 xl:grid-cols-4" onSubmit={(event) => void createUnit(event)}>
-          <div className="sm:col-span-3 xl:col-span-4"><h2 className="font-semibold">Add unit</h2><p className="mt-1 text-sm text-muted-foreground">Enter the fields agents use to prepare a client offer.</p></div>
-          <Field label="Unit code"><Input name="code" placeholder="A-07-03" required /></Field>
-          <Field label="Building"><Select name="building_id"><SelectTrigger aria-label="Building"><SelectValue placeholder="Choose building" /></SelectTrigger><SelectContent>{projectBuildings.map((building) => <SelectItem key={building.id} value={building.id}>{building.code}</SelectItem>)}</SelectContent></Select></Field>
-          <Field label="Floor"><Input name="floor" placeholder="7" /></Field>
-          <Field label="Unit number"><Input name="unit_number" placeholder="03" /></Field>
-          <Field label="Area (m²)"><Input min="0" name="area" required step="0.01" type="number" /></Field>
-          <Field label="Bedrooms"><Input min="0" name="bedrooms" type="number" /></Field>
-          <Field label="Finishing"><Input name="finishing" placeholder="Turnkey" /></Field>
-          <Field label="Delivery period"><Input name="delivery_period" placeholder="Q4 2027" /></Field>
-          <Field label="Availability"><Select defaultValue="available" name="status"><SelectTrigger aria-label="Availability"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="available">Available</SelectItem><SelectItem value="reserved">Reserved</SelectItem><SelectItem value="sold">Sold</SelectItem></SelectContent></Select></Field>
-          <Field label="List price"><Input min="0" name="list_price" required step="0.01" type="number" /></Field>
-          <Field label="Garage price"><Input defaultValue="0" min="0" name="garage_price" step="0.01" type="number" /></Field>
-          <Field label="Price valid through"><Input name="price_valid_until" type="date" /></Field>
-          <Field label="Maintenance (%)"><Input defaultValue="0" min="0" name="maintenance_percent" step="0.001" type="number" /></Field>
-          <div className="flex justify-end gap-2 sm:col-span-3 xl:col-span-4"><Button onClick={() => setFormOpen(false)} type="button" variant="outline">Cancel</Button><Button disabled={busy || !projectBuildings.length} type="submit">{busy ? "Saving…" : "Save unit"}</Button></div>
-          {!projectBuildings.length ? <p className="text-sm text-destructive sm:col-span-3 xl:col-span-4">Add a building in project setup first.</p> : null}
+      {formOpen && isAdmin ? (
+        <form
+          className="grid gap-4 rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:grid-cols-3 sm:p-6 xl:grid-cols-4"
+          onSubmit={(event) => void saveNewUnit(event)}
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-border/80 pb-4 sm:col-span-3 xl:col-span-4">
+            <div>
+              <h2 className="text-base font-semibold">Add unit</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Enter the specifications and pricing agents use to prepare offers.
+              </p>
+            </div>
+            <Button onClick={() => setFormOpen(false)} size="icon" type="button" variant="ghost">
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+          <Field label="Unit code">
+            <Input autoFocus name="code" placeholder="A-09-01" required />
+          </Field>
+          <Field label="Building">
+            <Select defaultValue={projectBuildings[0]?.id} name="building_id">
+              <SelectTrigger aria-label="Building">
+                <SelectValue placeholder="Choose building" />
+              </SelectTrigger>
+              <SelectContent>
+                {projectBuildings.map((building) => (
+                  <SelectItem key={building.id} value={building.id}>
+                    Building {building.code}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Floor">
+            <Input name="floor" placeholder="9" />
+          </Field>
+          <Field label="Unit number">
+            <Input name="unit_number" placeholder="01" />
+          </Field>
+          <Field label="Area (m²)">
+            <Input min="1" name="area" placeholder="84" required step="0.01" type="number" />
+          </Field>
+          <Field label="Bedrooms">
+            <Input defaultValue="2" min="0" name="bedrooms" type="number" />
+          </Field>
+          <Field label="Finishing">
+            <Input defaultValue="Turnkey" name="finishing" placeholder="Turnkey" />
+          </Field>
+          <Field label="Delivery period">
+            <Input defaultValue="Q4 2027" name="delivery_period" placeholder="Q4 2027" />
+          </Field>
+          <Field label="Availability">
+            <Select defaultValue="available" name="status">
+              <SelectTrigger aria-label="Availability">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="available">Available</SelectItem>
+                <SelectItem value="reserved">Reserved</SelectItem>
+                <SelectItem value="sold">Sold</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="List price">
+            <Input
+              min="1"
+              name="list_price"
+              placeholder="250000"
+              required
+              step="0.01"
+              type="number"
+            />
+          </Field>
+          <Field label="Garage price">
+            <Input defaultValue="0" min="0" name="garage_price" step="0.01" type="number" />
+          </Field>
+          <Field label="Price valid through">
+            <Input name="price_valid_until" type="date" />
+          </Field>
+          <Field label="Maintenance (%)">
+            <Input defaultValue="5" min="0" name="maintenance_percent" step="0.001" type="number" />
+          </Field>
+          <Field label="Floor-plan type">
+            <Select defaultValue="__building_default" name="building_type_id">
+              <SelectTrigger aria-label="Floor-plan type override">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__building_default">Inherit from building</SelectItem>
+                {projectBuildingTypes.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Maintenance base">
+            <Select defaultValue="list_plus_garage" name="maintenance_base">
+              <SelectTrigger aria-label="Maintenance base">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="list_plus_garage">List price + garage</SelectItem>
+                <SelectItem value="list_price">List price only</SelectItem>
+                <SelectItem value="plan_price">Discounted unit price</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <div className="space-y-2 sm:col-span-3 xl:col-span-4">
+            <Label>Custom unit floor plan (optional)</Label>
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/80 bg-muted/20 p-3">
+              <label className="cursor-pointer">
+                <input
+                  accept="image/*,application/pdf"
+                  className="sr-only"
+                  disabled={busy}
+                  onChange={(event) => {
+                    void uploadUnitFloorPlanFile(event.target.files?.[0], "new");
+                    event.target.value = "";
+                  }}
+                  type="file"
+                />
+                <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted">
+                  Upload image or PDF
+                </span>
+              </label>
+              <span className="text-xs text-muted-foreground">
+                {newFloorPlanPath
+                  ? "Custom unit floor plan attached (overrides building type drawing)."
+                  : "Leave blank to inherit the floor-plan type drawing."}
+              </span>
+              {newFloorPlanPath ? (
+                <Button
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setNewFloorPlanPath(null)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 sm:col-span-3 xl:col-span-4">
+            <Button onClick={() => setFormOpen(false)} type="button" variant="outline">
+              Cancel
+            </Button>
+            <Button disabled={busy || !projectBuildings.length} type="submit">
+              {busy ? "Saving…" : "Save unit"}
+            </Button>
+          </div>
+          {!projectBuildings.length ? (
+            <p className="text-sm text-destructive sm:col-span-3 xl:col-span-4">
+              Add at least one building in Projects before creating units.
+            </p>
+          ) : null}
         </form>
       ) : null}
 
-      {csvOpen && role === "admin" ? (
-        <section className="space-y-5 border border-border bg-card p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h2 className="font-semibold">Import availability</h2><p className="mt-1 text-sm text-muted-foreground">Choose a CSV file, map its columns, then review the rows before saving.</p></div>
-            <label className="cursor-pointer">
-              <input accept=".csv,text/csv" className="sr-only" onChange={(event) => handleCsv(event.target.files?.[0])} type="file" />
-              <span className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-sm font-medium hover:bg-muted"><Upload aria-hidden="true" className="size-4" /> Choose CSV</span>
-            </label>
+      {editingUnit && isAdmin ? (
+        <form
+          className="grid gap-4 rounded-xl border border-primary/40 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:grid-cols-3 sm:p-6 xl:grid-cols-4"
+          key={editingUnit.id}
+          onSubmit={(event) => void saveEditedUnit(event)}
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-border/80 pb-4 sm:col-span-3 xl:col-span-4">
+            <div>
+              <h2 className="text-base font-semibold">Edit unit · {editingUnit.code}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Changes apply to future offers; previously saved offers preserve their original
+                snapshot.
+              </p>
+            </div>
+            <Button onClick={() => setEditingUnit(null)} size="icon" type="button" variant="ghost">
+              <X aria-hidden="true" />
+            </Button>
           </div>
-          {csvName ? <p className="text-sm font-medium">{csvName} · {rows.length} rows</p> : null}
+          <Field label="Unit code">
+            <Input defaultValue={editingUnit.code} name="code" required />
+          </Field>
+          <Field label="Building">
+            <Select defaultValue={editingUnit.building_id} name="building_id">
+              <SelectTrigger aria-label="Edit building">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {projectBuildings.map((building) => (
+                  <SelectItem key={building.id} value={building.id}>
+                    Building {building.code}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Floor">
+            <Input defaultValue={editingUnit.floor} name="floor" />
+          </Field>
+          <Field label="Unit number">
+            <Input defaultValue={editingUnit.unit_number} name="unit_number" />
+          </Field>
+          <Field label="Area (m²)">
+            <Input
+              defaultValue={editingUnit.area}
+              min="1"
+              name="area"
+              required
+              step="0.01"
+              type="number"
+            />
+          </Field>
+          <Field label="Bedrooms">
+            <Input defaultValue={editingUnit.bedrooms} min="0" name="bedrooms" type="number" />
+          </Field>
+          <Field label="Finishing">
+            <Input defaultValue={editingUnit.finishing} name="finishing" />
+          </Field>
+          <Field label="Delivery period">
+            <Input defaultValue={editingUnit.delivery_period} name="delivery_period" />
+          </Field>
+          <Field label="Availability">
+            <Select defaultValue={editingUnit.status} name="status">
+              <SelectTrigger aria-label="Edit availability">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="available">Available</SelectItem>
+                <SelectItem value="reserved">Reserved</SelectItem>
+                <SelectItem value="sold">Sold</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="List price">
+            <Input
+              defaultValue={editingUnit.list_price}
+              min="1"
+              name="list_price"
+              required
+              step="0.01"
+              type="number"
+            />
+          </Field>
+          <Field label="Garage price">
+            <Input
+              defaultValue={editingUnit.garage_price}
+              min="0"
+              name="garage_price"
+              step="0.01"
+              type="number"
+            />
+          </Field>
+          <Field label="Price valid through">
+            <Input
+              defaultValue={editingUnit.price_valid_until ?? ""}
+              name="price_valid_until"
+              type="date"
+            />
+          </Field>
+          <Field label="Maintenance (%)">
+            <Input
+              defaultValue={editingUnit.maintenance_percent}
+              min="0"
+              name="maintenance_percent"
+              step="0.001"
+              type="number"
+            />
+          </Field>
+          <Field label="Floor-plan type">
+            <Select
+              defaultValue={editingUnit.building_type_id ?? "__building_default"}
+              name="building_type_id"
+            >
+              <SelectTrigger aria-label="Edit floor-plan type">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__building_default">Inherit from building</SelectItem>
+                {projectBuildingTypes.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Maintenance base">
+            <Select defaultValue={editingUnit.maintenance_base} name="maintenance_base">
+              <SelectTrigger aria-label="Edit maintenance base">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="list_plus_garage">List price + garage</SelectItem>
+                <SelectItem value="list_price">List price only</SelectItem>
+                <SelectItem value="plan_price">Discounted unit price</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <div className="space-y-2 sm:col-span-3 xl:col-span-4">
+            <Label>Custom unit floor plan (optional)</Label>
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/80 bg-muted/20 p-3">
+              <label className="cursor-pointer">
+                <input
+                  accept="image/*,application/pdf"
+                  className="sr-only"
+                  disabled={busy}
+                  onChange={(event) => {
+                    void uploadUnitFloorPlanFile(event.target.files?.[0], "edit");
+                    event.target.value = "";
+                  }}
+                  type="file"
+                />
+                <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted">
+                  Upload image or PDF
+                </span>
+              </label>
+              <span className="text-xs text-muted-foreground">
+                {editFloorPlanPath
+                  ? "Custom floor plan active for this unit."
+                  : "Inheriting floor plan from building/type."}
+              </span>
+              {editFloorPlanPath ? (
+                <Button
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setEditFloorPlanPath(null)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  Clear custom plan
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 sm:col-span-3 xl:col-span-4">
+            <Button onClick={() => setEditingUnit(null)} type="button" variant="outline">
+              Cancel
+            </Button>
+            <Button disabled={busy} type="submit">
+              {busy ? "Saving…" : "Update unit"}
+            </Button>
+          </div>
+        </form>
+      ) : null}
+
+      {csvOpen && isAdmin ? (
+        <section className="space-y-5 rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/80 pb-4">
+            <div>
+              <h2 className="text-base font-semibold">Import availability sheet</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Drop a spreadsheet (.xlsx, .csv, .tsv, .json) or use OpenRouter AI to extract unit
+                tables from a PDF price list, photo, or pasted sheet.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={downloadTemplate} size="sm" type="button" variant="outline">
+                <Download aria-hidden="true" /> Download template
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <UploadDropzone
+              accept=".csv,.tsv,.xlsx,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              disabled={busy || aiImportBusy}
+              hint="Supports Excel (.xlsx), CSV, TSV, and JSON arrays"
+              onFiles={(files) => void handleSpreadsheet(files[0])}
+              title="Drop availability spreadsheet here"
+            />
+            <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                  <Sparkles aria-hidden="true" className="size-4 text-primary" /> AI Price-Sheet
+                  Extractor
+                </p>
+                <label className="cursor-pointer">
+                  <input
+                    accept="application/pdf,image/*,text/plain,.txt"
+                    className="sr-only"
+                    disabled={aiImportBusy || busy}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) void handleAiExtractUnits({ file });
+                      event.target.value = "";
+                    }}
+                    type="file"
+                  />
+                  <span className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                    {aiImportBusy ? "Extracting…" : "Upload PDF / Image"}
+                  </span>
+                </label>
+              </div>
+              <Textarea
+                className="min-h-16 bg-card text-xs"
+                onChange={(event) => setAiImportText(event.target.value)}
+                placeholder="Or paste raw unit rows from an email, WhatsApp list, or PDF table..."
+                value={aiImportText}
+              />
+              <div className="flex justify-end">
+                <Button
+                  className="h-8 text-xs whitespace-nowrap"
+                  disabled={aiImportBusy || !aiImportText.trim()}
+                  onClick={() => void handleAiExtractUnits({ text: aiImportText })}
+                  size="sm"
+                  type="button"
+                >
+                  <Sparkles aria-hidden="true" className="size-3.5" />
+                  {aiImportBusy ? "Parsing units…" : "Extract Units with AI"}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {csvName ? (
+            <p className="text-sm font-medium tabular-nums">
+              {csvName} · {rows.length} rows
+            </p>
+          ) : null}
           {headers.length ? (
             <>
               <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-4">
                 {importFields.map((field) => (
                   <div className="space-y-1.5" key={field.key}>
-                    <Label>{field.label}{field.required ? " *" : ""}</Label>
-                    <Select onValueChange={(value) => setMapping((current) => ({ ...current, [field.key]: value === "__none" ? "" : value }))} value={mapping[field.key] || "__none"}>
-                      <SelectTrigger aria-label={`Map ${field.label}`} className="h-9 text-xs"><SelectValue /></SelectTrigger>
-                      <SelectContent><SelectItem value="__none">Not mapped</SelectItem>{headers.map((header) => <SelectItem key={header} value={header}>{header}</SelectItem>)}</SelectContent>
+                    <Label>
+                      {field.label}
+                      {field.required ? " *" : ""}
+                    </Label>
+                    <Select
+                      onValueChange={(value) =>
+                        setMapping((current) => ({
+                          ...current,
+                          [field.key]: value === "__none" ? "" : value,
+                        }))
+                      }
+                      value={mapping[field.key] || "__none"}
+                    >
+                      <SelectTrigger aria-label={`Map ${field.label}`} className="h-9 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none">Not mapped</SelectItem>
+                        {headers.map((header) => (
+                          <SelectItem key={header} value={header}>
+                            {header}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
                     </Select>
                   </div>
                 ))}
               </div>
-              <div className="flex flex-wrap gap-4 border-y border-border py-3 text-sm">
-                <span><strong>{importCheck.ready.length}</strong> ready</span>
-                <span className={importCheck.issues.length ? "text-destructive" : "text-muted-foreground"}><strong>{importCheck.issues.length}</strong> need attention</span>
+              <div className="flex flex-wrap gap-5 border-y border-border py-3 text-sm tabular-nums">
+                <span>
+                  <strong>{importCheck.ready.length}</strong> ready to import
+                </span>
+                <span
+                  className={
+                    importCheck.issues.length ? "text-destructive" : "text-muted-foreground"
+                  }
+                >
+                  <strong>{importCheck.issues.length}</strong> need attention
+                </span>
               </div>
               {importCheck.issues.length ? (
-                <ul className="max-h-32 space-y-1 overflow-y-auto text-sm text-destructive">
-                  {importCheck.issues.slice(0, 12).map((issue) => <li key={issue}>Row {issue.split(":")[0]}: {issue.slice(issue.indexOf(":") + 2)}</li>)}
-                  {importCheck.issues.length > 12 ? <li>And {importCheck.issues.length - 12} more rows need attention.</li> : null}
+                <ul className="max-h-36 space-y-1 overflow-y-auto text-sm text-destructive">
+                  {importCheck.issues.slice(0, 12).map((issue) => (
+                    <li key={issue}>
+                      Row {issue.split(":")[0]}: {issue.slice(issue.indexOf(":") + 2)}
+                    </li>
+                  ))}
+                  {importCheck.issues.length > 12 ? (
+                    <li>And {importCheck.issues.length - 12} more rows need attention.</li>
+                  ) : null}
                 </ul>
               ) : null}
-              <div className="flex justify-end gap-2"><Button onClick={() => setCsvOpen(false)} type="button" variant="outline">Cancel</Button><Button disabled={busy || !importCheck.ready.length} onClick={() => void importUnits()} type="button">{busy ? "Importing…" : `Import ${importCheck.ready.length} units`}</Button></div>
+              <div className="flex justify-end gap-2">
+                <Button onClick={() => setCsvOpen(false)} type="button" variant="outline">
+                  Cancel
+                </Button>
+                <Button
+                  disabled={busy || !importCheck.ready.length}
+                  onClick={() => void importUnits()}
+                  type="button"
+                >
+                  {busy ? "Importing…" : `Import ${importCheck.ready.length} units`}
+                </Button>
+              </div>
             </>
           ) : null}
         </section>
       ) : null}
 
+      {isAdmin && selectedIds.length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/5 px-4 py-3 text-sm">
+          <div className="flex items-center gap-3">
+            <span className="font-semibold tabular-nums">
+              {selectedIds.length} unit{selectedIds.length === 1 ? "" : "s"} selected
+            </span>
+            <Button
+              className="h-7 px-2 text-xs"
+              onClick={() => setSelectedIds([])}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Clear selection
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              onValueChange={(value) => setBulkStatus(value as Unit["status"] | "keep")}
+              value={bulkStatus}
+            >
+              <SelectTrigger
+                aria-label="Bulk availability action"
+                className="h-8 w-44 bg-card text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="keep">Keep availability</SelectItem>
+                <SelectItem value="available">Mark available</SelectItem>
+                <SelectItem value="reserved">Mark reserved</SelectItem>
+                <SelectItem value="sold">Mark sold</SelectItem>
+              </SelectContent>
+            </Select>
+            <Input
+              aria-label="Bulk list price adjustment percent"
+              className="h-8 w-36 bg-card text-xs tabular-nums"
+              onChange={(event) => setBulkPricePercent(event.target.value)}
+              placeholder="Price % (e.g. +5)"
+              step="0.5"
+              type="number"
+              value={bulkPricePercent}
+            />
+            <Button
+              className="h-8 whitespace-nowrap"
+              onClick={() => void applyBulkActions()}
+              size="sm"
+              type="button"
+            >
+              Apply to {selectedIds.length}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {project ? (
-        <div className="overflow-x-auto border-y border-border">
-          <table className="w-full min-w-[850px] text-left text-sm">
-            <thead className="border-b border-border bg-muted text-xs uppercase text-muted-foreground"><tr><th className="px-3 py-3 font-medium">Unit</th><th className="px-3 py-3 font-medium">Building</th><th className="px-3 py-3 font-medium">Specs</th><th className="px-3 py-3 font-medium">List price</th><th className="px-3 py-3 font-medium">Valid through</th><th className="px-3 py-3 font-medium">Availability</th></tr></thead>
-            <tbody className="divide-y divide-border">
+        <div className="overflow-x-auto rounded-xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
+          <table className="w-full min-w-[960px] text-left text-sm">
+            <thead className="border-b border-border/80 bg-muted/50 text-xs font-medium text-muted-foreground">
+              <tr>
+                {isAdmin ? (
+                  <th className="w-10 px-4 py-3">
+                    <input
+                      aria-label="Select all visible units"
+                      checked={allVisibleSelected}
+                      onChange={(event) => toggleSelectAllVisible(event.target.checked)}
+                      type="checkbox"
+                    />
+                  </th>
+                ) : null}
+                <th className="px-4 py-3">
+                  <SortableHeader
+                    active={sortKey === "code"}
+                    dir={sortDir}
+                    label="Unit"
+                    onClick={() => toggleSort("code")}
+                  />
+                </th>
+                <th className="px-4 py-3">Building</th>
+                <th className="px-4 py-3">
+                  <SortableHeader
+                    active={sortKey === "area"}
+                    dir={sortDir}
+                    label="Specifications (m²)"
+                    onClick={() => toggleSort("area")}
+                  />
+                </th>
+                <th className="px-4 py-3">
+                  <SortableHeader
+                    active={sortKey === "list_price"}
+                    dir={sortDir}
+                    label="List price"
+                    onClick={() => toggleSort("list_price")}
+                  />
+                </th>
+                <th className="px-4 py-3">Garage</th>
+                <th className="px-4 py-3">Valid through</th>
+                <th className="px-4 py-3">
+                  <SortableHeader
+                    active={sortKey === "status"}
+                    dir={sortDir}
+                    label="Availability"
+                    onClick={() => toggleSort("status")}
+                  />
+                </th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/80">
               {visibleUnits.map((unit) => {
                 const building = projectBuildings.find((item) => item.id === unit.building_id);
+                const effectiveTypeId = unit.building_type_id ?? building?.building_type_id ?? null;
+                const effectiveType = projectBuildingTypes.find(
+                  (item) => item.id === effectiveTypeId,
+                );
+                const confirming = confirmDeleteId === unit.id;
+                const selected = selectedIds.includes(unit.id);
                 return (
-                  <tr className="bg-card" key={unit.id}>
-                    <td className="px-3 py-3.5 font-semibold">{unit.code}<span className="mt-1 block text-xs font-normal text-muted-foreground">Floor {unit.floor || "—"} · {unit.unit_number || "—"}</span></td>
-                    <td className="px-3 py-3.5">{building?.code ?? "—"}</td>
-                    <td className="px-3 py-3.5">{unit.area} m² · {unit.bedrooms} bd</td>
-                    <td className="px-3 py-3.5 font-medium tabular-nums">{formatCurrency(unit.list_price, project.currency)}</td>
-                    <td className="px-3 py-3.5 text-muted-foreground">{unit.price_valid_until ?? "No expiry set"}</td>
-                    <td className="px-3 py-3.5">
-                      {role === "admin" ? (
-                        <Select onValueChange={(value) => void changeUnitStatus(unit, value)} value={unit.status}>
-                          <SelectTrigger aria-label={`Availability for ${unit.code}`} className={`h-8 w-32 border-0 text-xs capitalize ${statusColor(unit.status)}`}><SelectValue /></SelectTrigger>
-                          <SelectContent><SelectItem value="available">Available</SelectItem><SelectItem value="reserved">Reserved</SelectItem><SelectItem value="sold">Sold</SelectItem></SelectContent>
+                  <tr
+                    className={`transition-colors hover:bg-muted/30 ${selected ? "bg-primary/5" : ""}`}
+                    key={unit.id}
+                  >
+                    {isAdmin ? (
+                      <td className="px-4 py-3.5">
+                        <input
+                          aria-label={`Select unit ${unit.code}`}
+                          checked={selected}
+                          onChange={() => toggleUnitSelection(unit.id)}
+                          type="checkbox"
+                        />
+                      </td>
+                    ) : null}
+                    <td className="px-4 py-3.5 font-semibold">
+                      {unit.code}
+                      <span className="mt-0.5 block text-xs font-normal text-muted-foreground tabular-nums">
+                        Floor {unit.floor || "—"} · Door {unit.unit_number || "—"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <span>{building ? `Building ${building.code}` : "—"}</span>
+                      {effectiveType ? (
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {effectiveType.name}
+                          {unit.building_type_id ? " (unit plan)" : ""}
+                        </span>
+                      ) : null}
+                      {unit.floor_plan_path ? (
+                        <span className="mt-0.5 block text-[11px] font-medium text-primary">
+                          Custom floor drawing
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-4 py-3.5 tabular-nums">
+                      <span>
+                        {unit.area} m² · {unit.bedrooms} bd
+                      </span>
+                      {unit.finishing || unit.delivery_period ? (
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {[unit.finishing, unit.delivery_period].filter(Boolean).join(" · ")}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="px-4 py-3.5 font-medium tabular-nums">
+                      {formatCurrency(unit.list_price, project.currency)}
+                    </td>
+                    <td className="px-4 py-3.5 text-muted-foreground tabular-nums">
+                      {unit.garage_price > 0
+                        ? formatCurrency(unit.garage_price, project.currency)
+                        : "—"}
+                    </td>
+                    <td className="px-4 py-3.5 text-muted-foreground tabular-nums">
+                      {unit.price_valid_until ? formatDate(unit.price_valid_until) : "No expiry"}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      {isAdmin ? (
+                        <Select
+                          onValueChange={(value) => void changeUnitStatus(unit, value)}
+                          value={unit.status}
+                        >
+                          <SelectTrigger
+                            aria-label={`Availability for ${unit.code}`}
+                            className="h-8 w-32 text-xs capitalize"
+                          >
+                            <span className="flex items-center gap-2">
+                              <span
+                                className={`size-2 rounded-full ${statusDotClass(unit.status)}`}
+                              />
+                              <SelectValue />
+                            </span>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="available">Available</SelectItem>
+                            <SelectItem value="reserved">Reserved</SelectItem>
+                            <SelectItem value="sold">Sold</SelectItem>
+                          </SelectContent>
                         </Select>
-                      ) : <span className={`inline-flex rounded-full px-2.5 py-1 text-xs capitalize ${statusColor(unit.status)}`}>{unit.status}</span>}
+                      ) : (
+                        <span className="inline-flex items-center gap-2 text-xs font-medium capitalize">
+                          <span className={`size-2 rounded-full ${statusDotClass(unit.status)}`} />
+                          {unit.status}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5 text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {unit.status === "available" ? (
+                          <Button
+                            asChild
+                            className="h-8 whitespace-nowrap"
+                            size="sm"
+                            variant="outline"
+                          >
+                            <Link
+                              search={{ projectId: project.id, unitId: unit.id }}
+                              to="/app/offers"
+                            >
+                              Create offer
+                            </Link>
+                          </Button>
+                        ) : null}
+                        {isAdmin ? (
+                          <>
+                            <Button
+                              aria-label={`Edit ${unit.code}`}
+                              className="size-8"
+                              onClick={() => {
+                                setEditingUnit(unit);
+                                setEditFloorPlanPath(unit.floor_plan_path ?? null);
+                                setFormOpen(false);
+                                setCsvOpen(false);
+                              }}
+                              size="icon"
+                              type="button"
+                              variant="ghost"
+                            >
+                              <Pencil aria-hidden="true" className="size-3.5" />
+                            </Button>
+                            {confirming ? (
+                              <div className="inline-flex items-center gap-1">
+                                <Button
+                                  className="h-8 px-2 text-xs"
+                                  onClick={() => void confirmRemoveUnit(unit)}
+                                  size="sm"
+                                  type="button"
+                                  variant="destructive"
+                                >
+                                  Confirm
+                                </Button>
+                                <Button
+                                  className="h-8 px-2 text-xs"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  size="sm"
+                                  type="button"
+                                  variant="ghost"
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                aria-label={`Delete ${unit.code}`}
+                                className="size-8 text-muted-foreground hover:text-destructive"
+                                onClick={() => setConfirmDeleteId(unit.id)}
+                                size="icon"
+                                type="button"
+                                variant="ghost"
+                              >
+                                <Trash2 aria-hidden="true" className="size-3.5" />
+                              </Button>
+                            )}
+                          </>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-          {!visibleUnits.length ? <p className="py-10 text-center text-sm text-muted-foreground">No units match this search.</p> : null}
+          {!visibleUnits.length ? (
+            <div className="py-14 text-center">
+              <Warehouse aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
+              <p className="mt-3 font-medium">No units match the current filters</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Try clearing the search query or switching building and availability filters.
+              </p>
+              {search || buildingFilter !== "all" || statusFilter !== "all" ? (
+                <Button
+                  className="mt-4 whitespace-nowrap"
+                  onClick={() => {
+                    setSearch("");
+                    setBuildingFilter("all");
+                    setStatusFilter("all");
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Reset filters
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
   );
+}
+
+function SummaryCell({
+  label,
+  value,
+  detail,
+  icon,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  icon?: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">{label}</p>
+        {icon ? (
+          <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary">
+            {icon}
+          </span>
+        ) : null}
+      </div>
+      <p className="mt-3.5 font-display text-3xl leading-none tabular-nums">{value}</p>
+      <p className="mt-2 text-xs text-muted-foreground tabular-nums">{detail}</p>
+    </div>
+  );
+}
+
+function statusDotClass(status: string): string {
+  if (status === "available") return "bg-emerald-500";
+  if (status === "reserved") return "bg-amber-500";
+  return "bg-rose-500";
+}
+
+function parseUnitStatus(raw: string): Unit["status"] {
+  if (raw === "reserved" || raw === "sold") return raw;
+  return "available";
+}
+
+function parseMaintenanceBase(raw: string): Unit["maintenance_base"] {
+  if (raw === "list_price") return "list_price";
+  if (raw === "plan_price") return "plan_price";
+  return "list_plus_garage";
 }
 
 function emptyMapping(): ImportMapping {
@@ -312,10 +1673,44 @@ function normalizeHeader(header: string): string {
   return header.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+function SortableHeader({
+  label,
+  active,
+  dir,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  dir: SortDir;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      className={`inline-flex items-center gap-1 font-medium transition-colors hover:text-foreground ${
+        active ? "text-foreground" : "text-muted-foreground"
+      }`}
+      onClick={onClick}
+      type="button"
+    >
+      <span>{label}</span>
+      {active ? (
+        dir === "asc" ? (
+          <ArrowUp aria-hidden="true" className="size-3.5" />
+        ) : (
+          <ArrowDown aria-hidden="true" className="size-3.5" />
+        )
+      ) : (
+        <ArrowUpDown aria-hidden="true" className="size-3 opacity-50" />
+      )}
+    </button>
+  );
+}
+
 function suggestMapping(headers: string[]): ImportMapping {
   const aliases: Record<ImportField, string[]> = {
     code: ["code", "unitcode", "unit", "unitid"],
     building: ["building", "buildingcode", "block"],
+    building_type: ["buildingtype", "floorplantype", "unittype", "type", "layout"],
     floor: ["floor", "level"],
     unit_number: ["unitnumber", "number", "door"],
     area: ["area", "sqm", "m2", "size"],
@@ -327,10 +1722,13 @@ function suggestMapping(headers: string[]): ImportMapping {
     garage_price: ["garageprice", "parkingprice"],
     price_valid_until: ["pricevaliduntil", "validuntil", "pricevalidity"],
     maintenance_percent: ["maintenancepercent", "maintenance", "hoa"],
+    maintenance_base: ["maintenancebase", "maintbase", "maintenancebasis"],
   };
   const mapping = emptyMapping();
   for (const field of importFields) {
-    const candidate = headers.find((header) => aliases[field.key].includes(normalizeHeader(header)));
+    const candidate = headers.find((header) =>
+      aliases[field.key].includes(normalizeHeader(header)),
+    );
     if (candidate) mapping[field.key] = candidate;
   }
   return mapping;
@@ -342,22 +1740,27 @@ function validateRows(
   mapping: ImportMapping,
   projectId: string,
   buildings: Building[],
+  buildingTypes: BuildingType[],
   existingUnits: Unit[],
 ): { ready: PreparedUnit[]; issues: string[] } {
   const ready: PreparedUnit[] = [];
   const issues: string[] = [];
-  const buildingLookup = new Map(buildings.map((building) => [building.code.toLowerCase(), building.id]));
+  const buildingLookup = new Map(
+    buildings.map((building) => [building.code.toLowerCase(), building.id]),
+  );
+  const typeLookup = new Map(buildingTypes.map((item) => [item.name.toLowerCase(), item.id]));
   const seenCodes = new Set(existingUnits.map((unit) => unit.code.toLowerCase()));
   const read = (row: string[], field: ImportField) => {
     const header = mapping[field];
     const index = headers.indexOf(header);
-    return index < 0 ? "" : row[index] ?? "";
+    return index < 0 ? "" : (row[index] ?? "");
   };
 
   rows.forEach((row, index) => {
     const line = index + 2;
     const code = read(row, "code").trim();
     const buildingCode = read(row, "building").trim();
+    const typeName = read(row, "building_type").trim();
     const area = Number(read(row, "area").replace(/,/g, ""));
     const price = Number(read(row, "list_price").replace(/[,$\s]/g, ""));
     const rowIssues: string[] = [];
@@ -367,13 +1770,50 @@ function validateRows(
     if (!Number.isFinite(price) || price <= 0) rowIssues.push("list price is missing or invalid");
     const buildingId = buildingLookup.get(buildingCode.toLowerCase());
     if (buildingCode && !buildingId) rowIssues.push(`unknown building “${buildingCode}”`);
+    let buildingTypeId: string | null = null;
+    if (typeName) {
+      const matchedTypeId = typeLookup.get(typeName.toLowerCase());
+      if (!matchedTypeId) {
+        rowIssues.push(`unknown floor-plan type “${typeName}”`);
+      } else {
+        buildingTypeId = matchedTypeId;
+      }
+    }
     if (code && seenCodes.has(code.toLowerCase())) rowIssues.push(`duplicate unit code “${code}”`);
     const statusText = read(row, "status").trim().toLowerCase();
-    const statusAliases: Record<string, string> = { available: "available", open: "available", reserved: "reserved", sold: "sold" };
-    const status = statusText ? statusAliases[statusText] : "available";
+    const statusAliases: Record<string, Unit["status"]> = {
+      available: "available",
+      open: "available",
+      reserved: "reserved",
+      sold: "sold",
+    };
+    const status: Unit["status"] | undefined = statusText ? statusAliases[statusText] : "available";
     if (!status) rowIssues.push(`unknown availability “${statusText}”`);
 
-    if (rowIssues.length || !buildingId) {
+    const baseText = read(row, "maintenance_base")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_+]/g, "");
+    const baseAliases: Record<string, Unit["maintenance_base"]> = {
+      list_plus_garage: "list_plus_garage",
+      listplusgarage: "list_plus_garage",
+      "list+garage": "list_plus_garage",
+      list_price: "list_price",
+      listprice: "list_price",
+      list: "list_price",
+      plan_price: "plan_price",
+      planprice: "plan_price",
+      discounted: "plan_price",
+      discountedunitprice: "plan_price",
+    };
+    const maintenanceBase: Unit["maintenance_base"] | undefined = baseText
+      ? baseAliases[baseText]
+      : "list_plus_garage";
+    if (!maintenanceBase) {
+      rowIssues.push(`unknown maintenance base “${read(row, "maintenance_base").trim()}”`);
+    }
+
+    if (rowIssues.length || !buildingId || !status || !maintenanceBase) {
       issues.push(`${line}: ${rowIssues.join(", ")}`);
       return;
     }
@@ -381,6 +1821,7 @@ function validateRows(
     ready.push({
       project_id: projectId,
       building_id: buildingId,
+      building_type_id: buildingTypeId,
       code,
       floor: read(row, "floor").trim(),
       unit_number: read(row, "unit_number").trim(),
@@ -388,24 +1829,45 @@ function validateRows(
       bedrooms: Math.max(0, Number(read(row, "bedrooms").trim()) || 0),
       finishing: read(row, "finishing").trim(),
       delivery_period: read(row, "delivery_period").trim(),
-      status: status ?? "available",
+      status,
       list_price: price,
       garage_price: Math.max(0, Number(read(row, "garage_price").replace(/[,$\s]/g, "")) || 0),
       price_valid_until: read(row, "price_valid_until").trim() || null,
-      maintenance_percent: Math.max(0, Number(read(row, "maintenance_percent").replace(/[%\s]/g, "")) || 0),
-      maintenance_base: "list_plus_garage",
+      maintenance_percent: Math.max(
+        0,
+        Number(read(row, "maintenance_percent").replace(/[%\s]/g, "")) || 0,
+      ),
+      maintenance_base: maintenanceBase,
     });
   });
   return { ready, issues };
 }
 
-function statusColor(status: string): string {
-  if (status === "available") return "bg-status-available text-foreground";
-  if (status === "reserved") return "bg-status-reserved text-foreground";
-  return "bg-status-sold text-foreground";
+function escapeCsvCell(value: string): string {
+  if (/[,"\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+function triggerCsvDownload(filename: string, content: string) {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   const id = `unit-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-  return <div className="space-y-2"><Label htmlFor={id}>{label}</Label>{React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })}</div>;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      {React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })}
+    </div>
+  );
 }

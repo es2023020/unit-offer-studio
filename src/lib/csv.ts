@@ -3,12 +3,33 @@ export type CsvDocument = {
   rows: string[][];
 };
 
+function detectDelimiter(source: string): string {
+  const firstLineEnd = source.search(/\r?\n/);
+  const headerLine = firstLineEnd >= 0 ? source.slice(0, firstLineEnd) : source;
+  let quoted = false;
+  const counts = { ",": 0, ";": 0, "\t": 0 };
+
+  for (let i = 0; i < headerLine.length; i += 1) {
+    const ch = headerLine[i];
+    if (ch === '"') {
+      quoted = !quoted;
+    } else if (!quoted && (ch === "," || ch === ";" || ch === "\t")) {
+      counts[ch] += 1;
+    }
+  }
+
+  if (counts[";"] > counts[","] && counts[";"] >= counts["\t"]) return ";";
+  if (counts["\t"] > counts[","] && counts["\t"] > counts[";"]) return "\t";
+  return ",";
+}
+
 export function parseCsv(text: string): CsvDocument {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
   let quoted = false;
   const source = text.replace(/^\uFEFF/, "");
+  const delimiter = detectDelimiter(source);
 
   for (let index = 0; index < source.length; index += 1) {
     const character = source[index];
@@ -19,7 +40,7 @@ export function parseCsv(text: string): CsvDocument {
       } else {
         quoted = !quoted;
       }
-    } else if (character === "," && !quoted) {
+    } else if (character === delimiter && !quoted) {
       row.push(cell.trim());
       cell = "";
     } else if ((character === "\n" || character === "\r") && !quoted) {
@@ -37,4 +58,58 @@ export function parseCsv(text: string): CsvDocument {
   if (row.some((value) => value.length > 0)) rows.push(row);
   const headers = rows.shift()?.map((header) => header.trim()) ?? [];
   return { headers, rows: rows.map((cells) => headers.map((_, index) => cells[index] ?? "")) };
+}
+
+function formatSpreadsheetCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? "" : value.toISOString().slice(0, 10);
+  }
+  return String(value).trim();
+}
+
+export function objectsToCsvDocument(records: Array<Record<string, unknown>>): CsvDocument {
+  const headerSet = new Set<string>();
+  for (const record of records) {
+    for (const key of Object.keys(record)) {
+      if (key.trim()) headerSet.add(key.trim());
+    }
+  }
+  const headers = [...headerSet];
+  const rows = records.map((record) =>
+    headers.map((header) => formatSpreadsheetCell(record[header])),
+  );
+  return { headers, rows };
+}
+
+export async function parseSpreadsheetFile(file: File): Promise<CsvDocument> {
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith(".xlsx") || file.type.includes("spreadsheetml")) {
+    const { readSheet } = await import("read-excel-file/browser");
+    const sheetRows = await readSheet(file);
+    const normalized = sheetRows
+      .map((cells) => cells.map((cell) => formatSpreadsheetCell(cell)))
+      .filter((cells) => cells.some((cell) => cell.length > 0));
+    const headers = normalized.shift() ?? [];
+    return {
+      headers,
+      rows: normalized.map((cells) => headers.map((_, index) => cells[index] ?? "")),
+    };
+  }
+  if (lowerName.endsWith(".json") || file.type === "application/json") {
+    const parsed = JSON.parse(await file.text()) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : typeof parsed === "object" &&
+          parsed !== null &&
+          "units" in parsed &&
+          Array.isArray((parsed as { units: unknown }).units)
+        ? (parsed as { units: unknown[] }).units
+        : [];
+    const records = list.filter(
+      (item): item is Record<string, unknown> => typeof item === "object" && item !== null,
+    );
+    return objectsToCsvDocument(records);
+  }
+  return parseCsv(await file.text());
 }

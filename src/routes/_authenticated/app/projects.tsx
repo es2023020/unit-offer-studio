@@ -1,7 +1,24 @@
 import * as React from "react";
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { Building2, FileImage, FilePlus2, MapPin, Plus, Upload } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  CircleDashed,
+  Download,
+  Eye,
+  FileImage,
+  FilePlus2,
+  FileText,
+  MapPin,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,131 +31,270 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { UploadDropzone } from "@/components/upload-dropzone";
 import { useCurrentRole } from "@/hooks/use-current-role";
 import {
   formatDate,
   signedAssetUrl,
   uploadProjectAsset,
-  type Building,
-  type BuildingType,
   type BrochurePage,
+  type BuildingType,
   type Project,
+  type ProjectDocument,
+  type ProjectDocumentCategory,
 } from "@/lib/app-data";
-import { supabase } from "@/integrations/supabase/client";
+import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
+import type { AiExtractedProject } from "@/lib/openrouter-models";
+import {
+  addBrochurePage,
+  appendBrochurePages,
+  createBuilding,
+  createBuildingType,
+  createProject,
+  createProjectDocument,
+  deleteBrochurePage,
+  deleteBuilding,
+  deleteBuildingType,
+  deleteProject,
+  deleteProjectDocument,
+  getWorkspaceSettings,
+  listBrochurePages,
+  listBuildingTypes,
+  listBuildings,
+  listProjectDocuments,
+  listProjects,
+  reorderBrochurePage,
+  replaceBrochurePages,
+  updateBrochurePage,
+  updateBuilding,
+  updateBuildingType,
+  updateProject,
+} from "@/lib/workspace-store";
 
 export const Route = createFileRoute("/_authenticated/app/projects")({
+  validateSearch: (search: Record<string, unknown>): { projectId?: string } =>
+    typeof search["projectId"] === "string" ? { projectId: search["projectId"] } : {},
   head: () => ({
     meta: [
-      { title: "Projects · Unit Offer" },
-      { name: "description", content: "Set up developments, offer brochures, building plans, and legal details." },
-      { property: "og:title", content: "Projects · Unit Offer" },
-      { property: "og:description", content: "Set up developments, offer brochures, building plans, and legal details." },
+      { title: "Projects · Unit Offer Studio" },
+      {
+        name: "description",
+        content: "Set up developments, offer brochures, building plans, and legal details.",
+      },
+      { property: "og:title", content: "Projects · Unit Offer Studio" },
+      {
+        property: "og:description",
+        content: "Set up developments, offer brochures, building plans, and legal details.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => {
-    const [projectsResult, buildingsResult, typesResult, pagesResult] = await Promise.all([
-      supabase.from("projects").select("*").order("created_at", { ascending: false }),
-      supabase.from("buildings").select("*").order("code"),
-      supabase.from("building_types").select("*").order("name"),
-      supabase.from("brochure_pages").select("*").order("page_number"),
-    ]);
-    if (projectsResult.error) throw projectsResult.error;
-    if (buildingsResult.error) throw buildingsResult.error;
-    if (typesResult.error) throw typesResult.error;
-    if (pagesResult.error) throw pagesResult.error;
-    return {
-      projects: projectsResult.data,
-      buildings: buildingsResult.data,
-      buildingTypes: typesResult.data,
-      brochurePages: pagesResult.data,
-    };
-  },
+  loader: async () => ({
+    projects: listProjects(),
+    buildings: listBuildings(),
+    buildingTypes: listBuildingTypes(),
+    brochurePages: listBrochurePages(),
+    projectDocuments: listProjectDocuments(),
+  }),
   component: ProjectsPage,
 });
 
 function ProjectsPage() {
-  const { projects, buildings, buildingTypes, brochurePages } = Route.useLoaderData();
+  const { projects, buildings, buildingTypes, brochurePages, projectDocuments } =
+    Route.useLoaderData();
+  const searchParams = Route.useSearch();
   const router = useRouter();
   const role = useCurrentRole();
-  const [selectedId, setSelectedId] = useState("");
+  const isAdmin = role === "admin";
+
+  const [selectedId, setSelectedId] = useState(searchParams.projectId ?? "");
   const [masterPlanUrl, setMasterPlanUrl] = useState<string | null>(null);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [brochureUrls, setBrochureUrls] = useState<Record<string, string>>({});
+  const [floorPlanPreview, setFloorPlanPreview] = useState<{ name: string; url: string } | null>(
+    null,
+  );
   const [selectedBuildingId, setSelectedBuildingId] = useState("");
   const [newBuilding, setNewBuilding] = useState("");
   const [newType, setNewType] = useState("");
   const [typeArea, setTypeArea] = useState("84");
   const [typeBedrooms, setTypeBedrooms] = useState("2");
   const [formOpen, setFormOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
+  const [aiSourceText, setAiSourceText] = useState("");
+  const [aiExtractBusy, setAiExtractBusy] = useState(false);
+  const [extractedSetup, setExtractedSetup] = useState<AiExtractedProject | null>(null);
+  const [docCategory, setDocCategory] = useState<ProjectDocumentCategory>("spec_sheet");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const activeProject = projects.find((project) => project.id === selectedId) ?? projects[0] ?? null;
-  const projectBuildings = buildings.filter((building) => building.project_id === activeProject?.id);
+
+  useEffect(() => {
+    if (searchParams.projectId) {
+      setSelectedId(searchParams.projectId);
+    }
+  }, [searchParams.projectId]);
+
+  const activeProject =
+    projects.find((project) => project.id === selectedId) ?? projects[0] ?? null;
+  const projectBuildings = buildings.filter(
+    (building) => building.project_id === activeProject?.id,
+  );
   const projectTypes = buildingTypes.filter((type) => type.project_id === activeProject?.id);
   const projectPages = brochurePages.filter((page) => page.project_id === activeProject?.id);
-  const selectedBuilding = projectBuildings.find((building) => building.id === selectedBuildingId) ?? null;
+  const projectDocs = projectDocuments.filter((doc) => doc.project_id === activeProject?.id);
+  const selectedBuilding =
+    projectBuildings.find((building) => building.id === selectedBuildingId) ?? null;
 
   useEffect(() => {
     let active = true;
     setMasterPlanUrl(null);
     if (activeProject?.master_plan_path) {
-      void signedAssetUrl(activeProject.master_plan_path).then((url) => {
-        if (active) setMasterPlanUrl(url);
-      }).catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Could not open the master plan.");
-      });
+      void signedAssetUrl(activeProject.master_plan_path)
+        .then((url) => {
+          if (active) setMasterPlanUrl(url);
+        })
+        .catch((cause: unknown) => {
+          if (active)
+            setError(cause instanceof Error ? cause.message : "Could not open the master plan.");
+        });
     }
     return () => {
       active = false;
     };
   }, [activeProject?.master_plan_path]);
 
-  async function createProject(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    let active = true;
+    setLogoUrl(null);
+    if (activeProject?.logo_path) {
+      void signedAssetUrl(activeProject.logo_path)
+        .then((url) => {
+          if (active) setLogoUrl(url);
+        })
+        .catch(() => {
+          if (active) setLogoUrl(null);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [activeProject?.logo_path]);
+
+  useEffect(() => {
+    let active = true;
+    const pagesToLoad = brochurePages.filter((page) => page.project_id === activeProject?.id);
+    void Promise.all(
+      pagesToLoad.map(async (page) => [page.id, await signedAssetUrl(page.image_path)] as const),
+    ).then((entries) => {
+      if (!active) return;
+      setBrochureUrls(Object.fromEntries(entries.flatMap(([id, url]) => (url ? [[id, url]] : []))));
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeProject?.id, brochurePages]);
+
+  async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setNotice("");
     setBusy(true);
-    const form = new FormData(event.currentTarget);
-    const { data: authData } = await supabase.auth.getUser();
-    if (!authData.user) {
-      setError("Sign in again to create a project.");
+    try {
+      const form = new FormData(event.currentTarget);
+      const created = createProject({
+        name: String(form.get("name") ?? ""),
+        developer_name: String(form.get("developer_name") ?? ""),
+        location: String(form.get("location") ?? ""),
+        currency: String(form.get("currency") ?? "USD"),
+        developer_email: String(form.get("developer_email") ?? ""),
+        developer_phone: String(form.get("developer_phone") ?? ""),
+        disclaimer: String(form.get("disclaimer") ?? ""),
+        brand_color: String(form.get("brand_color") ?? "#1A3C34"),
+      });
+      setSelectedId(created.id);
+      setFormOpen(false);
+      setNotice("Project created.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not create project.");
+    } finally {
       setBusy(false);
-      return;
     }
-    const { error: insertError } = await supabase.from("projects").insert({
-      name: String(form.get("name") ?? "").trim(),
-      developer_name: String(form.get("developer_name") ?? "").trim(),
-      location: String(form.get("location") ?? "").trim(),
-      currency: String(form.get("currency") ?? "USD").trim().toUpperCase(),
-      developer_email: String(form.get("developer_email") ?? "").trim(),
-      developer_phone: String(form.get("developer_phone") ?? "").trim(),
-      disclaimer: String(form.get("disclaimer") ?? "").trim(),
-      created_by: authData.user.id,
-    });
-    setBusy(false);
-    if (insertError) {
-      setError(insertError.message);
-      return;
+  }
+
+  async function handleUpdateProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeProject) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const form = new FormData(event.currentTarget);
+      const statusRaw = String(form.get("status") ?? activeProject.status);
+      const status: Project["status"] =
+        statusRaw === "active" || statusRaw === "archived" ? statusRaw : "setup";
+      updateProject(activeProject.id, {
+        name: String(form.get("name") ?? "").trim(),
+        developer_name: String(form.get("developer_name") ?? "").trim(),
+        location: String(form.get("location") ?? "").trim(),
+        currency: String(form.get("currency") ?? "USD")
+          .trim()
+          .toUpperCase(),
+        status,
+        developer_email: String(form.get("developer_email") ?? "").trim(),
+        developer_phone: String(form.get("developer_phone") ?? "").trim(),
+        disclaimer: String(form.get("disclaimer") ?? "").trim(),
+        brand_color: String(form.get("brand_color") ?? "#1A3C34").trim() || "#1A3C34",
+      });
+      setEditOpen(false);
+      setNotice("Project details updated.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update project.");
+    } finally {
+      setBusy(false);
     }
-    setNotice("Project created.");
-    setFormOpen(false);
+  }
+
+  async function handleDeleteProject() {
+    if (!activeProject) return;
+    setError("");
+    setNotice("");
+    deleteProject(activeProject.id);
+    setConfirmDeleteProject(false);
+    setEditOpen(false);
+    setSelectedId("");
+    setNotice("Project deleted.");
     await router.invalidate();
   }
 
   async function uploadMasterPlan(file: File | undefined) {
     if (!activeProject || !file) return;
-    if (!file.type.startsWith("image/")) {
-      setError("Choose a master-plan image.");
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+    if (!isPdf && !isImage) {
+      setError("Choose a master-plan image or PDF file.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const path = await uploadProjectAsset(activeProject.id, "master-plan", file);
-      const { error: updateError } = await supabase.from("projects").update({ master_plan_path: path }).eq("id", activeProject.id);
-      if (updateError) throw updateError;
-      setNotice("Master plan uploaded. Add buildings, then click the plan to place each pin.");
+      let assetFile = file;
+      if (isPdf) {
+        setNotice("Converting master-plan PDF…");
+        const { renderPdfPages } = await import("@/lib/pdf-pages");
+        const [firstPage] = await renderPdfPages(file, { maxPages: 1, scale: 2 });
+        if (!firstPage) throw new Error("No readable page found in that PDF.");
+        assetFile = new File([firstPage], `${file.name.replace(/\.pdf$/i, "")}.png`, {
+          type: "image/png",
+        });
+      }
+      const path = await uploadProjectAsset(activeProject.id, "master-plan", assetFile);
+      updateProject(activeProject.id, { master_plan_path: path });
+      setNotice("Master plan uploaded. Select a building and click the plan to place its pin.");
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The master plan could not be uploaded.");
@@ -147,30 +303,114 @@ function ProjectsPage() {
     }
   }
 
-  async function uploadBrochure(file: File | undefined) {
+  async function clearMasterPlan() {
+    if (!activeProject) return;
+    updateProject(activeProject.id, { master_plan_path: null });
+    setNotice("Master plan removed.");
+    await router.invalidate();
+  }
+
+  async function uploadLogo(file: File | undefined) {
     if (!activeProject || !file) return;
-    if (file.type !== "application/pdf") {
-      setError("Choose a PDF brochure.");
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+    if (!isImage && !isPdf) {
+      setError("Choose an image or PDF file (PNG, SVG, JPG, PDF) for the developer logo.");
       return;
     }
-    if (file.size > 50 * 1024 * 1024) {
-      setError("Brochure PDFs must be 50 MB or smaller.");
+    setBusy(true);
+    setError("");
+    try {
+      let assetFile = file;
+      if (isPdf) {
+        setNotice("Converting logo PDF page 1…");
+        const { renderPdfPages } = await import("@/lib/pdf-pages");
+        const [firstPage] = await renderPdfPages(file, { maxPages: 1, scale: 2 });
+        if (!firstPage) throw new Error("No readable page found in that logo PDF.");
+        assetFile = new File([firstPage], `${file.name.replace(/\.pdf$/i, "")}.png`, {
+          type: "image/png",
+        });
+      }
+      const path = await uploadProjectAsset(activeProject.id, "logo", assetFile);
+      updateProject(activeProject.id, { logo_path: path });
+      setNotice("Developer logo updated.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "The developer logo could not be uploaded.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearLogo() {
+    if (!activeProject) return;
+    updateProject(activeProject.id, { logo_path: null });
+    setNotice("Developer logo removed.");
+    await router.invalidate();
+  }
+
+  async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
+    if (!activeProject || !fileList?.length) return;
+    const files = Array.from(fileList);
+    const firstFile = files[0]!;
+    const isPdf =
+      firstFile.type === "application/pdf" || firstFile.name.toLowerCase().endsWith(".pdf");
+    const allImages = files.every((item) => item.type.startsWith("image/"));
+
+    if (!isPdf && !allImages) {
+      setError("Choose a PDF brochure or one or more image files.");
+      return;
+    }
+    if (files.some((item) => item.size > 50 * 1024 * 1024)) {
+      setError("Files must be 50 MB or smaller.");
       return;
     }
     setBusy(true);
     setError("");
     setNotice("Preparing brochure pages…");
     try {
+      if (allImages) {
+        if (mode === "replace") {
+          const rows: Array<{
+            page_number: number;
+            image_path: string;
+            page_type: BrochurePage["page_type"];
+            include_in_offer: boolean;
+          }> = [];
+          for (let idx = 0; idx < files.length; idx += 1) {
+            const path = await uploadProjectAsset(activeProject.id, "brochure-pages", files[idx]!);
+            rows.push({
+              page_number: idx + 1,
+              image_path: path,
+              page_type: idx === 0 ? "cover" : "overview",
+              include_in_offer: true,
+            });
+          }
+          replaceBrochurePages(activeProject.id, rows);
+        } else {
+          for (const imageFile of files) {
+            const path = await uploadProjectAsset(activeProject.id, "brochure-pages", imageFile);
+            addBrochurePage(activeProject.id, path);
+          }
+        }
+        setNotice(
+          files.length === 1 ? "Brochure page added." : `${files.length} brochure pages ready.`,
+        );
+        await router.invalidate();
+        return;
+      }
+
       const [{ renderPdfPages }, originalPath] = await Promise.all([
         import("@/lib/pdf-pages"),
-        uploadProjectAsset(activeProject.id, "brochure", file),
+        uploadProjectAsset(activeProject.id, "brochure", firstFile),
       ]);
-      const images = await renderPdfPages(file);
+      const images = await renderPdfPages(firstFile, { scale: 1.4 });
       const rows: Array<{
-        project_id: string;
         page_number: number;
         image_path: string;
-        page_type: string;
+        page_type: BrochurePage["page_type"];
         include_in_offer: boolean;
       }> = [];
       for (let index = 0; index < images.length; index += 1) {
@@ -179,20 +419,21 @@ function ProjectsPage() {
         const number = index + 1;
         const pageFile = new File([image], `page-${number}.png`, { type: "image/png" });
         rows.push({
-          project_id: activeProject.id,
           page_number: number,
           image_path: await uploadProjectAsset(activeProject.id, "brochure-pages", pageFile),
           page_type: number === 1 ? "cover" : "overview",
           include_in_offer: true,
         });
       }
-      const { error: pagesError } = await supabase.from("brochure_pages").upsert(rows, { onConflict: "project_id,page_number" });
-      if (pagesError) throw pagesError;
-      const { error: cleanupError } = await supabase.from("brochure_pages").delete().eq("project_id", activeProject.id).gt("page_number", rows.length);
-      if (cleanupError) throw cleanupError;
-      const { error: updateError } = await supabase.from("projects").update({ brochure_pdf_path: originalPath }).eq("id", activeProject.id);
-      if (updateError) throw updateError;
-      setNotice(`${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`);
+      if (mode === "append") {
+        appendBrochurePages(activeProject.id, rows);
+      } else {
+        replaceBrochurePages(activeProject.id, rows);
+      }
+      updateProject(activeProject.id, { brochure_pdf_path: originalPath });
+      setNotice(
+        `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`,
+      );
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The brochure could not be prepared.");
@@ -202,81 +443,387 @@ function ProjectsPage() {
     }
   }
 
-  async function addBuilding(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!activeProject) return;
-    const code = newBuilding.trim();
-    if (!code) return;
-    const { error: insertError } = await supabase.from("buildings").insert({ project_id: activeProject.id, code });
-    if (insertError) setError(insertError.message);
-    else {
-      setNewBuilding("");
+  async function downloadBrochurePdf() {
+    if (!activeProject?.brochure_pdf_path) return;
+    const url = await signedAssetUrl(activeProject.brochure_pdf_path);
+    if (!url) {
+      setError("Original brochure PDF could not be loaded from local storage.");
+      return;
+    }
+    triggerFileDownload(
+      `${activeProject.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "project"}-brochure.pdf`,
+      url,
+    );
+  }
+
+  async function bulkUploadFloorPlans(fileList: FileList) {
+    if (!activeProject || !fileList.length) return;
+    const files = Array.from(fileList);
+    setBusy(true);
+    setError("");
+    setNotice("Preparing floor-plan types…");
+    try {
+      let createdCount = 0;
+      const existingNames = new Set(projectTypes.map((t) => t.name.toLowerCase()));
+      const makeUniqueName = (raw: string): string => {
+        const clean = raw.trim() || "Floor Plan";
+        if (!existingNames.has(clean.toLowerCase())) {
+          existingNames.add(clean.toLowerCase());
+          return clean;
+        }
+        let suffix = 2;
+        while (existingNames.has(`${clean} (${suffix})`.toLowerCase())) {
+          suffix += 1;
+        }
+        const unique = `${clean} (${suffix})`;
+        existingNames.add(unique.toLowerCase());
+        return unique;
+      };
+
+      for (const file of files) {
+        const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        const baseName = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+        if (isPdf) {
+          const { renderPdfPages } = await import("@/lib/pdf-pages");
+          const pages = await renderPdfPages(file, { maxPages: 12, scale: 1.8 });
+          for (let i = 0; i < pages.length; i += 1) {
+            const pageBlob = pages[i];
+            if (!pageBlob) continue;
+            const label =
+              pages.length === 1 ? makeUniqueName(baseName) : makeUniqueName(`${baseName} Page ${i + 1}`);
+            const imgFile = new File([pageBlob], `${label}.png`, { type: "image/png" });
+            const path = await uploadProjectAsset(activeProject.id, "floor-plans", imgFile);
+            const created = createBuildingType({
+              project_id: activeProject.id,
+              name: label,
+              specifications: [
+                {
+                  floor: "Typical",
+                  area: Number(typeArea) || 0,
+                  bedrooms: Number(typeBedrooms) || 0,
+                },
+              ],
+            });
+            updateBuildingType(created.id, { floor_plan_path: path });
+            createdCount += 1;
+          }
+        } else if (file.type.startsWith("image/")) {
+          const label = makeUniqueName(baseName);
+          const path = await uploadProjectAsset(activeProject.id, "floor-plans", file);
+          const created = createBuildingType({
+            project_id: activeProject.id,
+            name: label,
+            specifications: [
+              {
+                floor: "Typical",
+                area: Number(typeArea) || 0,
+                bedrooms: Number(typeBedrooms) || 0,
+              },
+            ],
+          });
+          updateBuildingType(created.id, { floor_plan_path: path });
+          createdCount += 1;
+        }
+      }
+
+      if (!createdCount) {
+        throw new Error("No supported floor-plan images or PDFs were found.");
+      }
+      setNotice(`Added ${createdCount} floor-plan type${createdCount === 1 ? "" : "s"}.`);
       await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not upload floor plans.");
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function addBuildingType(event: FormEvent<HTMLFormElement>) {
+  async function handleAiExtractProject(options: { file?: File; text?: string }) {
+    if (!activeProject) return;
+    setError("");
+    setNotice("");
+    setAiExtractBusy(true);
+    try {
+      const settings = getWorkspaceSettings();
+      let documentText = options.text?.trim() ?? "";
+      let imageDataUrls: string[] = [];
+
+      if (options.file) {
+        const file = options.file;
+        const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        if (isPdf) {
+          const { extractPdfContent } = await import("@/lib/pdf-pages");
+          const extracted = await extractPdfContent(file, {
+            maxTextPages: 12,
+            maxImagePages: 3,
+            scale: 1.25,
+          });
+          documentText = extracted.text;
+          imageDataUrls = extracted.imageDataUrls;
+        } else if (file.type.startsWith("image/")) {
+          imageDataUrls = [await fileToBoundedDataUrl(file, 1600)];
+        } else {
+          documentText = await file.text();
+        }
+      }
+
+      if (!documentText && !imageDataUrls.length) {
+        throw new Error("Upload a brochure PDF/image/text or paste project details first.");
+      }
+
+      const response = await runOpenRouterTask({
+        task: "extract_project",
+        ...(settings.aiModel ? { model: settings.aiModel } : {}),
+        ...(documentText ? { documentText } : {}),
+        ...(imageDataUrls.length ? { imageDataUrls } : {}),
+        context: {
+          currentProjectName: activeProject.name,
+          currentCurrency: activeProject.currency,
+        },
+      });
+      if (response.task !== "extract_project") {
+        throw new Error("Unexpected response format from OpenRouter.");
+      }
+      setExtractedSetup(response.data);
+      setNotice("AI extracted project setup. Review and click Apply to update this development.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "AI extraction failed.");
+    } finally {
+      setAiExtractBusy(false);
+    }
+  }
+
+  async function applyExtractedProjectSetup() {
+    if (!activeProject || !extractedSetup) return;
+    setError("");
+    setBusy(true);
+    try {
+      updateProject(activeProject.id, {
+        ...(extractedSetup.name ? { name: extractedSetup.name } : {}),
+        ...(extractedSetup.developer_name ? { developer_name: extractedSetup.developer_name } : {}),
+        ...(extractedSetup.location ? { location: extractedSetup.location } : {}),
+        ...(extractedSetup.currency ? { currency: extractedSetup.currency.toUpperCase() } : {}),
+        ...(extractedSetup.developer_email ? { developer_email: extractedSetup.developer_email } : {}),
+        ...(extractedSetup.developer_phone ? { developer_phone: extractedSetup.developer_phone } : {}),
+        ...(extractedSetup.disclaimer ? { disclaimer: extractedSetup.disclaimer } : {}),
+      });
+
+      const existingBuildingCodes = new Set(projectBuildings.map((b) => b.code.toLowerCase()));
+      let addedBuildings = 0;
+      for (const code of extractedSetup.buildings ?? []) {
+        const clean = code.trim();
+        if (clean && !existingBuildingCodes.has(clean.toLowerCase())) {
+          createBuilding(activeProject.id, clean);
+          existingBuildingCodes.add(clean.toLowerCase());
+          addedBuildings += 1;
+        }
+      }
+
+      const existingTypeNames = new Set(projectTypes.map((t) => t.name.toLowerCase()));
+      let addedTypes = 0;
+      for (const item of extractedSetup.buildingTypes ?? []) {
+        const clean = item.name.trim();
+        if (clean && !existingTypeNames.has(clean.toLowerCase())) {
+          createBuildingType({
+            project_id: activeProject.id,
+            name: clean,
+            specifications: [
+              {
+                floor: item.floor?.trim() || "Typical",
+                area: Math.max(0, Number(item.area) || 0),
+                bedrooms: Math.max(0, Number(item.bedrooms) || 0),
+              },
+            ],
+          });
+          existingTypeNames.add(clean.toLowerCase());
+          addedTypes += 1;
+        }
+      }
+
+      setExtractedSetup(null);
+      setNotice(
+        `Applied project details${addedBuildings ? `, +${addedBuildings} buildings` : ""}${addedTypes ? `, +${addedTypes} floor-plan types` : ""}.`,
+      );
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not apply extracted setup.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadProjectDocuments(fileList: FileList) {
+    if (!activeProject || !fileList.length) return;
+    const files = Array.from(fileList);
+    if (files.some((f) => f.size > 50 * 1024 * 1024)) {
+      setError("Each uploaded document must be 50 MB or smaller.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      for (const file of files) {
+        const path = await uploadProjectAsset(activeProject.id, `vault-${docCategory}`, file);
+        createProjectDocument({
+          project_id: activeProject.id,
+          name: file.name,
+          category: docCategory,
+          mime_type: file.type || "application/octet-stream",
+          size_bytes: file.size,
+          file_path: path,
+        });
+      }
+      setNotice(
+        files.length === 1
+          ? `Uploaded ${files[0]!.name} to the project vault.`
+          : `Uploaded ${files.length} files to the project vault.`,
+      );
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not upload document.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownloadDocument(doc: ProjectDocument) {
+    const url = await signedAssetUrl(doc.file_path);
+    if (!url) {
+      setError(`Could not load “${doc.name}” from local storage.`);
+      return;
+    }
+    triggerFileDownload(doc.name, url);
+  }
+
+  async function handlePreviewDocument(doc: ProjectDocument) {
+    const url = await signedAssetUrl(doc.file_path);
+    if (!url) return;
+    setFloorPlanPreview({ name: doc.name, url });
+  }
+
+  async function handleAddBuilding(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeProject) return;
+    setError("");
+    try {
+      const created = createBuilding(activeProject.id, newBuilding);
+      setNewBuilding("");
+      setSelectedBuildingId(created.id);
+      setNotice(`Building ${created.code} added. Click the master plan to place its pin.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not add building.");
+    }
+  }
+
+  async function handleDeleteBuilding(buildingId: string) {
+    setError("");
+    try {
+      deleteBuilding(buildingId);
+      if (selectedBuildingId === buildingId) setSelectedBuildingId("");
+      setNotice("Building removed.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not remove building.");
+    }
+  }
+
+  async function handleAddBuildingType(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeProject || !newType.trim()) return;
-    const { error: insertError } = await supabase.from("building_types").insert({
-      project_id: activeProject.id,
-      name: newType.trim(),
-      specifications: [{ floor: "Typical", area: Number(typeArea), bedrooms: Number(typeBedrooms) }],
-    });
-    if (insertError) setError(insertError.message);
-    else {
+    setError("");
+    try {
+      createBuildingType({
+        project_id: activeProject.id,
+        name: newType,
+        specifications: [
+          { floor: "Typical", area: Number(typeArea) || 0, bedrooms: Number(typeBedrooms) || 0 },
+        ],
+      });
       setNewType("");
+      setNotice("Floor-plan type added.");
       await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not add floor-plan type.");
     }
   }
 
   async function uploadFloorPlan(type: BuildingType, file: File | undefined) {
     if (!file) return;
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+    if (!isPdf && !isImage) {
+      setError("Choose a floor-plan image or PDF file.");
+      return;
+    }
+    setBusy(true);
+    setError("");
     try {
-      const path = await uploadProjectAsset(type.project_id, "floor-plans", file);
-      const { error: updateError } = await supabase.from("building_types").update({ floor_plan_path: path }).eq("id", type.id);
-      if (updateError) throw updateError;
+      let assetFile = file;
+      if (isPdf) {
+        setNotice(`Converting ${type.name} floor-plan PDF…`);
+        const { renderPdfPages } = await import("@/lib/pdf-pages");
+        const [firstPage] = await renderPdfPages(file, { maxPages: 1, scale: 2 });
+        if (!firstPage) throw new Error("No readable page found in that floor-plan PDF.");
+        assetFile = new File([firstPage], `${file.name.replace(/\.pdf$/i, "")}.png`, {
+          type: "image/png",
+        });
+      }
+      const path = await uploadProjectAsset(type.project_id, "floor-plans", assetFile);
+      updateBuildingType(type.id, { floor_plan_path: path });
       setNotice(`${type.name} floor plan updated.`);
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The floor plan could not be uploaded.");
+    } finally {
+      setBusy(false);
     }
+  }
+
+  async function previewFloorPlan(type: BuildingType) {
+    if (!type.floor_plan_path) return;
+    const url = await signedAssetUrl(type.floor_plan_path);
+    if (url) setFloorPlanPreview({ name: type.name, url });
   }
 
   async function placeBuildingPin(event: MouseEvent<HTMLDivElement>) {
-    if (!activeProject || !selectedBuilding || !masterPlanUrl) return;
+    if (!activeProject || !selectedBuilding || !masterPlanUrl || !isAdmin) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const x = Math.max(0, Math.min(100, ((event.clientX - bounds.left) / bounds.width) * 100));
-    const y = Math.max(0, Math.min(100, ((event.clientY - bounds.top) / bounds.height) * 100));
-    const { error: updateError } = await supabase.from("buildings").update({ master_plan_x: x, master_plan_y: y }).eq("id", selectedBuilding.id);
-    if (updateError) setError(updateError.message);
-    else {
-      setNotice(`Building ${selectedBuilding.code} pin saved.`);
-      await router.invalidate();
-    }
-  }
-
-  async function tagBrochurePage(page: BrochurePage, pageType: string) {
-    const { error: updateError } = await supabase.from("brochure_pages").update({ page_type: pageType }).eq("id", page.id);
-    if (updateError) setError(updateError.message);
-    else await router.invalidate();
-  }
-
-  async function setBrochureInclusion(page: BrochurePage, include: boolean) {
-    const { error: updateError } = await supabase.from("brochure_pages").update({ include_in_offer: include }).eq("id", page.id);
-    if (updateError) setError(updateError.message);
-    else await router.invalidate();
+    const x =
+      Math.round(
+        Math.max(0, Math.min(100, ((event.clientX - bounds.left) / bounds.width) * 100)) * 100,
+      ) / 100;
+    const y =
+      Math.round(
+        Math.max(0, Math.min(100, ((event.clientY - bounds.top) / bounds.height) * 100)) * 100,
+      ) / 100;
+    updateBuilding(selectedBuilding.id, { master_plan_x: x, master_plan_y: y });
+    setNotice(`Building ${selectedBuilding.code} pin saved (${x}%, ${y}%).`);
+    await router.invalidate();
   }
 
   if (!projects.length) {
     return (
       <div className="mx-auto max-w-3xl py-4">
-        <PageHeading eyebrow="Project setup" title="Start with a development" description="Add the details, plans, and documents your sales team will use in every offer." />
-        {role === "admin" ? (
-          <ProjectForm open onCancel={() => undefined} onSubmit={createProject} busy={busy} />
+        <PageHeading
+          eyebrow="Project setup"
+          title="Start with a development"
+          description="Add the details, plans, and documents your sales team will use in every offer."
+        />
+        {isAdmin ? (
+          <div className="mt-6">
+            <ProjectForm
+              open
+              onCancel={() => undefined}
+              onSubmit={handleCreateProject}
+              busy={busy}
+            />
+          </div>
         ) : (
-          <p className="mt-8 border-y border-border py-6 text-sm text-muted-foreground">An administrator needs to add the first development.</p>
+          <p className="mt-8 border-y border-border py-6 text-sm text-muted-foreground">
+            An administrator needs to add the first development.
+          </p>
         )}
         {error ? <Feedback kind="error">{error}</Feedback> : null}
       </div>
@@ -291,25 +838,53 @@ function ProjectsPage() {
         eyebrow="Project setup"
         title="Developments"
         description="Project details, sales plans, and branded offer pages are kept together."
-        action={role === "admin" ? (
-          <Button onClick={() => setFormOpen(!formOpen)} type="button" variant={formOpen ? "outline" : "default"}>
-            <Plus aria-hidden="true" /> {formOpen ? "Close form" : "Add project"}
-          </Button>
-        ) : undefined}
+        action={
+          isAdmin ? (
+            <Button
+              className="whitespace-nowrap"
+              onClick={() => {
+                setFormOpen(!formOpen);
+                setEditOpen(false);
+              }}
+              type="button"
+              variant={formOpen ? "outline" : "default"}
+            >
+              <Plus aria-hidden="true" /> {formOpen ? "Close form" : "Add project"}
+            </Button>
+          ) : undefined
+        }
       />
-      {formOpen ? <ProjectForm open onCancel={() => setFormOpen(false)} onSubmit={createProject} busy={busy} /> : null}
+
+      {formOpen && isAdmin ? (
+        <ProjectForm
+          open
+          onCancel={() => setFormOpen(false)}
+          onSubmit={handleCreateProject}
+          busy={busy}
+        />
+      ) : null}
       {error ? <Feedback kind="error">{error}</Feedback> : null}
       {notice ? <Feedback kind="success">{notice}</Feedback> : null}
 
-      <div className="grid gap-8 xl:grid-cols-[minmax(220px,0.7fr)_minmax(0,1.8fr)]">
-        <section aria-label="Project list" className="border-y border-border">
+      <div className="grid gap-6 xl:grid-cols-[minmax(230px,0.7fr)_minmax(0,1.8fr)]">
+        <section
+          aria-label="Project list"
+          className="self-start overflow-hidden rounded-xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(16,32,26,0.04)]"
+        >
+          <div className="border-b border-border/80 px-4 py-3 text-xs font-medium text-muted-foreground">
+            Developments ({projects.length})
+          </div>
           {projects.map((project) => (
             <button
-              className={`flex w-full items-start justify-between gap-3 border-b border-border px-3 py-4 text-left transition-colors last:border-b-0 hover:bg-muted/70 ${activeProject.id === project.id ? "bg-secondary/70" : ""}`}
+              className={`flex w-full items-start justify-between gap-3 border-b border-border/80 px-4 py-3.5 text-left transition-colors last:border-b-0 hover:bg-muted/60 ${
+                activeProject.id === project.id ? "bg-secondary/75" : ""
+              }`}
               key={project.id}
               onClick={() => {
                 setSelectedId(project.id);
                 setSelectedBuildingId("");
+                setEditOpen(false);
+                setConfirmDeleteProject(false);
                 setError("");
                 setNotice("");
               }}
@@ -317,217 +892,1246 @@ function ProjectsPage() {
             >
               <span className="min-w-0">
                 <span className="block truncate font-medium">{project.name}</span>
-                <span className="mt-1 block truncate text-sm text-muted-foreground">{project.location || project.developer_name || "Project setup"}</span>
+                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                  {project.location || project.developer_name || "Project setup"}
+                </span>
               </span>
-              <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-xs capitalize text-muted-foreground">{project.status}</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium capitalize text-muted-foreground">
+                <span
+                  className={`size-2 rounded-full ${
+                    project.status === "active"
+                      ? "bg-emerald-500"
+                      : project.status === "setup"
+                        ? "bg-amber-500"
+                        : "bg-slate-400"
+                  }`}
+                />
+                {project.status}
+              </span>
             </button>
           ))}
         </section>
 
-        <div className="min-w-0 space-y-8">
-          <section className="border-b border-border pb-7">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 space-y-6">
+          <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
+            <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-xl font-semibold">{activeProject.name}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">{activeProject.developer_name} {activeProject.location ? `· ${activeProject.location}` : ""}</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {activeProject.developer_name || "Developer not specified"}
+                  {activeProject.location ? ` · ${activeProject.location}` : ""} ·{" "}
+                  <span className="capitalize">{activeProject.status}</span> ·{" "}
+                  {activeProject.currency}
+                </p>
               </div>
-              <span className="text-sm text-muted-foreground">{activeProject.currency}</span>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-card p-4">
-                <div className="flex items-center gap-3">
-                  <FileImage aria-hidden="true" className="size-5 text-primary" />
-                  <div><p className="text-sm font-medium">Master plan</p><p className="text-xs text-muted-foreground">{activeProject.master_plan_path ? "Ready" : "Add a site plan image"}</p></div>
+              {isAdmin ? (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    className="whitespace-nowrap"
+                    onClick={() => {
+                      setEditOpen(!editOpen);
+                      setConfirmDeleteProject(false);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <Pencil aria-hidden="true" className="size-3.5" />{" "}
+                    {editOpen ? "Cancel edit" : "Edit details"}
+                  </Button>
+                  {!confirmDeleteProject ? (
+                    <Button
+                      className="whitespace-nowrap text-destructive hover:text-destructive"
+                      onClick={() => setConfirmDeleteProject(true)}
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <Trash2 aria-hidden="true" className="size-3.5" /> Delete
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        className="whitespace-nowrap"
+                        onClick={() => void handleDeleteProject()}
+                        size="sm"
+                        type="button"
+                        variant="destructive"
+                      >
+                        Confirm delete
+                      </Button>
+                      <Button
+                        className="whitespace-nowrap"
+                        onClick={() => setConfirmDeleteProject(false)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  )}
                 </div>
-                {role === "admin" ? (
-                  <label className="cursor-pointer">
-                    <input accept="image/*" className="sr-only" disabled={busy} onChange={(event) => void uploadMasterPlan(event.target.files?.[0])} type="file" />
-                    <span className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium hover:bg-muted"><Upload aria-hidden="true" className="size-3.5" /> Upload</span>
-                  </label>
+              ) : null}
+            </div>
+
+            <div className="mb-5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+              <ReadinessStep
+                detail={
+                  activeProject.disclaimer.trim()
+                    ? "Disclaimer & contacts saved"
+                    : "Add disclaimer text"
+                }
+                done={
+                  Boolean(activeProject.disclaimer.trim()) &&
+                  Boolean(activeProject.developer_email || activeProject.developer_phone)
+                }
+                label="Disclaimer & contacts"
+              />
+              <ReadinessStep
+                detail={
+                  activeProject.master_plan_path
+                    ? `${projectBuildings.filter((b) => b.master_plan_x !== null).length}/${projectBuildings.length} pinned`
+                    : "Upload site plan"
+                }
+                done={
+                  Boolean(activeProject.master_plan_path) &&
+                  projectBuildings.some((b) => b.master_plan_x !== null)
+                }
+                label="Master plan & pins"
+              />
+              <ReadinessStep
+                detail={
+                  projectTypes.length
+                    ? `${projectTypes.filter((t) => Boolean(t.floor_plan_path)).length}/${projectTypes.length} floor plans`
+                    : "Add floor-plan type"
+                }
+                done={projectTypes.some((t) => Boolean(t.floor_plan_path))}
+                label="Floor-plan types"
+              />
+              <ReadinessStep
+                detail={
+                  projectPages.length
+                    ? `${projectPages.filter((p) => p.include_in_offer).length} included in offer`
+                    : "Upload PDF or images"
+                }
+                done={projectPages.some((p) => p.include_in_offer)}
+                label="Brochure pages"
+              />
+            </div>
+
+            {editOpen && isAdmin ? (
+              <ProjectForm
+                busy={busy}
+                initial={activeProject}
+                onCancel={() => setEditOpen(false)}
+                onSubmit={handleUpdateProject}
+                open
+              />
+            ) : null}
+
+            <div className="grid gap-3 lg:grid-cols-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
+                <div className="flex items-center gap-3">
+                  {logoUrl ? (
+                    <img
+                      alt={`${activeProject.developer_name || activeProject.name} logo`}
+                      className="size-10 rounded-lg border border-border/80 bg-white object-contain p-1"
+                      referrerPolicy="no-referrer"
+                      src={logoUrl}
+                    />
+                  ) : (
+                    <span
+                      className="grid size-10 place-items-center rounded-lg border border-border/70 text-xs font-semibold text-white"
+                      style={{ backgroundColor: activeProject.brand_color || "#1A3C34" }}
+                    >
+                      {(activeProject.developer_name || activeProject.name)
+                        .slice(0, 2)
+                        .toUpperCase()}
+                    </span>
+                  )}
+                  <div>
+                    <p className="text-sm font-medium">Brand & logo</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {activeProject.logo_path ? "Logo ready" : "No logo"} ·{" "}
+                      {activeProject.brand_color || "#1A3C34"}
+                    </p>
+                  </div>
+                </div>
+                {isAdmin ? (
+                  <div className="flex items-center gap-2">
+                    {activeProject.logo_path ? (
+                      <Button
+                        className="h-8 px-2 text-xs text-muted-foreground"
+                        onClick={() => void clearLogo()}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        Remove
+                      </Button>
+                    ) : null}
+                    <label className="cursor-pointer">
+                      <input
+                        accept="image/*,application/pdf"
+                        className="sr-only"
+                        disabled={busy}
+                        onChange={(event) => {
+                          void uploadLogo(event.target.files?.[0]);
+                          event.target.value = "";
+                        }}
+                        type="file"
+                      />
+                      <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                        <Upload aria-hidden="true" className="size-3.5" /> Logo
+                      </span>
+                    </label>
+                  </div>
                 ) : null}
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-card p-4">
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
                 <div className="flex items-center gap-3">
-                  <FilePlus2 aria-hidden="true" className="size-5 text-primary" />
-                  <div><p className="text-sm font-medium">Offer brochure</p><p className="text-xs text-muted-foreground">{projectPages.length ? `${projectPages.length} prepared pages` : "Add a PDF brochure"}</p></div>
+                  <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary">
+                    <FileImage aria-hidden="true" className="size-4" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-medium">Master plan</p>
+                    <p className="text-xs text-muted-foreground">
+                      {activeProject.master_plan_path ? "Site plan ready" : "Add a site plan image"}
+                    </p>
+                  </div>
                 </div>
-                {role === "admin" ? (
-                  <label className="cursor-pointer">
-                    <input accept="application/pdf" className="sr-only" disabled={busy} onChange={(event) => void uploadBrochure(event.target.files?.[0])} type="file" />
-                    <span className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium hover:bg-muted"><Upload aria-hidden="true" className="size-3.5" /> Upload PDF</span>
-                  </label>
+                {isAdmin ? (
+                  <div className="flex items-center gap-2">
+                    {activeProject.master_plan_path ? (
+                      <Button
+                        className="h-8 px-2 text-xs text-muted-foreground"
+                        onClick={() => void clearMasterPlan()}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        Remove
+                      </Button>
+                    ) : null}
+                    <label className="cursor-pointer">
+                      <input
+                        accept="image/*,application/pdf"
+                        className="sr-only"
+                        disabled={busy}
+                        onChange={(event) => {
+                          void uploadMasterPlan(event.target.files?.[0]);
+                          event.target.value = "";
+                        }}
+                        type="file"
+                      />
+                      <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                        <Upload aria-hidden="true" className="size-3.5" /> Upload
+                      </span>
+                    </label>
+                  </div>
                 ) : null}
               </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary">
+                    <FilePlus2 aria-hidden="true" className="size-4" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-medium">Offer brochure</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {projectPages.length
+                        ? `${projectPages.length} prepared pages`
+                        : "Add PDF or page images"}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeProject.brochure_pdf_path ? (
+                    <Button
+                      className="h-8 px-2.5 text-xs whitespace-nowrap"
+                      onClick={() => void downloadBrochurePdf()}
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <Download aria-hidden="true" className="size-3.5" /> PDF
+                    </Button>
+                  ) : null}
+                  {isAdmin ? (
+                    <>
+                      <label className="cursor-pointer">
+                        <input
+                          accept="application/pdf,image/*"
+                          className="sr-only"
+                          disabled={busy}
+                          multiple
+                          onChange={(event) => {
+                            void uploadBrochure(event.target.files, "append");
+                            event.target.value = "";
+                          }}
+                          type="file"
+                        />
+                        <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                          <Plus aria-hidden="true" className="size-3.5" /> Append
+                        </span>
+                      </label>
+                      <label className="cursor-pointer">
+                        <input
+                          accept="application/pdf,image/*"
+                          className="sr-only"
+                          disabled={busy}
+                          multiple
+                          onChange={(event) => {
+                            void uploadBrochure(event.target.files, "replace");
+                            event.target.value = "";
+                          }}
+                          type="file"
+                        />
+                        <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                          <Upload aria-hidden="true" className="size-3.5" /> Replace
+                        </span>
+                      </label>
+                    </>
+                  ) : null}
+                </div>
+              </div>
             </div>
+
+            {isAdmin ? (
+              <div className="mt-5 space-y-4 rounded-xl border border-primary/25 bg-primary/5 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-semibold">
+                      <Sparkles aria-hidden="true" className="size-4 text-primary" />
+                      AI Brochure & Fact-Sheet Extractor (OpenRouter)
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Drop a brochure PDF, site fact-sheet image, or paste notes to extract
+                      developer info, legal disclaimer, buildings, and floor-plan types.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid gap-3 lg:grid-cols-2">
+                  <UploadDropzone
+                    accept="application/pdf,image/*,text/plain,.txt,.md"
+                    disabled={aiExtractBusy || busy}
+                    hint="PDF brochure, fact-sheet image, or text document"
+                    onFiles={(files) => void handleAiExtractProject({ file: files[0] })}
+                    title={aiExtractBusy ? "Extracting project details…" : "Drop file for AI analysis"}
+                  />
+                  <div className="flex flex-col gap-2">
+                    <Textarea
+                      className="min-h-24 flex-1 bg-card text-xs"
+                      onChange={(event) => setAiSourceText(event.target.value)}
+                      placeholder="Or paste brochure overview, developer contact details, building codes, or unit type specs..."
+                      value={aiSourceText}
+                    />
+                    <div className="flex justify-end">
+                      <Button
+                        className="h-8 text-xs whitespace-nowrap"
+                        disabled={aiExtractBusy || !aiSourceText.trim()}
+                        onClick={() => void handleAiExtractProject({ text: aiSourceText })}
+                        size="sm"
+                        type="button"
+                      >
+                        <Sparkles aria-hidden="true" className="size-3.5" />
+                        {aiExtractBusy ? "Analyzing…" : "Extract from text"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+
+                {extractedSetup ? (
+                  <div className="space-y-3 rounded-lg border border-border bg-card p-4 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-foreground">Extracted project setup</p>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          className="h-7 px-2.5 text-xs"
+                          onClick={() => setExtractedSetup(null)}
+                          size="sm"
+                          type="button"
+                          variant="ghost"
+                        >
+                          Dismiss
+                        </Button>
+                        <Button
+                          className="h-7 px-3 text-xs"
+                          disabled={busy}
+                          onClick={() => void applyExtractedProjectSetup()}
+                          size="sm"
+                          type="button"
+                        >
+                          Apply to {activeProject.name}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-3 text-muted-foreground">
+                      <p>
+                        <strong className="text-foreground">Project:</strong>{" "}
+                        {extractedSetup.name || "—"}
+                      </p>
+                      <p>
+                        <strong className="text-foreground">Developer:</strong>{" "}
+                        {extractedSetup.developer_name || "—"}
+                      </p>
+                      <p>
+                        <strong className="text-foreground">Location / Currency:</strong>{" "}
+                        {[extractedSetup.location, extractedSetup.currency]
+                          .filter(Boolean)
+                          .join(" · ") || "—"}
+                      </p>
+                    </div>
+                    {extractedSetup.buildings?.length ? (
+                      <p className="text-muted-foreground">
+                        <strong className="text-foreground">Buildings:</strong>{" "}
+                        {extractedSetup.buildings.join(", ")}
+                      </p>
+                    ) : null}
+                    {extractedSetup.buildingTypes?.length ? (
+                      <p className="text-muted-foreground">
+                        <strong className="text-foreground">Floor-plan types:</strong>{" "}
+                        {extractedSetup.buildingTypes
+                          .map((t) => `${t.name} (${t.area} m², ${t.bedrooms} bd)`)
+                          .join(" · ")}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </section>
 
-          <section>
+          <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-              <div><h2 className="text-xl font-semibold">Master plan & buildings</h2><p className="mt-1 text-sm text-muted-foreground">Choose a building, then place its pin on the site plan.</p></div>
-              {role === "admin" ? (
-                <form className="flex gap-2" onSubmit={(event) => void addBuilding(event)}>
-                  <Input aria-label="Building code" className="w-32" onChange={(event) => setNewBuilding(event.target.value)} placeholder="Building code" value={newBuilding} />
-                  <Button aria-label="Add building" disabled={!newBuilding.trim()} size="icon" type="submit"><Plus aria-hidden="true" /></Button>
+              <div>
+                <h2 className="text-xl font-semibold">Master plan & buildings</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {isAdmin
+                    ? "Select a building on the right, then click the site plan to place its pin."
+                    : "Pinned buildings and assigned floor-plan types."}
+                </p>
+              </div>
+              {isAdmin ? (
+                <form className="flex gap-2" onSubmit={(event) => void handleAddBuilding(event)}>
+                  <Input
+                    aria-label="Building code"
+                    className="w-36"
+                    onChange={(event) => setNewBuilding(event.target.value)}
+                    placeholder="Building code"
+                    value={newBuilding}
+                  />
+                  <Button
+                    aria-label="Add building"
+                    disabled={!newBuilding.trim()}
+                    size="icon"
+                    type="submit"
+                  >
+                    <Plus aria-hidden="true" />
+                  </Button>
                 </form>
               ) : null}
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(230px,0.65fr)]">
-              <div className="overflow-hidden border border-border bg-muted">
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(240px,0.65fr)]">
+              <div className="overflow-hidden rounded-xl border border-border/80 bg-muted">
                 {masterPlanUrl ? (
-                  <div className="relative cursor-crosshair" onClick={(event) => void placeBuildingPin(event)}>
-                    <img alt={`${activeProject.name} master plan`} className="block h-auto w-full" src={masterPlanUrl} />
-                    {projectBuildings.map((building) => building.master_plan_x !== null && building.master_plan_y !== null ? (
-                      <span
-                        aria-label={`Building ${building.code}`}
-                        className={`absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-background text-[10px] font-bold shadow-md ${building.id === selectedBuildingId ? "bg-accent text-accent-foreground" : "bg-primary text-primary-foreground"}`}
-                        key={building.id}
-                        style={{ left: `${building.master_plan_x}%`, top: `${building.master_plan_y}%` }}
-                      >{building.code}</span>
-                    ) : null)}
-                    {!selectedBuilding ? <span className="absolute bottom-3 left-3 bg-card/90 px-3 py-2 text-xs text-foreground">Select a building to place its pin</span> : null}
+                  <div
+                    className={`relative ${isAdmin && selectedBuilding ? "cursor-crosshair" : ""}`}
+                    onClick={(event) => void placeBuildingPin(event)}
+                  >
+                    <img
+                      alt={`${activeProject.name} master plan`}
+                      className="block h-auto w-full"
+                      referrerPolicy="no-referrer"
+                      src={masterPlanUrl}
+                    />
+                    {projectBuildings.map((building) =>
+                      building.master_plan_x !== null && building.master_plan_y !== null ? (
+                        <button
+                          aria-label={`Building ${building.code}`}
+                          className={`absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-background text-[11px] font-bold shadow-md transition-transform ${
+                            building.id === selectedBuildingId
+                              ? "scale-110 bg-accent text-accent-foreground"
+                              : "bg-primary text-primary-foreground"
+                          }`}
+                          key={building.id}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedBuildingId(building.id);
+                          }}
+                          style={{
+                            left: `${building.master_plan_x}%`,
+                            top: `${building.master_plan_y}%`,
+                          }}
+                          type="button"
+                        >
+                          {building.code}
+                        </button>
+                      ) : null,
+                    )}
+                    {isAdmin && !selectedBuilding && projectBuildings.length ? (
+                      <span className="absolute bottom-3 left-3 rounded-lg border border-border/80 bg-card/95 px-3 py-1.5 text-xs text-foreground shadow-sm backdrop-blur">
+                        Select a building to place or move its pin
+                      </span>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="grid aspect-[4/3] place-items-center p-6 text-center">
-                    <div><MapPin aria-hidden="true" className="mx-auto size-8 text-muted-foreground" /><p className="mt-3 text-sm font-medium">No master plan uploaded</p><p className="mt-1 text-xs text-muted-foreground">Add a plan image to place building pins.</p></div>
+                    <div>
+                      <MapPin aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
+                      <p className="mt-3 text-sm font-medium">No master plan uploaded</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Add a plan image above to place building pins.
+                      </p>
+                    </div>
                   </div>
                 )}
               </div>
+
               <div className="space-y-3">
-                {projectBuildings.length ? projectBuildings.map((building) => (
-                  <div className={`border p-3 ${selectedBuildingId === building.id ? "border-primary bg-secondary/60" : "border-border bg-card"}`} key={building.id}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button className="font-medium" onClick={() => setSelectedBuildingId(building.id)} type="button">Building {building.code}</button>
-                      <span className="text-xs text-muted-foreground">{building.master_plan_x === null ? "Pin needed" : "Pinned"}</span>
-                    </div>
-                    <Select
-                      onValueChange={(value) => {
-                        void supabase.from("buildings").update({ building_type_id: value === "none" ? null : value }).eq("id", building.id).then(({ error: updateError }) => {
-                          if (updateError) setError(updateError.message);
-                          else void router.invalidate();
-                        });
-                      }}
-                      value={building.building_type_id ?? "none"}
+                {projectBuildings.length ? (
+                  projectBuildings.map((building) => (
+                    <div
+                      className={`rounded-xl border p-3.5 transition-colors ${
+                        selectedBuildingId === building.id
+                          ? "border-primary bg-secondary/60"
+                          : "border-border/80 bg-muted/20"
+                      }`}
+                      key={building.id}
                     >
-                      <SelectTrigger aria-label={`Floor plan type for building ${building.code}`} className="mt-3 h-8 text-xs"><SelectValue placeholder="Choose floor-plan type" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">No type selected</SelectItem>
-                        {projectTypes.map((type) => <SelectItem key={type.id} value={type.id}>{type.name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )) : <p className="border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">Add a building to place its pin.</p>}
-              </div>
-            </div>
-          </section>
-
-          <section className="border-t border-border pt-7">
-            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-              <div><h2 className="text-xl font-semibold">Floor-plan types</h2><p className="mt-1 text-sm text-muted-foreground">A building links its units to a reusable plan and specifications.</p></div>
-            </div>
-            {role === "admin" ? (
-              <form className="grid gap-2 sm:grid-cols-[1fr_120px_120px_auto]" onSubmit={(event) => void addBuildingType(event)}>
-                <Input aria-label="Building type name" onChange={(event) => setNewType(event.target.value)} placeholder="Type name, e.g. 2-bedroom" value={newType} />
-                <Input aria-label="Typical area in square metres" min="0" onChange={(event) => setTypeArea(event.target.value)} placeholder="Area m²" type="number" value={typeArea} />
-                <Input aria-label="Bedroom count" min="0" onChange={(event) => setTypeBedrooms(event.target.value)} placeholder="Bedrooms" type="number" value={typeBedrooms} />
-                <Button disabled={!newType.trim()} type="submit">Add type</Button>
-              </form>
-            ) : null}
-            {projectTypes.length ? (
-              <div className="mt-4 divide-y divide-border border-y border-border">
-                {projectTypes.map((type) => (
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-3" key={type.id}>
-                    <div><p className="font-medium">{type.name}</p><p className="mt-1 text-xs text-muted-foreground">{type.floor_plan_path ? "Plan uploaded" : "No floor-plan image"}</p></div>
-                    {role === "admin" ? (
-                      <label className="cursor-pointer">
-                        <input accept="image/*" className="sr-only" onChange={(event) => void uploadFloorPlan(type, event.target.files?.[0])} type="file" />
-                        <span className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium hover:bg-muted"><Upload aria-hidden="true" className="size-3.5" /> Upload plan</span>
-                      </label>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </section>
-
-          <section className="border-t border-border pt-7">
-            <div className="mb-4"><h2 className="text-xl font-semibold">Brochure pages</h2><p className="mt-1 text-sm text-muted-foreground">Choose each page’s category and whether it appears in offers.</p></div>
-            {projectPages.length ? (
-              <div className="divide-y divide-border border-y border-border">
-                {projectPages.map((page) => (
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-3" key={page.id}>
-                    <span className="text-sm">Page {page.page_number}</span>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Select onValueChange={(value) => void tagBrochurePage(page, value)} value={page.page_type}>
-                        <SelectTrigger aria-label={`Category for brochure page ${page.page_number}`} className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          className="font-medium text-left hover:underline"
+                          onClick={() => setSelectedBuildingId(building.id)}
+                          type="button"
+                        >
+                          Building {building.code}
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {building.master_plan_x === null ? "Pin needed" : "Pinned"}
+                          </span>
+                          {isAdmin ? (
+                            <button
+                              aria-label={`Remove building ${building.code}`}
+                              className="text-muted-foreground hover:text-destructive"
+                              onClick={() => void handleDeleteBuilding(building.id)}
+                              title="Delete building"
+                              type="button"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                      <Select
+                        disabled={!isAdmin}
+                        onValueChange={(value) => {
+                          updateBuilding(building.id, {
+                            building_type_id: value === "none" ? null : value,
+                          });
+                          void router.invalidate();
+                        }}
+                        value={building.building_type_id ?? "none"}
+                      >
+                        <SelectTrigger
+                          aria-label={`Floor plan type for building ${building.code}`}
+                          className="mt-3 h-8 bg-card text-xs"
+                        >
+                          <SelectValue placeholder="Choose floor-plan type" />
+                        </SelectTrigger>
                         <SelectContent>
-                          {(["cover", "overview", "location", "amenities", "renders", "closing"] as const).map((tag) => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}
+                          <SelectItem value="none">No type selected</SelectItem>
+                          {projectTypes.map((type) => (
+                            <SelectItem key={type.id} value={type.id}>
+                              {type.name}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
-                      <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <input checked={page.include_in_offer} onChange={(event) => void setBrochureInclusion(page, event.target.checked)} type="checkbox" />
-                        Include
-                      </label>
+                    </div>
+                  ))
+                ) : (
+                  <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+                    Add a building to place its pin.
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-semibold">Floor-plan types</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  A building links its units to a reusable floor plan and typical specifications.
+                </p>
+              </div>
+            </div>
+            {isAdmin ? (
+              <div className="space-y-4">
+                <form
+                  className="grid gap-2 sm:grid-cols-[1fr_120px_120px_auto]"
+                  onSubmit={(event) => void handleAddBuildingType(event)}
+                >
+                  <Input
+                    aria-label="Building type name"
+                    onChange={(event) => setNewType(event.target.value)}
+                    placeholder="Type name, e.g. 2-bedroom"
+                    value={newType}
+                  />
+                  <Input
+                    aria-label="Typical area in square metres"
+                    min="0"
+                    onChange={(event) => setTypeArea(event.target.value)}
+                    placeholder="Area m²"
+                    type="number"
+                    value={typeArea}
+                  />
+                  <Input
+                    aria-label="Bedroom count"
+                    min="0"
+                    onChange={(event) => setTypeBedrooms(event.target.value)}
+                    placeholder="Bedrooms"
+                    type="number"
+                    value={typeBedrooms}
+                  />
+                  <Button className="whitespace-nowrap" disabled={!newType.trim()} type="submit">
+                    Add type
+                  </Button>
+                </form>
+                <UploadDropzone
+                  accept="image/*,application/pdf"
+                  disabled={busy}
+                  hint="Multi-file images or multi-page PDF automatically create and attach each floor-plan type"
+                  multiple
+                  onFiles={(files) => void bulkUploadFloorPlans(files)}
+                  title="Bulk upload floor-plan drawings"
+                />
+              </div>
+            ) : null}
+
+            {projectTypes.length ? (
+              <div className="mt-4 divide-y divide-border/80 border-t border-border/80">
+                {projectTypes.map((type) => {
+                  const spec = type.specifications[0];
+                  return (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-3 py-3.5"
+                      key={type.id}
+                    >
+                      <div>
+                        <p className="font-medium">{type.name}</p>
+                        <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                          {spec ? `${spec.area} m² · ${spec.bedrooms} bd · ` : ""}
+                          {type.floor_plan_path ? "Floor plan ready" : "No floor-plan image"}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {type.floor_plan_path ? (
+                          <Button
+                            className="h-8 text-xs whitespace-nowrap"
+                            onClick={() => void previewFloorPlan(type)}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            <Eye aria-hidden="true" className="size-3.5" /> Preview
+                          </Button>
+                        ) : null}
+                        {isAdmin ? (
+                          <>
+                            <label className="cursor-pointer">
+                              <input
+                                accept="image/*,application/pdf"
+                                className="sr-only"
+                                disabled={busy}
+                                onChange={(event) => {
+                                  void uploadFloorPlan(type, event.target.files?.[0]);
+                                  event.target.value = "";
+                                }}
+                                type="file"
+                              />
+                              <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                                <Upload aria-hidden="true" className="size-3.5" /> Upload plan
+                              </span>
+                            </label>
+                            <Button
+                              aria-label={`Delete ${type.name}`}
+                              className="size-8 text-muted-foreground hover:text-destructive"
+                              onClick={() => {
+                                deleteBuildingType(type.id);
+                                void router.invalidate();
+                              }}
+                              size="icon"
+                              type="button"
+                              variant="ghost"
+                            >
+                              <Trash2 aria-hidden="true" className="size-3.5" />
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+          </section>
+
+          <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-semibold">Brochure pages</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Choose each page’s category, reorder sheets, and include pages in client PDFs.
+                </p>
+              </div>
+            </div>
+            {isAdmin ? (
+              <UploadDropzone
+                accept="application/pdf,image/*"
+                className="mb-5"
+                disabled={busy}
+                hint="Drop multi-page PDFs or page images here to append to your brochure"
+                multiple
+                onFiles={(files) => void uploadBrochure(files, "append")}
+                title="Drop brochure PDF or images to append"
+              />
+            ) : null}
+            {projectPages.length ? (
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {projectPages.map((page, pageIndex) => {
+                  const thumbUrl = brochureUrls[page.id];
+                  return (
+                    <div
+                      className="rounded-xl border border-border/80 bg-muted/20 p-3"
+                      key={page.id}
+                    >
+                      <div className="aspect-[4/3] overflow-hidden rounded-lg border border-border/80 bg-muted">
+                        {thumbUrl ? (
+                          <img
+                            alt={`Brochure page ${page.page_number}`}
+                            className="h-full w-full object-contain"
+                            referrerPolicy="no-referrer"
+                            src={thumbUrl}
+                          />
+                        ) : (
+                          <div className="grid h-full place-items-center text-xs text-muted-foreground">
+                            Page {page.page_number}
+                          </div>
+                        )}
+                      </div>
+                      <div className="mt-3 flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium tabular-nums">
+                          Page {page.page_number}
+                        </span>
+                        {isAdmin ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              aria-label={`Move brochure page ${page.page_number} earlier`}
+                              className="p-1 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                              disabled={pageIndex === 0}
+                              onClick={() => {
+                                reorderBrochurePage(page.id, "up");
+                                void router.invalidate();
+                              }}
+                              title="Move earlier"
+                              type="button"
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </button>
+                            <button
+                              aria-label={`Move brochure page ${page.page_number} later`}
+                              className="p-1 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                              disabled={pageIndex === projectPages.length - 1}
+                              onClick={() => {
+                                reorderBrochurePage(page.id, "down");
+                                void router.invalidate();
+                              }}
+                              title="Move later"
+                              type="button"
+                            >
+                              <ArrowDown className="size-3.5" />
+                            </button>
+                            <button
+                              aria-label={`Remove brochure page ${page.page_number}`}
+                              className="p-1 text-muted-foreground hover:text-destructive"
+                              onClick={() => {
+                                deleteBrochurePage(page.id);
+                                void router.invalidate();
+                              }}
+                              title="Delete page"
+                              type="button"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <Select
+                          disabled={!isAdmin}
+                          onValueChange={(value) => {
+                            updateBrochurePage(page.id, {
+                              page_type: value as BrochurePage["page_type"],
+                            });
+                            void router.invalidate();
+                          }}
+                          value={page.page_type}
+                        >
+                          <SelectTrigger
+                            aria-label={`Category for brochure page ${page.page_number}`}
+                            className="h-8 w-32 text-xs"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(
+                              [
+                                "cover",
+                                "overview",
+                                "location",
+                                "amenities",
+                                "renders",
+                                "closing",
+                              ] as const
+                            ).map((tag) => (
+                              <SelectItem key={tag} value={tag}>
+                                {tag}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <input
+                            checked={page.include_in_offer}
+                            disabled={!isAdmin}
+                            onChange={(event) => {
+                              updateBrochurePage(page.id, {
+                                include_in_offer: event.target.checked,
+                              });
+                              void router.invalidate();
+                            }}
+                            type="checkbox"
+                          />
+                          Include
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="border-y border-border py-6 text-sm text-muted-foreground">
+                No brochure pages have been prepared yet. Upload a PDF brochure or page images
+                above.
+              </p>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-semibold">Project documents vault</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Store specification sheets, reservation contracts, price lists, CAD/PDF files, or
+                  any supporting project documents locally.
+                </p>
+              </div>
+              {isAdmin ? (
+                <Select
+                  onValueChange={(value) => setDocCategory(value as ProjectDocumentCategory)}
+                  value={docCategory}
+                >
+                  <SelectTrigger aria-label="Document category" className="h-9 w-44 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="spec_sheet">Spec sheet</SelectItem>
+                    <SelectItem value="contract">Contract / Form</SelectItem>
+                    <SelectItem value="price_list">Price list</SelectItem>
+                    <SelectItem value="brochure">Brochure</SelectItem>
+                    <SelectItem value="master_plan">Master plan</SelectItem>
+                    <SelectItem value="floor_plan">Floor plan</SelectItem>
+                    <SelectItem value="other">Other document</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : null}
+            </div>
+
+            {isAdmin ? (
+              <UploadDropzone
+                accept="*/*"
+                className="mb-4"
+                disabled={busy}
+                hint="Any file format accepted (PDF, Excel, Word, CAD/DWG, PNG, TXT, ZIP up to 50 MB)"
+                multiple
+                onFiles={(files) => void uploadProjectDocuments(files)}
+                title="Drop any project file to store in vault"
+              />
+            ) : null}
+
+            {projectDocs.length ? (
+              <div className="divide-y divide-border/80 border-t border-border/80">
+                {projectDocs.map((doc) => (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                    key={doc.id}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                        <FileText aria-hidden="true" className="size-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{doc.name}</p>
+                        <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                          {formatDocCategory(doc.category)} · {formatFileSize(doc.size_bytes)} ·{" "}
+                          {formatDate(doc.created_at)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {doc.mime_type.startsWith("image/") ? (
+                        <Button
+                          className="h-8 px-2.5 text-xs"
+                          onClick={() => void handlePreviewDocument(doc)}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <Eye aria-hidden="true" className="size-3.5" /> Preview
+                        </Button>
+                      ) : null}
+                      <Button
+                        className="h-8 px-2.5 text-xs"
+                        onClick={() => void handleDownloadDocument(doc)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <Download aria-hidden="true" className="size-3.5" /> Download
+                      </Button>
+                      {isAdmin ? (
+                        <Button
+                          aria-label={`Delete ${doc.name}`}
+                          className="size-8 text-muted-foreground hover:text-destructive"
+                          onClick={() => {
+                            deleteProjectDocument(doc.id);
+                            void router.invalidate();
+                          }}
+                          size="icon"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <Trash2 aria-hidden="true" className="size-3.5" />
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 ))}
               </div>
-            ) : <p className="border-y border-border py-6 text-sm text-muted-foreground">No brochure pages have been prepared yet.</p>}
+            ) : (
+              <p className="border-t border-border/80 pt-4 text-sm text-muted-foreground">
+                No documents saved in the vault yet.
+              </p>
+            )}
           </section>
 
-          <section className="border-t border-border pt-7">
+          <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
             <h2 className="text-xl font-semibold">Offer details</h2>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <p className="text-sm"><span className="text-muted-foreground">Developer contact</span><br />{activeProject.developer_email || activeProject.developer_phone || "Not added"}</p>
-              <p className="text-sm"><span className="text-muted-foreground">Disclaimer</span><br />{activeProject.disclaimer || "Add legal wording in project details."}</p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <p className="text-sm">
+                <span className="text-muted-foreground">Developer contact</span>
+                <br />
+                {activeProject.developer_email || activeProject.developer_phone
+                  ? `${activeProject.developer_email}${
+                      activeProject.developer_email && activeProject.developer_phone ? " · " : ""
+                    }${activeProject.developer_phone}`
+                  : "Not added"}
+              </p>
+              <p className="text-sm">
+                <span className="text-muted-foreground">Legal disclaimer</span>
+                <br />
+                {activeProject.disclaimer ||
+                  "Add legal wording in project details before issuing offers."}
+              </p>
             </div>
-            <p className="mt-3 text-xs text-muted-foreground">Updated {formatDate(activeProject.updated_at)}</p>
+            <p className="mt-3 text-xs text-muted-foreground tabular-nums">
+              Updated {formatDate(activeProject.updated_at)}
+            </p>
           </section>
         </div>
+      </div>
+
+      {floorPlanPreview ? (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => setFloorPlanPreview(null)}
+          role="dialog"
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-2xl border border-border bg-card p-5 shadow-xl sm:p-6"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3 border-b border-border/80 pb-3">
+              <h3 className="text-lg font-semibold">{floorPlanPreview.name} · Floor plan</h3>
+              <Button
+                onClick={() => setFloorPlanPreview(null)}
+                size="icon"
+                type="button"
+                variant="ghost"
+              >
+                <X aria-hidden="true" className="size-4" />
+              </Button>
+            </div>
+            <img
+              alt={`${floorPlanPreview.name} floor plan`}
+              className="mx-auto max-h-[70vh] w-auto rounded-lg object-contain"
+              referrerPolicy="no-referrer"
+              src={floorPlanPreview.url}
+            />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ReadinessStep({ label, detail, done }: { label: string; detail: string; done: boolean }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-lg border border-border/80 bg-muted/20 p-3">
+      {done ? (
+        <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+      ) : (
+        <CircleDashed aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600" />
+      )}
+      <div className="min-w-0">
+        <p className="truncate text-xs font-semibold text-foreground">{label}</p>
+        <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">{detail}</p>
       </div>
     </div>
   );
 }
 
-function ProjectForm({ open, onCancel, onSubmit, busy }: {
+const BRAND_COLOR_SWATCHES = ["#1A3C34", "#1E3A5F", "#4A2545", "#2D3748", "#7C2D12", "#0F766E"];
+
+function ProjectForm({
+  open,
+  onCancel,
+  onSubmit,
+  busy,
+  initial,
+}: {
   open: boolean;
   onCancel: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   busy: boolean;
+  initial?: Project;
 }) {
+  const [brandColor, setBrandColor] = useState(initial?.brand_color || "#1A3C34");
+
+  useEffect(() => {
+    setBrandColor(initial?.brand_color || "#1A3C34");
+  }, [initial?.id, initial?.brand_color]);
+
   if (!open) return null;
   return (
-    <form className="mb-8 grid gap-4 border border-border bg-card p-5 sm:grid-cols-2" onSubmit={onSubmit}>
-      <div className="sm:col-span-2"><h2 className="font-semibold">New development</h2><p className="mt-1 text-sm text-muted-foreground">These details are saved with every offer from this project.</p></div>
-      <Field label="Project name"><Input autoFocus name="name" placeholder="Project name" required /></Field>
-      <Field label="Developer name"><Input name="developer_name" placeholder="Developer" /></Field>
-      <Field label="Location"><Input name="location" placeholder="City, district" /></Field>
-      <Field label="Offer currency"><Input defaultValue="USD" maxLength={3} name="currency" required /></Field>
-      <Field label="Developer email"><Input name="developer_email" placeholder="sales@developer.com" type="email" /></Field>
-      <Field label="Developer phone"><Input name="developer_phone" placeholder="+1 555 0100" type="tel" /></Field>
-      <Field className="sm:col-span-2" label="Legal disclaimer"><Textarea className="min-h-20" name="disclaimer" placeholder="Prices, availability, and terms are subject to confirmation…" /></Field>
+    <form
+      className="mb-6 grid gap-4 rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:grid-cols-2 sm:p-6"
+      onSubmit={onSubmit}
+    >
+      <div className="sm:col-span-2">
+        <h2 className="font-semibold">{initial ? "Edit development" : "New development"}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          These details are saved with every offer created from this project.
+        </p>
+      </div>
+      <Field label="Project name">
+        <Input
+          autoFocus
+          defaultValue={initial?.name ?? ""}
+          name="name"
+          placeholder="Project name"
+          required
+        />
+      </Field>
+      <Field label="Developer name">
+        <Input
+          defaultValue={initial?.developer_name ?? ""}
+          name="developer_name"
+          placeholder="Developer"
+        />
+      </Field>
+      <Field label="Location">
+        <Input
+          defaultValue={initial?.location ?? ""}
+          name="location"
+          placeholder="City, district"
+        />
+      </Field>
+      <Field label="Offer currency">
+        <Input defaultValue={initial?.currency ?? "USD"} maxLength={3} name="currency" required />
+      </Field>
+      {initial ? (
+        <Field label="Status">
+          <Select defaultValue={initial.status} name="status">
+            <SelectTrigger aria-label="Project status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="setup">Setup</SelectItem>
+              <SelectItem value="active">Active</SelectItem>
+              <SelectItem value="archived">Archived</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+      ) : null}
+      <div className="space-y-2">
+        <Label htmlFor="field-brand-color">Offer brand color</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            aria-label="Offer brand color picker"
+            className="h-9 w-11 cursor-pointer rounded-md border border-input bg-background p-1"
+            name="brand_color"
+            onChange={(event) => setBrandColor(event.target.value.toUpperCase())}
+            type="color"
+            value={brandColor}
+          />
+          <div className="flex items-center gap-1.5">
+            {BRAND_COLOR_SWATCHES.map((swatch) => (
+              <button
+                aria-label={`Use brand color ${swatch}`}
+                className={`size-6 rounded-full border transition-transform ${
+                  brandColor.toUpperCase() === swatch
+                    ? "scale-110 border-foreground ring-2 ring-ring"
+                    : "border-border"
+                }`}
+                key={swatch}
+                onClick={() => setBrandColor(swatch)}
+                style={{ backgroundColor: swatch }}
+                type="button"
+              />
+            ))}
+          </div>
+          <span className="ml-auto text-xs font-mono text-muted-foreground tabular-nums">
+            {brandColor}
+          </span>
+        </div>
+      </div>
+      <Field label="Developer email">
+        <Input
+          defaultValue={initial?.developer_email ?? ""}
+          name="developer_email"
+          placeholder="sales@developer.com"
+          type="email"
+        />
+      </Field>
+      <Field label="Developer phone">
+        <Input
+          defaultValue={initial?.developer_phone ?? ""}
+          name="developer_phone"
+          placeholder="+1 555 0100"
+          type="tel"
+        />
+      </Field>
+      <Field className="sm:col-span-2" label="Legal disclaimer">
+        <Textarea
+          className="min-h-20"
+          defaultValue={initial?.disclaimer ?? ""}
+          name="disclaimer"
+          placeholder="Prices, availability, and terms are subject to confirmation…"
+        />
+      </Field>
       <div className="flex justify-end gap-2 sm:col-span-2">
-        <Button onClick={onCancel} type="button" variant="outline">Cancel</Button>
-        <Button disabled={busy} type="submit">{busy ? "Saving…" : "Create project"}</Button>
+        <Button className="whitespace-nowrap" onClick={onCancel} type="button" variant="outline">
+          Cancel
+        </Button>
+        <Button className="whitespace-nowrap" disabled={busy} type="submit">
+          {busy ? "Saving…" : initial ? "Save changes" : "Create project"}
+        </Button>
       </div>
     </form>
   );
 }
 
-function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) {
+function PageHeading({
+  eyebrow,
+  title,
+  description,
+  action,
+}: {
+  eyebrow: string;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
-      <div><p className="text-sm font-medium text-primary">{eyebrow}</p><h1 className="mt-2 font-display text-4xl sm:text-5xl">{title}</h1><p className="mt-3 text-sm text-muted-foreground">{description}</p></div>
+      <div>
+        <p className="text-sm font-medium text-primary">{eyebrow}</p>
+        <h1 className="mt-2 font-display text-4xl text-balance sm:text-5xl">{title}</h1>
+        <p className="mt-3 text-sm text-muted-foreground">{description}</p>
+      </div>
       {action}
     </div>
   );
 }
 
-function Field({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
+function Field({
+  label,
+  children,
+  className = "",
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
   const id = `field-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-  return <div className={`space-y-2 ${className}`}><Label htmlFor={id}>{label}</Label>{React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })}</div>;
+  return (
+    <div className={`space-y-2 ${className}`}>
+      <Label htmlFor={id}>{label}</Label>
+      {React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })}
+    </div>
+  );
 }
 
 function Feedback({ kind, children }: { kind: "error" | "success"; children: React.ReactNode }) {
-  return <p className={`border-l-2 px-3 py-2 text-sm ${kind === "error" ? "border-destructive text-destructive" : "border-primary text-primary"}`} role={kind === "error" ? "alert" : "status"}>{children}</p>;
+  return (
+    <p
+      className={`rounded-xl border px-4 py-3 text-sm ${
+        kind === "error"
+          ? "border-destructive/30 bg-destructive/5 text-destructive"
+          : "border-primary/25 bg-primary/5 text-primary"
+      }`}
+      role={kind === "error" ? "alert" : "status"}
+    >
+      {children}
+    </p>
+  );
+}
+
+function triggerFileDownload(filename: string, url: string) {
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDocCategory(category: ProjectDocumentCategory): string {
+  return category.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }

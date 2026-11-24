@@ -1,20 +1,17 @@
 import { useEffect, useState } from "react";
 
-import { supabase } from "@/integrations/supabase/client";
+import { getCurrentUser, subscribeWorkspace, type AppRole } from "@/lib/workspace-store";
 
-export type AppRole = "admin" | "agent";
+export type { AppRole };
 
 export function useCurrentRole(): AppRole | null {
-  const [role, setRole] = useState<AppRole | null>(null);
+  const [role, setRole] = useState<AppRole | null>(() => getCurrentUser()?.role ?? null);
 
   useEffect(() => {
-    let active = true;
-    void supabase.from("user_roles").select("role").maybeSingle().then(({ data }) => {
-      if (active && data?.role) setRole(data.role);
+    setRole(getCurrentUser()?.role ?? null);
+    return subscribeWorkspace(() => {
+      setRole(getCurrentUser()?.role ?? null);
     });
-    return () => {
-      active = false;
-    };
   }, []);
 
   return role;

@@ -36,9 +36,27 @@ function samplePlan(overrides: Partial<PaymentPlan> = {}): PaymentPlan {
     startDate: "2026-01-31",
     monthsBetweenInstallments: 1,
     scheduleRows: [
-      { label: "Reservation", percentage: 10, installments: 1, remainder: false, deliveryMilestone: false },
-      { label: "Handover", percentage: 20, installments: 1, remainder: false, deliveryMilestone: true },
-      { label: "Construction", percentage: null, installments: 2, remainder: true, deliveryMilestone: false },
+      {
+        label: "Reservation",
+        percentage: 10,
+        installments: 1,
+        remainder: false,
+        deliveryMilestone: false,
+      },
+      {
+        label: "Handover",
+        percentage: 20,
+        installments: 1,
+        remainder: false,
+        deliveryMilestone: true,
+      },
+      {
+        label: "Construction",
+        percentage: null,
+        installments: 2,
+        remainder: true,
+        deliveryMilestone: false,
+      },
     ],
     garageInstallments: 2,
     validityStart: "2026-01-01",
@@ -51,8 +69,20 @@ describe("payment plan rules", () => {
   it("requires fixed percentages to total 100% when there is no remainder row", () => {
     const plan = samplePlan({
       scheduleRows: [
-        { label: "Reservation", percentage: 40, installments: 1, remainder: false, deliveryMilestone: true },
-        { label: "Construction", percentage: 55, installments: 2, remainder: false, deliveryMilestone: false },
+        {
+          label: "Reservation",
+          percentage: 40,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: true,
+        },
+        {
+          label: "Construction",
+          percentage: 55,
+          installments: 2,
+          remainder: false,
+          deliveryMilestone: false,
+        },
       ],
     });
 
@@ -62,9 +92,27 @@ describe("payment plan rules", () => {
   it("requires exactly one single-payment delivery milestone", () => {
     const plan = samplePlan({
       scheduleRows: [
-        { label: "Reservation", percentage: 10, installments: 1, remainder: false, deliveryMilestone: true },
-        { label: "Handover", percentage: 20, installments: 1, remainder: false, deliveryMilestone: true },
-        { label: "Construction", percentage: null, installments: 2, remainder: true, deliveryMilestone: false },
+        {
+          label: "Reservation",
+          percentage: 10,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: true,
+        },
+        {
+          label: "Handover",
+          percentage: 20,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: true,
+        },
+        {
+          label: "Construction",
+          percentage: null,
+          installments: 2,
+          remainder: true,
+          deliveryMilestone: false,
+        },
       ],
     });
 
@@ -99,19 +147,22 @@ describe("payment plan rules", () => {
   });
 
   it("rejects a unit whose price validity date has passed", () => {
-    expect(validateUnitForOffer(sampleUnit({ priceValidUntil: "2026-01-01" }), "2026-01-02"))
-      .toContain("This unit’s price has expired. Update the price before creating an offer.");
+    expect(
+      validateUnitForOffer(sampleUnit({ priceValidUntil: "2026-01-01" }), "2026-01-02"),
+    ).toContain("This unit’s price has expired. Update the price before creating an offer.");
   });
 
   it("requires a master-plan pin before creating an offer", () => {
-    expect(() => createOfferSnapshot({
-      project: { name: "Northline", master_plan_path: "northline/master.png" },
-      unit: sampleUnit(),
-      building: { id: "building-1", code: "A", master_plan_x: null, master_plan_y: 50 },
-      buildingType: null,
-      includedBrochurePages: [],
-      plans: [],
-    })).toThrow("Set this building’s pin on the master plan before creating an offer.");
+    expect(() =>
+      createOfferSnapshot({
+        project: { name: "Northline", master_plan_path: "northline/master.png" },
+        unit: sampleUnit(),
+        building: { id: "building-1", code: "A", master_plan_x: null, master_plan_y: 50 },
+        buildingType: null,
+        includedBrochurePages: [],
+        plans: [],
+      }),
+    ).toThrow("Set this building’s pin on the master plan before creating an offer.");
   });
 
   it("keeps an offer snapshot unchanged when the source project changes", () => {
@@ -128,5 +179,50 @@ describe("payment plan rules", () => {
     input.project.name = "Renamed Northline";
 
     expect(snapshot.project["name"]).toBe("Northline");
+  });
+
+  it("supports immediate signing, month offsets, custom delivery dates, and plan-price maintenance", () => {
+    const plan = samplePlan({
+      discountPercent: 10,
+      startDate: "2026-03-01",
+      monthsBetweenInstallments: 3,
+      scheduleRows: [
+        {
+          label: "Down payment",
+          percentage: 15,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: false,
+          timingMode: "immediate",
+        },
+        {
+          label: "Quarterly",
+          percentage: null,
+          installments: 2,
+          remainder: true,
+          deliveryMilestone: false,
+          timingMode: "sequence",
+        },
+        {
+          label: "Handover",
+          percentage: 25,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: true,
+          timingMode: "custom_date",
+          customDate: "2028-06-30",
+        },
+      ],
+    });
+
+    const result = buildPaymentSchedule(sampleUnit({ maintenanceBase: "plan_price" }), plan);
+    expect(result.planPrice).toBe(900);
+    expect(result.maintenanceAmount).toBe(45);
+    expect(result.installments.map((item) => item.date)).toEqual([
+      "2026-03-01",
+      "2026-06-01",
+      "2026-09-01",
+      "2028-06-30",
+    ]);
   });
 });

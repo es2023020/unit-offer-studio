@@ -1,13 +1,32 @@
-import { useEffect, useState, type FormEvent } from "react";
 import * as React from "react";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { FileText, Printer, Plus } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useCurrentRole } from "@/hooks/use-current-role";
 import {
   addDaysIso,
   formatCurrency,
@@ -16,10 +35,9 @@ import {
   todayIsoDate,
   type Building,
   type BuildingType,
-  type BrochurePage,
   type OfferRecord,
+  type OfferStatus,
   type PlanRecord,
-  type Project,
   type Unit,
 } from "@/lib/app-data";
 import {
@@ -30,106 +48,207 @@ import {
   type OfferSnapshotInput,
   type OfferUnit,
   type PaymentPlan,
-  type PaymentScheduleRow,
 } from "@/lib/offer-engine";
-import type { Json } from "@/integrations/supabase/types";
-import { supabase } from "@/integrations/supabase/client";
+import { downloadOfferPdf } from "@/lib/offer-pdf";
+import { runOpenRouterTask } from "@/lib/openrouter-client";
+import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
+import {
+  createOffer,
+  deleteOffer,
+  getCurrentUser,
+  getWorkspaceSettings,
+  listBrochurePages,
+  listBuildingTypes,
+  listBuildings,
+  listOffers,
+  listPaymentPlans,
+  listProjects,
+  listUnits,
+  updateOfferStatus,
+} from "@/lib/workspace-store";
 
 export const Route = createFileRoute("/_authenticated/app/offers")({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { projectId?: string; unitId?: string; offerId?: string } => ({
+    ...(typeof search["projectId"] === "string" ? { projectId: search["projectId"] } : {}),
+    ...(typeof search["unitId"] === "string" ? { unitId: search["unitId"] } : {}),
+    ...(typeof search["offerId"] === "string" ? { offerId: search["offerId"] } : {}),
+  }),
   head: () => ({
     meta: [
-      { title: "Offers · Unit Offer" },
-      { name: "description", content: "Prepare, save, and print accurate property offers for clients." },
-      { property: "og:title", content: "Client offers · Unit Offer" },
-      { property: "og:description", content: "Prepare, save, and print accurate property offers for clients." },
+      { title: "Offers · Unit Offer Studio" },
+      {
+        name: "description",
+        content: "Prepare, save, and export client-ready PDF property offers.",
+      },
+      { property: "og:title", content: "Client offers · Unit Offer Studio" },
+      {
+        property: "og:description",
+        content: "Prepare, save, and export client-ready PDF property offers.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => {
-    const [projectsResult, unitsResult, buildingsResult, typesResult, pagesResult, plansResult, offersResult] = await Promise.all([
-      supabase.from("projects").select("*").order("name"),
-      supabase.from("units").select("*").order("code"),
-      supabase.from("buildings").select("*"),
-      supabase.from("building_types").select("*"),
-      supabase.from("brochure_pages").select("*", { order: "page_number" }),
-      supabase.from("payment_plans").select("*", { order: "name" }),
-      supabase.from("offers").select("*").order("created_at", { ascending: false }).limit(20),
-    ]);
-    if (projectsResult.error) throw projectsResult.error;
-    if (unitsResult.error) throw unitsResult.error;
-    if (buildingsResult.error) throw buildingsResult.error;
-    if (typesResult.error) throw typesResult.error;
-    if (pagesResult.error) throw pagesResult.error;
-    if (plansResult.error) throw plansResult.error;
-    if (offersResult.error) throw offersResult.error;
-    return {
-      projects: projectsResult.data,
-      units: unitsResult.data,
-      buildings: buildingsResult.data,
-      buildingTypes: typesResult.data,
-      pages: pagesResult.data,
-      plans: plansResult.data,
-      offers: offersResult.data,
-    };
-  },
+  loader: async () => ({
+    projects: listProjects(),
+    units: listUnits(),
+    buildings: listBuildings(),
+    buildingTypes: listBuildingTypes(),
+    pages: listBrochurePages(),
+    plans: listPaymentPlans(),
+    offers: listOffers(),
+  }),
   component: OffersPage,
 });
 
 function OffersPage() {
   const { projects, units, buildings, buildingTypes, pages, plans, offers } = Route.useLoaderData();
+  const searchParams = Route.useSearch();
   const router = useRouter();
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
-  const [unitId, setUnitId] = useState("");
+  const role = useCurrentRole();
+  const isAdmin = role === "admin";
+  const currentUser = getCurrentUser();
+  const settings = getWorkspaceSettings();
+
+  const [projectId, setProjectId] = useState(searchParams.projectId ?? projects[0]?.id ?? "");
+  const [unitId, setUnitId] = useState(searchParams.unitId ?? "");
   const [planIds, setPlanIds] = useState<string[]>([]);
+  const [clientName, setClientName] = useState("");
+  const [clientEmail, setClientEmail] = useState("");
+  const [clientPhone, setClientPhone] = useState("");
+  const [agentName, setAgentName] = useState(currentUser?.name ?? "");
+  const [agentContact, setAgentContact] = useState(currentUser?.email ?? "");
+  const [offerNote, setOfferNote] = useState("");
   const [offerDate, setOfferDate] = useState(todayIsoDate());
-  const [validUntil, setValidUntil] = useState(addDaysIso(todayIsoDate(), 14));
-  const [agentEmail, setAgentEmail] = useState("");
-  const [preview, setPreview] = useState<OfferRecord | null>(null);
+  const [validUntil, setValidUntil] = useState(
+    addDaysIso(todayIsoDate(), settings.defaultOfferValidityDays),
+  );
+  const [offerSearch, setOfferSearch] = useState("");
+  const [preview, setPreview] = useState<OfferRecord | null>(() => {
+    if (searchParams.offerId) {
+      return offers.find((item) => item.id === searchParams.offerId) ?? null;
+    }
+    return null;
+  });
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [assetUrls, setAssetUrls] = useState<Record<string, string>>({});
+  const [aiLanguage, setAiLanguage] = useState(settings.aiLanguage ?? "English");
+  const [aiNoteBusy, setAiNoteBusy] = useState(false);
+  const [aiMessageBusy, setAiMessageBusy] = useState(false);
+  const [aiMessagePreview, setAiMessagePreview] = useState("");
+  const [offerPdfBusyId, setOfferPdfBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.offerId) {
+      const matched = offers.find((item) => item.id === searchParams.offerId);
+      if (matched) setPreview(matched);
+    }
+  }, [searchParams.offerId, offers]);
+
+  useEffect(() => {
+    if (searchParams.projectId) {
+      setProjectId(searchParams.projectId);
+    }
+    if (searchParams.unitId) {
+      setUnitId(searchParams.unitId);
+      setPreview(null);
+    }
+  }, [searchParams.projectId, searchParams.unitId]);
+
   const project = projects.find((item) => item.id === projectId) ?? projects[0] ?? null;
-  const projectUnits = units.filter((unit) => unit.project_id === project?.id && unit.status === "available");
-  const projectPlans = plans.filter((plan) => plan.project_id === project?.id);
+  const projectUnits = useMemo(
+    () => units.filter((unit) => unit.project_id === project?.id && unit.status === "available"),
+    [units, project?.id],
+  );
+  const projectPlans = useMemo(
+    () => plans.filter((plan) => plan.project_id === project?.id),
+    [plans, project?.id],
+  );
   const selectedUnit = projectUnits.find((unit) => unit.id === unitId) ?? projectUnits[0] ?? null;
-  const previewSnapshot = preview ? preview.snapshot as unknown as OfferSnapshotInput : null;
-  const previewPaths = previewSnapshot ? collectAssetPaths(previewSnapshot) : [];
 
   useEffect(() => {
-    let active = true;
-    void supabase.auth.getUser().then(({ data }) => {
-      if (active) setAgentEmail(data.user?.email ?? "");
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+    setUnitId((current) =>
+      projectUnits.some((unit) => unit.id === current) ? current : (projectUnits[0]?.id ?? ""),
+    );
+    setPlanIds((current) => current.filter((id) => projectPlans.some((plan) => plan.id === id)));
+  }, [project?.id, projectUnits, projectPlans]);
 
-  useEffect(() => {
-    if (!projectUnits.some((unit) => unit.id === unitId)) setUnitId(projectUnits[0]?.id ?? "");
-    setPlanIds([]);
-  }, [project?.id]);
+  const previewSnapshot = preview ? preview.snapshot : null;
+  const previewPaths = useMemo(
+    () => (previewSnapshot ? collectAssetPaths(previewSnapshot) : []),
+    [previewSnapshot],
+  );
 
   useEffect(() => {
     let active = true;
     setAssetUrls({});
-    void Promise.all(previewPaths.map(async (path) => [path, await signedAssetUrl(path)] as const)).then((items) => {
-      if (!active) return;
-      setAssetUrls(Object.fromEntries(items.flatMap(([path, url]) => url ? [[path, url]] : [])));
-    }).catch((cause: unknown) => {
-      if (active) setError(cause instanceof Error ? cause.message : "Some offer images could not be loaded.");
-    });
+    if (!previewPaths.length) return;
+    void Promise.all(previewPaths.map(async (path) => [path, await signedAssetUrl(path)] as const))
+      .then((items) => {
+        if (!active) return;
+        setAssetUrls(
+          Object.fromEntries(items.flatMap(([path, url]) => (url ? [[path, url]] : []))),
+        );
+      })
+      .catch((cause: unknown) => {
+        if (active)
+          setError(
+            cause instanceof Error ? cause.message : "Some offer images could not be loaded.",
+          );
+      });
     return () => {
       active = false;
     };
-  }, [preview?.id]);
+  }, [preview?.id, previewPaths]);
+
+  const liveComparison = useMemo(() => {
+    if (!selectedUnit || !planIds.length) return [];
+    const chosen = projectPlans.filter((plan) => planIds.includes(plan.id));
+    const result: Array<{
+      planName: string;
+      planPrice: number;
+      installments: number;
+      maintenanceAmount: number;
+    }> = [];
+    for (const record of chosen) {
+      try {
+        const calc = buildPaymentSchedule(toOfferUnit(selectedUnit), fromPlanRecord(record));
+        result.push({
+          planName: record.name,
+          planPrice: calc.planPrice,
+          installments: calc.installments.length,
+          maintenanceAmount: calc.maintenanceAmount,
+        });
+      } catch {
+        // validation errors surfaced on submit
+      }
+    }
+    return result;
+  }, [selectedUnit, planIds, projectPlans]);
+
+  const filteredOffers = useMemo(() => {
+    const query = offerSearch.trim().toLowerCase();
+    if (!query) return offers;
+    return offers.filter(
+      (offer) =>
+        offer.client_name.toLowerCase().includes(query) ||
+        offer.snapshot.unit.code.toLowerCase().includes(query),
+    );
+  }, [offers, offerSearch]);
 
   function togglePlan(id: string) {
-    setPlanIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+    setPlanIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
   }
 
-  async function createOffer(event: FormEvent<HTMLFormElement>) {
+  async function handleCreateOffer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!project || !selectedUnit) {
       setError("Choose a project and an available unit first.");
@@ -157,19 +276,23 @@ function OffersPage() {
       setError("This unit’s building record is missing.");
       return;
     }
+
     const chosenPlans = projectPlans.filter((plan) => planIds.includes(plan.id));
     const schedules: OfferSnapshotInput["plans"] = [];
     for (const record of chosenPlans) {
-      if (record.applies_to_unit_ids.length && !record.applies_to_unit_ids.includes(selectedUnit.id)) {
+      if (
+        record.applies_to_unit_ids.length &&
+        !record.applies_to_unit_ids.includes(selectedUnit.id)
+      ) {
         setError(`${record.name} does not apply to ${selectedUnit.code}.`);
         return;
       }
       if (record.validity_start && offerDate < record.validity_start) {
-        setError(`${record.name} is not valid yet.`);
+        setError(`${record.name} is not valid yet on ${formatDate(offerDate)}.`);
         return;
       }
       if (record.validity_end && offerDate > record.validity_end) {
-        setError(`${record.name} has expired.`);
+        setError(`${record.name} has expired for ${formatDate(offerDate)}.`);
         return;
       }
       const plan = fromPlanRecord(record);
@@ -179,53 +302,68 @@ function OffersPage() {
         return;
       }
       try {
-        schedules.push({ plan, calculation: buildPaymentSchedule(toOfferUnit(selectedUnit), plan) });
+        schedules.push({
+          plan,
+          calculation: buildPaymentSchedule(toOfferUnit(selectedUnit), plan),
+        });
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "The payment plan could not be calculated.");
+        setError(
+          cause instanceof Error ? cause.message : "The payment plan could not be calculated.",
+        );
         return;
       }
     }
 
-    const form = new FormData(event.currentTarget);
-    const clientName = String(form.get("client_name") ?? "").trim();
-    if (!clientName) {
+    const cleanClientName = clientName.trim();
+    if (!cleanClientName) {
       setError("Enter the client’s name.");
       return;
     }
-    const { data: authData, error: userError } = await supabase.auth.getUser();
-    if (userError || !authData.user) {
-      setError("Your sign-in has expired. Sign in again before creating an offer.");
+    if (!currentUser) {
+      setError("Sign in again before creating an offer.");
       return;
     }
 
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      const buildingType = buildingTypeFor(building, buildingTypes);
+      const buildingType = buildingTypeFor(selectedUnit, building, buildingTypes);
       const snapshot = createOfferSnapshot({
         project,
         unit: toOfferUnit(selectedUnit),
-        building,
+        building: {
+          id: building.id,
+          code: building.code,
+          master_plan_x: building.master_plan_x,
+          master_plan_y: building.master_plan_y,
+        },
         buildingType,
-        includedBrochurePages: pages.filter((page) => page.project_id === project.id && page.include_in_offer),
+        includedBrochurePages: pages.filter(
+          (page) => page.project_id === project.id && page.include_in_offer,
+        ),
         plans: schedules,
       });
-      const { data: created, error: insertError } = await supabase.from("offers").insert({
+
+      const created = createOffer({
         project_id: project.id,
         unit_id: selectedUnit.id,
-        created_by: authData.user.id,
-        client_name: clientName,
-        client_email: String(form.get("client_email") ?? "").trim(),
-        client_phone: String(form.get("client_phone") ?? "").trim(),
-        agent_name: String(form.get("agent_name") ?? "").trim(),
-        agent_contact: String(form.get("agent_contact") ?? "").trim(),
+        created_by: currentUser.id,
+        client_name: cleanClientName,
+        client_email: clientEmail.trim(),
+        client_phone: clientPhone.trim(),
+        agent_name: agentName.trim(),
+        agent_contact: agentContact.trim(),
         offer_date: offerDate,
         valid_until: validUntil,
-        note: String(form.get("note") ?? "").trim(),
-        snapshot: JSON.parse(JSON.stringify(snapshot)) as Json,
-      }).select("*").single();
-      if (insertError) throw insertError;
+        note: offerNote.trim(),
+        snapshot,
+      });
       setPreview(created);
+      setClientName("");
+      setClientEmail("");
+      setClientPhone("");
+      setOfferNote("");
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The offer could not be saved.");
@@ -234,81 +372,754 @@ function OffersPage() {
     }
   }
 
+  function resetOfferForm() {
+    const today = todayIsoDate();
+    setClientName("");
+    setClientEmail("");
+    setClientPhone("");
+    setOfferNote("");
+    setOfferDate(today);
+    setValidUntil(addDaysIso(today, settings.defaultOfferValidityDays));
+    setPlanIds([]);
+    setError("");
+    setNotice("Offer form reset.");
+  }
+
+  async function handleStatusChange(offerId: string, nextStatus: OfferStatus) {
+    setError("");
+    try {
+      const updated = updateOfferStatus(offerId, nextStatus);
+      if (preview?.id === offerId) {
+        setPreview(updated);
+      }
+      setNotice(`Offer marked as ${nextStatus}.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update offer status.");
+    }
+  }
+
+  function handleReviseOffer(source: OfferRecord) {
+    setError("");
+    setProjectId(source.project_id);
+    if (source.unit_id) {
+      setUnitId(source.unit_id);
+    }
+    const matchingPlanNames = new Set(source.snapshot.plans.map((p) => p.plan.name));
+    const matchedPlanIds = plans
+      .filter((p) => p.project_id === source.project_id && matchingPlanNames.has(p.name))
+      .map((p) => p.id);
+    setPlanIds(matchedPlanIds);
+    setClientName(source.client_name);
+    setClientEmail(source.client_email);
+    setClientPhone(source.client_phone);
+    setAgentName(source.agent_name || currentUser?.name || "");
+    setAgentContact(source.agent_contact || currentUser?.email || "");
+    setOfferDate(todayIsoDate());
+    setValidUntil(addDaysIso(todayIsoDate(), settings.defaultOfferValidityDays));
+    setOfferNote(source.note);
+    setPreview(null);
+    setNotice(`Loaded ${source.client_name}’s proposal into the builder for revision.`);
+  }
+
+  async function handleCopySummary(offerRecord: OfferRecord, snap: OfferSnapshotInput) {
+    const projectName = readText(snap.project, "name") || "Property Offer";
+    const currency = readText(snap.project, "currency") || "USD";
+    const lines = [
+      `*${projectName}* — Unit Proposal`,
+      `Client: ${offerRecord.client_name}`,
+      `Unit: ${snap.unit.code} (Building ${snap.building.code}) · ${snap.unit.area} m² · ${snap.unit.bedrooms} bd`,
+      `List Price: ${formatCurrency(snap.unit.listPrice, currency)}${snap.unit.garagePrice > 0 ? ` (+ ${formatCurrency(snap.unit.garagePrice, currency)} garage)` : ""}`,
+      `Valid through: ${formatDate(offerRecord.valid_until)}`,
+      "",
+      ...snap.plans.map(({ plan, calculation }) => {
+        const downPayment = calculation.installments[0]?.totalAmount ?? 0;
+        const delivery =
+          calculation.installments.find((i) => i.deliveryMilestone)?.totalAmount ?? 0;
+        const totalPackage = calculation.planPrice + calculation.garagePrice;
+        return `• ${plan.name} (${plan.discountPercent}% off): Unit+Garage ${formatCurrency(totalPackage, currency)} | Down ${formatCurrency(downPayment, currency)} | Delivery ${formatCurrency(delivery, currency)} | Maint. ${formatCurrency(calculation.maintenanceAmount, currency)}`;
+      }),
+    ];
+    if (offerRecord.agent_name || offerRecord.agent_contact) {
+      lines.push(
+        "",
+        `Advisor: ${[offerRecord.agent_name, offerRecord.agent_contact].filter(Boolean).join(" · ")}`,
+      );
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(lines.join("\n"));
+        setNotice("Proposal summary copied for WhatsApp or email.");
+      } else {
+        setError("Clipboard access is unavailable in this browser.");
+      }
+    } catch {
+      setError("Could not copy proposal summary to the clipboard.");
+    }
+  }
+
+  async function handleDeleteOffer(offerId: string) {
+    setError("");
+    deleteOffer(offerId);
+    setConfirmDeleteId(null);
+    if (preview?.id === offerId) setPreview(null);
+    await router.invalidate();
+  }
+
+  async function handleDownloadPdf() {
+    if (!preview || !previewSnapshot) return;
+    setError("");
+    setNotice("");
+    setPdfBusy(true);
+    try {
+      const filename = await downloadOfferPdf(preview, previewSnapshot, assetUrls);
+      setNotice(`Downloaded ${filename}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not generate the PDF offer.");
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
+  async function handleQuickOfferPdf(offerRecord: OfferRecord) {
+    setError("");
+    setNotice("");
+    setOfferPdfBusyId(offerRecord.id);
+    try {
+      const paths = collectAssetPaths(offerRecord.snapshot);
+      const resolvedEntries = await Promise.all(
+        paths.map(async (path) => [path, await signedAssetUrl(path)] as const),
+      );
+      const urls = Object.fromEntries(
+        resolvedEntries.flatMap(([path, url]) => (url ? [[path, url]] : [])),
+      );
+      const filename = await downloadOfferPdf(offerRecord, offerRecord.snapshot, urls);
+      setNotice(`Downloaded ${filename}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not generate the PDF offer.");
+    } finally {
+      setOfferPdfBusyId(null);
+    }
+  }
+
+  async function handleAiDraftNote() {
+    if (!project || !selectedUnit) {
+      setError("Choose a project and available unit before drafting an AI note.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    setAiNoteBusy(true);
+    try {
+      const response = await runOpenRouterTask({
+        task: "draft_offer_note",
+        ...(settings.aiModel ? { model: settings.aiModel } : {}),
+        language: aiLanguage,
+        context: {
+          projectName: project.name,
+          developerName: project.developer_name,
+          location: project.location,
+          currency: project.currency,
+          clientName: clientName.trim() || "Valued Client",
+          unitCode: selectedUnit.code,
+          area: selectedUnit.area,
+          bedrooms: selectedUnit.bedrooms,
+          floor: selectedUnit.floor,
+          finishing: selectedUnit.finishing,
+          deliveryPeriod: selectedUnit.delivery_period,
+          listPrice: selectedUnit.list_price,
+          garagePrice: selectedUnit.garage_price,
+          validUntil,
+          selectedPlans: liveComparison,
+        },
+      });
+      if (response.task !== "draft_offer_note") {
+        throw new Error("Unexpected AI response type.");
+      }
+      setOfferNote(response.text);
+      setNotice(`AI drafted a cover note in ${aiLanguage}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not draft cover note with AI.");
+    } finally {
+      setAiNoteBusy(false);
+    }
+  }
+
+  async function handleAiClientMessage(offerRecord: OfferRecord, snap: OfferSnapshotInput) {
+    setError("");
+    setNotice("");
+    setAiMessageBusy(true);
+    try {
+      const response = await runOpenRouterTask({
+        task: "draft_client_message",
+        ...(settings.aiModel ? { model: settings.aiModel } : {}),
+        language: aiLanguage,
+        context: {
+          projectName: readText(snap.project, "name") || "Property Offer",
+          currency: readText(snap.project, "currency") || "USD",
+          clientName: offerRecord.client_name,
+          unitCode: snap.unit.code,
+          buildingCode: snap.building.code,
+          area: snap.unit.area,
+          bedrooms: snap.unit.bedrooms,
+          listPrice: snap.unit.listPrice,
+          garagePrice: snap.unit.garagePrice,
+          validUntil: offerRecord.valid_until,
+          agentName: offerRecord.agent_name,
+          plans: snap.plans.map(({ plan, calculation }) => ({
+            name: plan.name,
+            discountPercent: plan.discountPercent,
+            planPrice: calculation.planPrice,
+            downPayment: calculation.installments[0]?.totalAmount ?? 0,
+            maintenanceAmount: calculation.maintenanceAmount,
+          })),
+        },
+      });
+      if (response.task !== "draft_client_message") {
+        throw new Error("Unexpected AI response type.");
+      }
+      setAiMessagePreview(response.text);
+      setNotice(`AI drafted follow-up message in ${aiLanguage}.`);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not draft follow-up message with AI.",
+      );
+    } finally {
+      setAiMessageBusy(false);
+    }
+  }
+
   if (!projects.length) {
-    return <div className="border-y border-border py-16 text-center"><FileText aria-hidden="true" className="mx-auto size-8 text-muted-foreground" /><h1 className="mt-4 font-display text-4xl">Create an offer</h1><p className="mt-2 text-sm text-muted-foreground">Add a development before preparing a client offer.</p></div>;
+    return (
+      <div className="rounded-xl border border-border bg-card py-16 text-center">
+        <FileText aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
+        <h1 className="mt-4 font-display text-4xl">Create an offer</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Add a development before preparing a client offer.
+        </p>
+        <Button asChild className="mt-6 whitespace-nowrap" variant="outline">
+          <Link to="/app/projects">Open projects</Link>
+        </Button>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><p className="text-sm font-medium text-primary">Client proposals</p><h1 className="mt-2 font-display text-4xl sm:text-5xl">Offers</h1><p className="mt-3 text-sm text-muted-foreground">Select a unit and payment plans; the saved offer keeps its original pricing snapshot.</p></div>
-        {preview ? <Button className="no-print" onClick={() => window.print()} type="button"><Printer aria-hidden="true" /> Print offer</Button> : null}
+      <div className="no-print flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium text-primary">Client proposals</p>
+          <h1 className="mt-2 font-display text-4xl sm:text-5xl">Offers</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Prepare accurate proposals with frozen unit pricing, drawings, and instant PDF export.
+          </p>
+        </div>
+        {preview ? (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              className="rounded-lg whitespace-nowrap"
+              disabled={pdfBusy}
+              onClick={() => void handleDownloadPdf()}
+              type="button"
+            >
+              <Download aria-hidden="true" /> {pdfBusy ? "Generating PDF…" : "Download PDF"}
+            </Button>
+            <Button
+              className="rounded-lg whitespace-nowrap"
+              onClick={() => window.print()}
+              type="button"
+              variant="outline"
+            >
+              <Printer aria-hidden="true" /> Print
+            </Button>
+          </div>
+        ) : null}
       </div>
-      {error ? <p className="border-l-2 border-destructive px-3 py-2 text-sm text-destructive" role="alert">{error}</p> : null}
+
+      {error ? (
+        <div
+          className="no-print rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+          role="alert"
+        >
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div
+          className="no-print rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground"
+          role="status"
+        >
+          {notice}
+        </div>
+      ) : null}
 
       {previewSnapshot && preview ? (
         <OfferDocument
-          offer={preview}
-          snapshot={previewSnapshot}
+          aiLanguage={aiLanguage}
+          aiMessageBusy={aiMessageBusy}
+          aiMessagePreview={aiMessagePreview}
           assetUrls={assetUrls}
-          onClose={() => setPreview(null)}
+          offer={preview}
+          onAiLanguageChange={setAiLanguage}
+          onClose={() => {
+            setPreview(null);
+            setAiMessagePreview("");
+            setNotice("");
+          }}
+          onCopyAiMessage={async () => {
+            if (!aiMessagePreview) return;
+            try {
+              if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(aiMessagePreview);
+                setNotice("AI follow-up message copied to clipboard.");
+              }
+            } catch {
+              setError("Could not copy AI message to clipboard.");
+            }
+          }}
+          onCopySummary={() => void handleCopySummary(preview, previewSnapshot)}
+          onDraftClientMessage={() => void handleAiClientMessage(preview, previewSnapshot)}
+          onDownloadPdf={() => void handleDownloadPdf()}
+          onRevise={() => handleReviseOffer(preview)}
+          onStatusChange={(status) => void handleStatusChange(preview.id, status)}
+          pdfBusy={pdfBusy}
+          snapshot={previewSnapshot}
         />
       ) : (
-        <div className="grid gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(300px,0.85fr)]">
-          <form className="space-y-6 border border-border bg-card p-5 sm:p-6" onSubmit={(event) => void createOffer(event)}>
-            <div><h2 className="text-lg font-semibold">New client offer</h2><p className="mt-1 text-sm text-muted-foreground">Your offer uses current, approved project data.</p></div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Project"><Select onValueChange={(value) => setProjectId(value)} value={project?.id ?? ""}><SelectTrigger aria-label="Project"><SelectValue /></SelectTrigger><SelectContent>{projects.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select></Field>
-              <Field label="Available unit"><Select onValueChange={setUnitId} value={selectedUnit?.id ?? ""}><SelectTrigger aria-label="Available unit"><SelectValue placeholder="Choose unit" /></SelectTrigger><SelectContent>{projectUnits.map((unit) => <SelectItem key={unit.id} value={unit.id}>{unit.code} · {unit.area} m²</SelectItem>)}</SelectContent></Select></Field>
+        <div className="grid gap-8 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
+          <form
+            className="space-y-7 rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-7"
+            onSubmit={(event) => void handleCreateOffer(event)}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-border/80 pb-5">
+              <div>
+                <p className="text-xs font-medium text-primary">Step 01 · Property & Pricing</p>
+                <h2 className="mt-1 text-lg font-semibold">Select unit and payment plans</h2>
+              </div>
+              <Button
+                className="h-8 text-xs whitespace-nowrap"
+                onClick={resetOfferForm}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                Clear form
+              </Button>
             </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Project">
+                <Select onValueChange={(value) => setProjectId(value)} value={project?.id ?? ""}>
+                  <SelectTrigger aria-label="Project">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projects.map((item) => (
+                      <SelectItem key={item.id} value={item.id}>
+                        {item.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Available unit">
+                <Select onValueChange={setUnitId} value={selectedUnit?.id ?? ""}>
+                  <SelectTrigger aria-label="Available unit">
+                    <SelectValue placeholder="Choose available unit" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projectUnits.map((unit) => (
+                      <SelectItem key={unit.id} value={unit.id}>
+                        {unit.code} · {unit.area} m² ·{" "}
+                        {formatCurrency(unit.list_price, project?.currency)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+
             {selectedUnit && project ? (
-              <div className="grid grid-cols-2 gap-3 border-y border-border py-4 text-sm sm:grid-cols-4">
-                <UnitDatum label="List price" value={formatCurrency(selectedUnit.list_price, project.currency)} />
-                <UnitDatum label="Garage" value={formatCurrency(selectedUnit.garage_price, project.currency)} />
-                <UnitDatum label="Area" value={`${selectedUnit.area} m²`} />
-                <UnitDatum label="Price valid through" value={selectedUnit.price_valid_until ?? "No expiry"} />
+              <div className="grid grid-cols-2 gap-4 rounded-xl border border-border/80 bg-muted/35 p-4 text-sm sm:grid-cols-4">
+                <UnitDatum
+                  label="List price"
+                  value={formatCurrency(selectedUnit.list_price, project.currency)}
+                />
+                <UnitDatum
+                  label="Garage"
+                  value={formatCurrency(selectedUnit.garage_price, project.currency)}
+                />
+                <UnitDatum
+                  label="Dimensions"
+                  value={`${selectedUnit.area} m² · ${selectedUnit.bedrooms} bd`}
+                />
+                <UnitDatum
+                  label="Price valid through"
+                  value={
+                    selectedUnit.price_valid_until
+                      ? formatDate(selectedUnit.price_valid_until)
+                      : "No expiry"
+                  }
+                />
+              </div>
+            ) : (
+              <p className="rounded-lg border border-border/80 bg-muted/30 px-4 py-3.5 text-sm text-muted-foreground">
+                No available units in this project yet. Mark a unit as available in Inventory first.
+              </p>
+            )}
+
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-medium">Payment plans</legend>
+              {projectPlans.length ? (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {projectPlans.map((plan) => {
+                    const applies =
+                      plan.applies_to_unit_ids.length === 0 ||
+                      (selectedUnit !== null && plan.applies_to_unit_ids.includes(selectedUnit.id));
+                    const checked = planIds.includes(plan.id);
+                    const discounted =
+                      selectedUnit && project
+                        ? formatCurrency(
+                            selectedUnit.list_price * (1 - plan.discount_percent / 100),
+                            project.currency,
+                          )
+                        : null;
+                    return (
+                      <label
+                        className={`flex items-start gap-3 rounded-xl border p-3.5 transition-all ${
+                          !applies
+                            ? "border-border/40 opacity-50"
+                            : checked
+                              ? "border-primary bg-primary/5 shadow-xs cursor-pointer"
+                              : "border-border/80 hover:border-primary/40 hover:bg-muted/30 cursor-pointer"
+                        }`}
+                        key={plan.id}
+                      >
+                        <input
+                          checked={checked}
+                          className="sr-only"
+                          disabled={!applies}
+                          onChange={() => togglePlan(plan.id)}
+                          type="checkbox"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 grid size-4 shrink-0 place-items-center rounded border ${
+                            checked
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-background"
+                          }`}
+                        >
+                          {checked ? <Check className="size-3" /> : null}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold leading-snug">
+                            {plan.name}
+                          </span>
+                          <span className="mt-1 block text-xs text-muted-foreground tabular-nums">
+                            {plan.discount_percent}% off
+                            {discounted ? ` · ${discounted}` : ""}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
+                            Starts {formatDate(plan.start_date)} · {plan.schedule_rows.length} rules
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-border/80 px-4 py-3.5 text-sm text-muted-foreground">
+                  Add a valid payment plan in Payment plans first.
+                </p>
+              )}
+            </fieldset>
+
+            {liveComparison.length && project ? (
+              <div className="rounded-xl border border-primary/25 bg-primary/5 p-4">
+                <p className="text-xs font-semibold text-primary">Selected schedule preview</p>
+                <div className="mt-2.5 divide-y divide-border/70 text-sm tabular-nums">
+                  {liveComparison.map((item) => (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                      key={item.planName}
+                    >
+                      <span className="font-medium">{item.planName}</span>
+                      <span className="text-muted-foreground">
+                        <strong className="text-foreground">
+                          {formatCurrency(item.planPrice, project.currency)}
+                        </strong>{" "}
+                        · {item.installments} installments ·{" "}
+                        {formatCurrency(item.maintenanceAmount, project.currency)} maint.
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : null}
 
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Payment plans</legend>
-              {projectPlans.length ? projectPlans.map((plan) => {
-                const applies = plan.applies_to_unit_ids.length === 0 || (selectedUnit !== null && plan.applies_to_unit_ids.includes(selectedUnit.id));
-                return (
-                  <label className={`flex items-start gap-3 border px-3 py-3 ${applies ? "border-border" : "border-border/50 opacity-50"}`} key={plan.id}>
-                    <input checked={planIds.includes(plan.id)} disabled={!applies} onChange={() => togglePlan(plan.id)} type="checkbox" />
-                    <span className="min-w-0"><span className="block text-sm font-medium">{plan.name}</span><span className="mt-1 block text-xs text-muted-foreground">{plan.discount_percent}% discount · starts {formatDate(plan.start_date)}</span></span>
-                  </label>
-                );
-              }) : <p className="border-y border-border py-3 text-sm text-muted-foreground">Add a valid payment plan first.</p>}
-            </fieldset>
+            <div className="border-t border-border/80 pt-5">
+              <p className="text-xs font-medium text-primary">Step 02 · Client & Proposal Dates</p>
+              <h2 className="mt-1 text-lg font-semibold">Recipient & advisor details</h2>
+            </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Client name"><Input autoComplete="name" name="client_name" placeholder="Client’s full name" required /></Field>
-              <Field label="Client email"><Input autoComplete="email" name="client_email" placeholder="client@email.com" type="email" /></Field>
-              <Field label="Client phone"><Input autoComplete="tel" name="client_phone" placeholder="+1 555 0100" type="tel" /></Field>
-              <Field label="Agent name"><Input autoComplete="name" name="agent_name" placeholder="Your name" /></Field>
-              <Field label="Agent contact"><Input defaultValue={agentEmail} name="agent_contact" placeholder="Email or phone" /></Field>
-              <Field label="Offer date"><Input onChange={(event) => setOfferDate(event.target.value)} name="offer_date" required type="date" value={offerDate} /></Field>
-              <Field label="Valid through"><Input onChange={(event) => setValidUntil(event.target.value)} name="valid_until" required type="date" value={validUntil} /></Field>
-              <Field className="sm:col-span-2" label="Optional note"><Textarea className="min-h-20" name="note" placeholder="A note for this client" /></Field>
+              <Field label="Client name">
+                <Input
+                  autoComplete="name"
+                  name="client_name"
+                  onChange={(event) => setClientName(event.target.value)}
+                  placeholder="Client’s full name"
+                  required
+                  value={clientName}
+                />
+              </Field>
+              <Field label="Client email">
+                <Input
+                  autoComplete="email"
+                  name="client_email"
+                  onChange={(event) => setClientEmail(event.target.value)}
+                  placeholder="client@example.com"
+                  type="email"
+                  value={clientEmail}
+                />
+              </Field>
+              <Field label="Client phone">
+                <Input
+                  autoComplete="tel"
+                  name="client_phone"
+                  onChange={(event) => setClientPhone(event.target.value)}
+                  placeholder="+1 555 0100"
+                  type="tel"
+                  value={clientPhone}
+                />
+              </Field>
+              <Field label="Agent name">
+                <Input
+                  autoComplete="name"
+                  name="agent_name"
+                  onChange={(event) => setAgentName(event.target.value)}
+                  placeholder="Your name"
+                  value={agentName}
+                />
+              </Field>
+              <Field label="Agent contact">
+                <Input
+                  name="agent_contact"
+                  onChange={(event) => setAgentContact(event.target.value)}
+                  placeholder="Email or phone"
+                  value={agentContact}
+                />
+              </Field>
+              <Field label="Offer date">
+                <Input
+                  name="offer_date"
+                  onChange={(event) => setOfferDate(event.target.value)}
+                  required
+                  type="date"
+                  value={offerDate}
+                />
+              </Field>
+              <Field label="Valid through">
+                <Input
+                  name="valid_until"
+                  onChange={(event) => setValidUntil(event.target.value)}
+                  required
+                  type="date"
+                  value={validUntil}
+                />
+              </Field>
+              <div className="space-y-2 sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label htmlFor="offer-proposal-note">Proposal note</Label>
+                  <div className="flex items-center gap-2">
+                    <Select onValueChange={setAiLanguage} value={aiLanguage}>
+                      <SelectTrigger
+                        aria-label="Proposal AI language"
+                        className="h-7 w-28 text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {OPENROUTER_LANGUAGES.map((lang) => (
+                          <SelectItem key={lang} value={lang}>
+                            {lang}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      className="h-7 px-2.5 text-xs whitespace-nowrap"
+                      disabled={aiNoteBusy || !selectedUnit}
+                      onClick={() => void handleAiDraftNote()}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      <Sparkles aria-hidden="true" className="size-3.5 text-primary" />
+                      {aiNoteBusy ? "Drafting…" : "AI Draft Note"}
+                    </Button>
+                  </div>
+                </div>
+                <Textarea
+                  className="min-h-20"
+                  id="offer-proposal-note"
+                  name="note"
+                  onChange={(event) => setOfferNote(event.target.value)}
+                  placeholder="Optional note for this client proposal — or use AI Draft Note above"
+                  value={offerNote}
+                />
+              </div>
             </div>
-            {project && !project.disclaimer.trim() ? <p className="text-sm text-destructive">Add a legal disclaimer to this project before creating an offer.</p> : null}
-            <div className="flex justify-end"><Button disabled={busy || !projectUnits.length || !projectPlans.length} type="submit"><Plus aria-hidden="true" /> {busy ? "Preparing…" : "Create & preview offer"}</Button></div>
+
+            {project && !project.disclaimer.trim() ? (
+              <p className="text-sm text-destructive">
+                Add a legal disclaimer to {project.name} in Projects before creating an offer.
+              </p>
+            ) : null}
+
+            <div className="flex justify-end border-t border-border/80 pt-5">
+              <Button
+                className="h-10 rounded-lg whitespace-nowrap"
+                disabled={busy || !projectUnits.length || !projectPlans.length}
+                type="submit"
+              >
+                <Plus aria-hidden="true" /> {busy ? "Preparing…" : "Create & preview offer"}
+              </Button>
+            </div>
           </form>
 
-          <section>
-            <h2 className="mb-4 text-lg font-semibold">Recent offers</h2>
-            {offers.length ? (
-              <div className="divide-y divide-border border-y border-border">
-                {offers.map((offer) => (
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-4" key={offer.id}>
-                    <div><p className="font-medium">{offer.client_name}</p><p className="mt-1 text-sm text-muted-foreground">{offer.unit_id ? "Saved unit snapshot" : "Saved offer"} · {formatDate(offer.created_at)}</p></div>
-                    <Button onClick={() => setPreview(offer)} size="sm" type="button" variant="outline">Open</Button>
-                  </div>
-                ))}
+          <section className="space-y-4 self-start rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold">Saved offers</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {offers.length} total saved
+                </p>
               </div>
-            ) : <div className="border-y border-border py-12 text-center"><FileText aria-hidden="true" className="mx-auto size-8 text-muted-foreground" /><p className="mt-3 font-medium">No offers yet</p><p className="mt-1 text-sm text-muted-foreground">Completed offers will be saved here.</p></div>}
+            </div>
+
+            {offers.length > 0 ? (
+              <div className="relative">
+                <Search
+                  aria-hidden="true"
+                  className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  aria-label="Search saved offers"
+                  className="pl-9"
+                  onChange={(e) => setOfferSearch(e.target.value)}
+                  placeholder="Search client or unit code"
+                  value={offerSearch}
+                />
+              </div>
+            ) : null}
+
+            {filteredOffers.length ? (
+              <div className="divide-y divide-border/80 border-t border-border/80">
+                {filteredOffers.map((offer) => {
+                  const currency = readText(offer.snapshot.project, "currency") || "USD";
+                  const confirming = confirmDeleteId === offer.id;
+                  const status: OfferStatus = offer.status ?? "sent";
+                  return (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-3 last:pb-0"
+                      key={offer.id}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate font-medium">{offer.client_name}</p>
+                          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs capitalize text-muted-foreground">
+                            <span
+                              className={`size-1.5 rounded-full ${offerStatusDotClass(status)}`}
+                            />
+                            {status}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                          {offer.snapshot.unit.code} ·{" "}
+                          {formatCurrency(offer.snapshot.unit.listPrice, currency)} ·{" "}
+                          {formatDate(offer.created_at)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          className="h-8 rounded-md"
+                          onClick={() => {
+                            setAiMessagePreview("");
+                            setPreview(offer);
+                          }}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          Open
+                        </Button>
+                        <Button
+                          aria-label={`Download PDF for ${offer.client_name}`}
+                          className="h-8 rounded-md px-2.5 text-xs whitespace-nowrap"
+                          disabled={offerPdfBusyId === offer.id}
+                          onClick={() => void handleQuickOfferPdf(offer)}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <Download aria-hidden="true" className="size-3.5" />
+                          {offerPdfBusyId === offer.id ? "…" : "PDF"}
+                        </Button>
+                        {isAdmin ? (
+                          confirming ? (
+                            <div className="inline-flex items-center gap-1">
+                              <Button
+                                className="h-8 px-2 text-xs"
+                                onClick={() => void handleDeleteOffer(offer.id)}
+                                size="sm"
+                                type="button"
+                                variant="destructive"
+                              >
+                                Confirm
+                              </Button>
+                              <Button
+                                className="h-8 px-2 text-xs"
+                                onClick={() => setConfirmDeleteId(null)}
+                                size="sm"
+                                type="button"
+                                variant="ghost"
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              aria-label={`Delete offer for ${offer.client_name}`}
+                              className="size-8 text-muted-foreground hover:text-destructive"
+                              onClick={() => setConfirmDeleteId(offer.id)}
+                              size="icon"
+                              type="button"
+                              variant="ghost"
+                            >
+                              <Trash2 aria-hidden="true" className="size-3.5" />
+                            </Button>
+                          )
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="border-t border-border/80 py-10 text-center">
+                <FileText aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
+                <p className="mt-3 font-medium">
+                  {offers.length ? "No matching offers" : "No offers yet"}
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {offers.length
+                    ? "Try another client name or unit code."
+                    : "Prepared offers will appear here."}
+                </p>
+              </div>
+            )}
           </section>
         </div>
       )}
@@ -316,60 +1127,357 @@ function OffersPage() {
   );
 }
 
-function OfferDocument({ offer, snapshot, assetUrls, onClose }: {
+function OfferDocument({
+  offer,
+  snapshot,
+  assetUrls,
+  aiLanguage,
+  aiMessageBusy,
+  aiMessagePreview,
+  onAiLanguageChange,
+  onClose,
+  onCopyAiMessage,
+  onDownloadPdf,
+  onDraftClientMessage,
+  onRevise,
+  onCopySummary,
+  onStatusChange,
+  pdfBusy,
+}: {
   offer: OfferRecord;
   snapshot: OfferSnapshotInput;
   assetUrls: Record<string, string>;
+  aiLanguage: string;
+  aiMessageBusy: boolean;
+  aiMessagePreview: string;
+  onAiLanguageChange: (language: string) => void;
   onClose: () => void;
+  onCopyAiMessage: () => void;
+  onDownloadPdf: () => void;
+  onDraftClientMessage: () => void;
+  onRevise: () => void;
+  onCopySummary: () => void;
+  onStatusChange: (status: OfferStatus) => void;
+  pdfBusy: boolean;
 }) {
   const projectName = readText(snapshot.project, "name") || "Property offer";
+  const developerName = readText(snapshot.project, "developer_name") || projectName;
+  const projectLocation = readText(snapshot.project, "location");
   const currency = readText(snapshot.project, "currency") || "USD";
+  const brandColor = readText(snapshot.project, "brand_color") || "#1A3C34";
+  const logoPath = readText(snapshot.project, "logo_path");
+  const logoSrc = logoPath ? assetUrls[logoPath] : undefined;
   const masterPath = readText(snapshot.project, "master_plan_path");
   const floorPath = readText(snapshot.buildingType, "floor_plan_path");
+  const currentStatus: OfferStatus = offer.status ?? "sent";
+
   return (
-    <div className="space-y-5">
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 border-y border-border py-3">
-        <div><p className="font-medium">Offer for {offer.client_name}</p><p className="text-sm text-muted-foreground">Saved {formatDate(offer.created_at)} · valid through {formatDate(offer.valid_until)}</p></div>
-        <Button onClick={onClose} type="button" variant="outline">Back to offers</Button>
+    <div className="mx-auto max-w-[880px] space-y-6">
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card px-4 py-3 shadow-xs">
+        <div className="flex items-center gap-3">
+          <Button onClick={onClose} size="sm" type="button" variant="ghost">
+            <ArrowLeft aria-hidden="true" /> Back
+          </Button>
+          <div className="h-5 w-px bg-border" />
+          <div>
+            <p className="text-sm font-semibold">Proposal for {offer.client_name}</p>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {snapshot.unit.code} · Valid through {formatDate(offer.valid_until)}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            onValueChange={(value) => onStatusChange(value as OfferStatus)}
+            value={currentStatus}
+          >
+            <SelectTrigger aria-label="Offer status" className="h-8 w-32 text-xs capitalize">
+              <span className="flex items-center gap-2">
+                <span className={`size-2 rounded-full ${offerStatusDotClass(currentStatus)}`} />
+                <SelectValue />
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="draft">Draft</SelectItem>
+              <SelectItem value="sent">Sent</SelectItem>
+              <SelectItem value="accepted">Accepted</SelectItem>
+              <SelectItem value="expired">Expired</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            className="whitespace-nowrap"
+            onClick={onRevise}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <RefreshCw aria-hidden="true" className="size-3.5" /> Revise
+          </Button>
+          <Button
+            className="whitespace-nowrap"
+            disabled={aiMessageBusy}
+            onClick={onDraftClientMessage}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <Sparkles aria-hidden="true" className="size-3.5 text-primary" />
+            {aiMessageBusy ? "Drafting…" : "AI Message"}
+          </Button>
+          <Button
+            className="whitespace-nowrap"
+            onClick={onCopySummary}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <Copy aria-hidden="true" className="size-3.5" /> Copy summary
+          </Button>
+          <Button disabled={pdfBusy} onClick={onDownloadPdf} size="sm" type="button">
+            <Download aria-hidden="true" /> {pdfBusy ? "Generating PDF…" : "Download PDF"}
+          </Button>
+          <Button onClick={() => window.print()} size="sm" type="button" variant="outline">
+            <Printer aria-hidden="true" /> Print
+          </Button>
+        </div>
       </div>
 
-      <section className="print-sheet print-page-break border border-border bg-card p-7 sm:p-10">
-        <p className="text-xs font-semibold uppercase text-primary">Unit Offer · Client proposal</p>
-        <h2 className="mt-8 font-display text-4xl sm:text-5xl">{projectName}</h2>
-        <p className="mt-3 text-lg text-muted-foreground">Prepared for {offer.client_name}</p>
-        <div className="mt-10 grid gap-6 border-y border-border py-5 sm:grid-cols-2">
-          <UnitDatum label="Unit" value={snapshot.unit.code} />
-          <UnitDatum label="Building" value={snapshot.building.code} />
-          <UnitDatum label="Offer date" value={formatDate(offer.offer_date)} />
-          <UnitDatum label="Valid through" value={formatDate(offer.valid_until)} />
+      {aiMessagePreview ? (
+        <div className="no-print space-y-2.5 rounded-xl border border-primary/30 bg-primary/5 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+              <Sparkles aria-hidden="true" className="size-3.5" />
+              AI Client Follow-up ({aiLanguage})
+            </p>
+            <div className="flex items-center gap-2">
+              <Select onValueChange={onAiLanguageChange} value={aiLanguage}>
+                <SelectTrigger aria-label="Message language" className="h-7 w-28 bg-card text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {OPENROUTER_LANGUAGES.map((lang) => (
+                    <SelectItem key={lang} value={lang}>
+                      {lang}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                className="h-7 px-2.5 text-xs"
+                disabled={aiMessageBusy}
+                onClick={onDraftClientMessage}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Regenerate
+              </Button>
+              <Button
+                className="h-7 px-2.5 text-xs"
+                onClick={onCopyAiMessage}
+                size="sm"
+                type="button"
+              >
+                <Copy aria-hidden="true" className="size-3" /> Copy
+              </Button>
+            </div>
+          </div>
+          <p className="whitespace-pre-wrap text-sm leading-6 text-foreground">
+            {aiMessagePreview}
+          </p>
         </div>
-        <div className="mt-8 flex flex-wrap items-end justify-between gap-4">
-          <div><p className="text-sm text-muted-foreground">List price</p><p className="mt-1 font-display text-4xl">{formatCurrency(snapshot.unit.listPrice, currency)}</p></div>
-          <div className="text-right text-sm text-muted-foreground"><p>{snapshot.unit.bedrooms} bedrooms · {snapshot.unit.area} m²</p><p className="mt-1">{snapshot.unit.finishing || "Finishing to be confirmed"}</p></div>
+      ) : null}
+
+      {/* Sheet 1: Cover */}
+      <section className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
+        <div className="px-7 py-6 text-white sm:px-10" style={{ backgroundColor: brandColor }}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              {logoSrc ? (
+                <img
+                  alt={`${developerName} logo`}
+                  className="size-12 rounded-lg bg-white/95 object-contain p-1.5 shadow-xs"
+                  referrerPolicy="no-referrer"
+                  src={logoSrc}
+                />
+              ) : null}
+              <div>
+                <p className="text-xs font-medium text-white/80">Official Unit Proposal</p>
+                <p className="mt-1 text-lg font-semibold">{developerName}</p>
+                {projectLocation ? (
+                  <p className="mt-0.5 text-xs text-white/75">{projectLocation}</p>
+                ) : null}
+              </div>
+            </div>
+            <div className="text-right text-xs text-white/80 tabular-nums">
+              <p>Ref #{offer.id.slice(0, 8).toUpperCase()}</p>
+              <p className="mt-0.5">Issued {formatDate(offer.offer_date)}</p>
+              <p className="mt-0.5">Valid through {formatDate(offer.valid_until)}</p>
+            </div>
+          </div>
         </div>
-        {offer.note ? <p className="mt-8 border-l-2 border-primary pl-4 text-sm leading-6">{offer.note}</p> : null}
+
+        <div className="p-7 sm:p-10">
+          <h2 className="font-display text-4xl sm:text-5xl">{projectName}</h2>
+          <p className="mt-3 text-lg text-muted-foreground">
+            Prepared exclusively for{" "}
+            <span className="font-medium text-foreground">{offer.client_name}</span>
+          </p>
+          {offer.client_email || offer.client_phone ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {[offer.client_email, offer.client_phone].filter(Boolean).join(" · ")}
+            </p>
+          ) : null}
+
+          <div className="mt-8 grid gap-5 rounded-xl border border-border/80 bg-muted/30 p-5 sm:grid-cols-2 md:grid-cols-4">
+            <UnitDatum label="Unit code" value={snapshot.unit.code} />
+            <UnitDatum label="Building" value={`Building ${snapshot.building.code}`} />
+            <UnitDatum
+              label="Floor / Door"
+              value={`${snapshot.unit.floor || "—"} / ${snapshot.unit.unitNumber || "—"}`}
+            />
+            <UnitDatum
+              label="Dimensions"
+              value={`${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bd`}
+            />
+          </div>
+
+          <div className="mt-8 flex flex-wrap items-end justify-between gap-6 border-t border-border/80 pt-6">
+            <div>
+              <p className="text-sm text-muted-foreground">Standard list price</p>
+              <p className="mt-1 font-display text-4xl tabular-nums">
+                {formatCurrency(snapshot.unit.listPrice, currency)}
+              </p>
+            </div>
+            <div className="text-right text-sm text-muted-foreground tabular-nums">
+              <p>
+                {snapshot.unit.garagePrice > 0
+                  ? `Garage ${formatCurrency(snapshot.unit.garagePrice, currency)}`
+                  : "Standard unit package"}
+              </p>
+              <p className="mt-1">{snapshot.unit.finishing || "Finishing per specification"}</p>
+            </div>
+          </div>
+
+          {snapshot.plans.length ? (
+            <div className="mt-8">
+              <p className="mb-2.5 text-sm font-semibold">Included payment options</p>
+              <div className="overflow-x-auto rounded-lg border border-border/80">
+                <table className="w-full min-w-[580px] text-left text-xs tabular-nums">
+                  <thead className="text-white" style={{ backgroundColor: brandColor }}>
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Payment option</th>
+                      <th className="px-3 py-2 font-medium text-right">Disc.</th>
+                      <th className="px-3 py-2 font-medium text-right">Down payment</th>
+                      <th className="px-3 py-2 font-medium text-right">At delivery</th>
+                      <th className="px-3 py-2 font-medium text-right">Unit + garage</th>
+                      <th className="px-3 py-2 font-medium text-right">Maint.</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {snapshot.plans.map(({ plan, calculation }) => {
+                      const downPayment = calculation.installments[0]?.totalAmount ?? 0;
+                      const delivery =
+                        calculation.installments.find((item) => item.deliveryMilestone)
+                          ?.totalAmount ?? 0;
+                      return (
+                        <tr key={plan.name}>
+                          <td className="px-3 py-2 font-medium">{plan.name}</td>
+                          <td className="px-3 py-2 text-right">{plan.discountPercent}%</td>
+                          <td className="px-3 py-2 text-right">
+                            {formatCurrency(downPayment, currency)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {delivery > 0 ? formatCurrency(delivery, currency) : "—"}
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold">
+                            {formatCurrency(
+                              calculation.planPrice + calculation.garagePrice,
+                              currency,
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {formatCurrency(calculation.maintenanceAmount, currency)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+
+          {offer.note ? (
+            <div className="mt-8 rounded-lg border border-border/80 bg-muted/30 p-4 text-sm leading-6">
+              <p className="mb-1 text-xs font-semibold" style={{ color: brandColor }}>
+                Advisor note
+              </p>
+              {offer.note}
+            </div>
+          ) : null}
+        </div>
       </section>
 
+      {/* Optional Brochure Pages */}
       {snapshot.includedBrochurePages.map((page, index) => {
         const path = readText(page, "image_path");
         const source = assetUrls[path];
         return (
-          <section className="print-sheet print-page-break grid min-h-[60vh] place-items-center border border-border bg-card p-5" key={`${path}-${index}`}>
-            {source ? <img alt={`${projectName} brochure page ${index + 1}`} className="max-h-[78vh] w-full object-contain" src={source} /> : <p className="text-sm text-muted-foreground">Brochure page {index + 1}</p>}
+          <section
+            className="print-sheet print-page-break grid min-h-[60vh] place-items-center rounded-xl border border-border/80 bg-card p-6 shadow-sm"
+            key={`${path}-${index}`}
+          >
+            {source ? (
+              <img
+                alt={`${projectName} brochure page ${index + 1}`}
+                className="max-h-[78vh] w-full object-contain"
+                referrerPolicy="no-referrer"
+                src={source}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">Brochure page {index + 1}</p>
+            )}
           </section>
         );
       })}
 
-      <section className="print-sheet print-page-break border border-border bg-card p-7 sm:p-10">
+      {/* Master Plan & Location */}
+      <section className="print-sheet print-page-break rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
         <h2 className="font-display text-3xl">Location & unit</h2>
-        <p className="mt-2 text-sm text-muted-foreground">Building {snapshot.building.code} · Unit {snapshot.unit.code}</p>
-        <div className="relative mt-6 overflow-hidden border border-border bg-muted">
-          {masterPath && assetUrls[masterPath] ? <img alt={`${projectName} site plan`} className="block h-auto w-full" src={assetUrls[masterPath]} /> : <div className="grid aspect-[4/3] place-items-center text-sm text-muted-foreground">Master plan unavailable</div>}
-          {snapshot.building.master_plan_x !== null && snapshot.building.master_plan_y !== null && masterPath && assetUrls[masterPath] ? (
-            <span className="absolute grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-background bg-primary text-xs font-bold text-primary-foreground" style={{ left: `${snapshot.building.master_plan_x}%`, top: `${snapshot.building.master_plan_y}%` }}>{snapshot.building.code}</span>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          Building {snapshot.building.code} · Unit {snapshot.unit.code}
+        </p>
+        <div className="relative mt-6 overflow-hidden rounded-lg border border-border/80 bg-muted">
+          {masterPath && assetUrls[masterPath] ? (
+            <img
+              alt={`${projectName} site plan`}
+              className="block h-auto w-full"
+              referrerPolicy="no-referrer"
+              src={assetUrls[masterPath]}
+            />
+          ) : (
+            <div className="grid aspect-[4/3] place-items-center text-sm text-muted-foreground">
+              Master plan image unavailable
+            </div>
+          )}
+          {snapshot.building.master_plan_x !== null &&
+          snapshot.building.master_plan_y !== null &&
+          masterPath &&
+          assetUrls[masterPath] ? (
+            <span
+              className="absolute grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white text-xs font-bold text-white shadow"
+              style={{
+                left: `${snapshot.building.master_plan_x}%`,
+                top: `${snapshot.building.master_plan_y}%`,
+                backgroundColor: brandColor,
+              }}
+            >
+              {snapshot.building.code}
+            </span>
           ) : null}
         </div>
-        <div className="mt-5 grid grid-cols-2 gap-4 border-t border-border pt-4 text-sm sm:grid-cols-4">
+        <div className="mt-6 grid grid-cols-2 gap-4 border-t border-border/80 pt-5 text-sm sm:grid-cols-4">
           <UnitDatum label="Floor" value={snapshot.unit.floor || "—"} />
           <UnitDatum label="Area" value={`${snapshot.unit.area} m²`} />
           <UnitDatum label="Bedrooms" value={String(snapshot.unit.bedrooms)} />
@@ -377,33 +1485,134 @@ function OfferDocument({ offer, snapshot, assetUrls, onClose }: {
         </div>
       </section>
 
-      <section className="print-sheet print-page-break border border-border bg-card p-7 sm:p-10">
-        <h2 className="font-display text-3xl">Floor plan</h2>
-        <p className="mt-2 text-sm text-muted-foreground">{readText(snapshot.buildingType, "name") || "Unit type"}</p>
-        <div className="mt-6 grid min-h-[40vh] place-items-center border border-border bg-muted p-4">
-          {floorPath && assetUrls[floorPath] ? <img alt={`${snapshot.unit.code} floor plan`} className="max-h-[60vh] w-full object-contain" src={assetUrls[floorPath]} /> : <p className="text-sm text-muted-foreground">Floor plan not uploaded.</p>}
+      {/* Floor Plan */}
+      <section className="print-sheet print-page-break rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
+        <h2 className="font-display text-3xl">Architectural floor plan</h2>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          {readText(snapshot.buildingType, "name") || "Architectural unit layout"}
+        </p>
+        <div className="mt-6 grid min-h-[40vh] place-items-center rounded-lg border border-border/80 bg-muted/50 p-4">
+          {floorPath && assetUrls[floorPath] ? (
+            <img
+              alt={`${snapshot.unit.code} floor plan`}
+              className="max-h-[60vh] w-full object-contain"
+              referrerPolicy="no-referrer"
+              src={assetUrls[floorPath]}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Floor plan not attached to this building type.
+            </p>
+          )}
         </div>
       </section>
 
-      <section className="print-sheet print-page-break border border-border bg-card p-7 sm:p-10">
+      {/* Payment Schedules */}
+      <section className="print-sheet print-page-break rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
         <h2 className="font-display text-3xl">Payment schedule</h2>
-        {snapshot.plans.map(({ plan, calculation }) => (
-          <div className="mt-7" key={plan.name}>
-            <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-lg font-semibold">{plan.name}</h3><p className="text-sm text-muted-foreground">Unit price after discount: {formatCurrency(calculation.planPrice, currency)}</p></div>
-            <div className="mt-3 overflow-x-auto border-y border-border">
-              <table className="w-full min-w-[600px] text-left text-sm"><thead className="border-b border-border bg-muted text-xs uppercase text-muted-foreground"><tr><th className="px-2 py-2">Payment</th><th className="px-2 py-2">Due date</th><th className="px-2 py-2">Unit payment</th><th className="px-2 py-2">Garage</th><th className="px-2 py-2">Total</th></tr></thead><tbody className="divide-y divide-border">{calculation.installments.map((item) => <tr key={`${plan.name}-${item.number}`}><td className="px-2 py-2">{item.label}{item.deliveryMilestone ? " · delivery" : ""}</td><td className="px-2 py-2">{formatDate(item.date)}</td><td className="px-2 py-2">{formatCurrency(item.amount, currency)}</td><td className="px-2 py-2">{formatCurrency(item.garageAmount, currency)}</td><td className="px-2 py-2 font-medium">{formatCurrency(item.totalAmount, currency)}</td></tr>)}</tbody></table>
+        {snapshot.plans.map(({ plan, calculation }) => {
+          const totalPrincipal = calculation.installments.reduce((s, r) => s + r.amount, 0);
+          const totalGarage = calculation.installments.reduce((s, r) => s + r.garageAmount, 0);
+          const grandTotal = calculation.installments.reduce((s, r) => s + r.totalAmount, 0);
+          return (
+            <div className="mt-7" key={plan.name}>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-lg font-semibold">{plan.name}</h3>
+                <p className="text-sm text-muted-foreground tabular-nums">
+                  {plan.discountPercent}% discount · Unit price:{" "}
+                  <strong className="text-foreground">
+                    {formatCurrency(calculation.planPrice, currency)}
+                  </strong>
+                </p>
+              </div>
+              <div className="mt-3 overflow-x-auto rounded-lg border border-border/80">
+                <table className="w-full min-w-[600px] text-left text-sm tabular-nums">
+                  <thead className="border-b border-border/80 bg-muted/60 text-xs font-medium text-muted-foreground">
+                    <tr>
+                      <th className="px-3.5 py-2.5">Payment</th>
+                      <th className="px-3.5 py-2.5">Due date</th>
+                      <th className="px-3.5 py-2.5 text-right">Unit payment</th>
+                      <th className="px-3.5 py-2.5 text-right">Garage</th>
+                      <th className="px-3.5 py-2.5 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {calculation.installments.map((item) => (
+                      <tr
+                        className={item.deliveryMilestone ? "bg-primary/5 font-medium" : ""}
+                        key={`${plan.name}-${item.number}`}
+                      >
+                        <td className="px-3.5 py-2.5">
+                          {item.label}
+                          {item.deliveryMilestone ? " · Delivery" : ""}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-muted-foreground">
+                          {formatDate(item.date)}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          {formatCurrency(item.amount, currency)}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          {item.garageAmount > 0
+                            ? formatCurrency(item.garageAmount, currency)
+                            : "—"}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-medium">
+                          {formatCurrency(item.totalAmount, currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t border-border bg-muted/40 font-semibold">
+                    <tr>
+                      <td className="px-3.5 py-2.5" colSpan={2}>
+                        Schedule total
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right">
+                        {formatCurrency(totalPrincipal, currency)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right">
+                        {formatCurrency(totalGarage, currency)}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-right">
+                        {formatCurrency(grandTotal, currency)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <p className="mt-3 text-sm tabular-nums">
+                Maintenance reserve:{" "}
+                <strong>{formatCurrency(calculation.maintenanceAmount, currency)}</strong>{" "}
+                <span className="text-muted-foreground">(separate lump sum at handover)</span>
+              </p>
             </div>
-            <p className="mt-3 text-sm">Maintenance: {formatCurrency(calculation.maintenanceAmount, currency)} <span className="text-muted-foreground">(separate lump sum)</span></p>
-          </div>
-        ))}
+          );
+        })}
       </section>
 
-      <section className="print-sheet border border-border bg-card p-7 sm:p-10">
+      {/* Terms & Contacts */}
+      <section className="print-sheet rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
         <h2 className="font-display text-3xl">Important information</h2>
-        <p className="mt-5 whitespace-pre-wrap text-sm leading-7">{readText(snapshot.project, "disclaimer")}</p>
-        <div className="mt-8 grid gap-5 border-t border-border pt-5 sm:grid-cols-2">
-          <div><p className="text-xs uppercase text-muted-foreground">Developer</p><p className="mt-2 font-medium">{readText(snapshot.project, "developer_name") || projectName}</p><p className="mt-1 text-sm">{readText(snapshot.project, "developer_email")}</p><p className="text-sm">{readText(snapshot.project, "developer_phone")}</p></div>
-          <div><p className="text-xs uppercase text-muted-foreground">Your agent</p><p className="mt-2 font-medium">{offer.agent_name || "Sales representative"}</p><p className="mt-1 text-sm">{offer.agent_contact}</p></div>
+        <p className="mt-5 whitespace-pre-wrap text-sm leading-7 text-muted-foreground">
+          {readText(snapshot.project, "disclaimer")}
+        </p>
+        <div className="mt-8 grid gap-6 border-t border-border/80 pt-6 sm:grid-cols-2">
+          <div className="rounded-lg border border-border/80 bg-muted/25 p-4">
+            <p className="text-xs font-medium text-muted-foreground">Developer</p>
+            <p className="mt-1.5 font-semibold">{developerName}</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {readText(snapshot.project, "developer_email")}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {readText(snapshot.project, "developer_phone")}
+            </p>
+          </div>
+          <div className="rounded-lg border border-border/80 bg-muted/25 p-4">
+            <p className="text-xs font-medium text-muted-foreground">Sales advisor</p>
+            <p className="mt-1.5 font-semibold">{offer.agent_name || "Sales representative"}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{offer.agent_contact}</p>
+          </div>
         </div>
       </section>
     </div>
@@ -411,7 +1620,7 @@ function OfferDocument({ offer, snapshot, assetUrls, onClose }: {
 }
 
 function fromPlanRecord(record: PlanRecord): PaymentPlan {
-  const rows = Array.isArray(record.schedule_rows) ? record.schedule_rows as unknown as PaymentScheduleRow[] : [];
+  const rows = Array.isArray(record.schedule_rows) ? record.schedule_rows : [];
   return {
     name: record.name,
     discountPercent: Number(record.discount_percent),
@@ -439,12 +1648,36 @@ function toOfferUnit(unit: Unit): OfferUnit {
     garagePrice: unit.garage_price,
     priceValidUntil: unit.price_valid_until,
     maintenancePercent: unit.maintenance_percent,
-    maintenanceBase: unit.maintenance_base as OfferUnit["maintenanceBase"],
+    maintenanceBase: unit.maintenance_base,
   };
 }
 
-function buildingTypeFor(building: Building, types: BuildingType[]): BuildingType | null {
-  return types.find((item) => item.id === building.building_type_id) ?? null;
+function buildingTypeFor(
+  unit: Unit,
+  building: Building,
+  types: BuildingType[],
+): Record<string, unknown> | null {
+  const targetId = unit.building_type_id ?? building.building_type_id;
+  const resolved = types.find((item) => item.id === targetId) ?? null;
+  if (unit.floor_plan_path) {
+    return {
+      ...(resolved ?? {
+        id: unit.id,
+        project_id: unit.project_id,
+        name: `Unit ${unit.code} custom floor plan`,
+        specifications: [],
+      }),
+      floor_plan_path: unit.floor_plan_path,
+    };
+  }
+  return resolved;
+}
+
+function offerStatusDotClass(status: OfferStatus): string {
+  if (status === "accepted") return "bg-emerald-500";
+  if (status === "sent") return "bg-sky-500";
+  if (status === "draft") return "bg-amber-500";
+  return "bg-rose-500";
 }
 
 function readText(record: Record<string, unknown> | null, key: string): string {
@@ -454,6 +1687,7 @@ function readText(record: Record<string, unknown> | null, key: string): string {
 
 function collectAssetPaths(snapshot: OfferSnapshotInput): string[] {
   const paths = [
+    readText(snapshot.project, "logo_path"),
     readText(snapshot.project, "master_plan_path"),
     readText(snapshot.buildingType, "floor_plan_path"),
     ...snapshot.includedBrochurePages.map((page) => readText(page, "image_path")),
@@ -461,11 +1695,29 @@ function collectAssetPaths(snapshot: OfferSnapshotInput): string[] {
   return [...new Set(paths.filter(Boolean))];
 }
 
-function Field({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
+function Field({
+  label,
+  children,
+  className = "",
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
   const id = `offer-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-  return <div className={`space-y-2 ${className}`}><Label htmlFor={id}>{label}</Label>{React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })}</div>;
+  return (
+    <div className={`space-y-2 ${className}`}>
+      <Label htmlFor={id}>{label}</Label>
+      {React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })}
+    </div>
+  );
 }
 
 function UnitDatum({ label, value }: { label: string; value: string }) {
-  return <div><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 font-medium tabular-nums">{value}</p></div>;
+  return (
+    <div>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 font-medium tabular-nums">{value}</p>
+    </div>
+  );
 }

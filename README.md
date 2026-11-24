@@ -1,24 +1,25 @@
 # Unit Offer Studio
 
-I wanna create a web app that creates offers for units in realestate. make sure everything is perfect and professional.
+Unit Offer Studio is a real estate developer sales workspace for managing property developments, building plans, unit inventories, payment schedules, team access, and print-ready client offers.
 
-This project was built with [Lovable](https://lovable.dev).
+## Features
 
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/f71af759-78ba-47f6-b8f9-2e7c5e309254).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+- **Developments & Master Plans**: Configure project details, currencies, legal disclaimers, interactive building pins on uploaded site plans, reusable floor-plan types, and PDF brochure pages.
+- **Unit Inventory & CSV Import**: Manage unit pricing, dimensions, price validity dates, maintenance fees, availability statuses, and bulk CSV imports with column mapping and validation.
+- **Payment Plan Engine**: Build, validate, duplicate, and preview multi-milestone payment schedules with discounts, remainder splits, delivery milestones, and separate garage/maintenance calculations.
+- **Client Offers & Print Output**: Prepare immutable pricing snapshots and multi-page, print-ready client proposals.
+- **Team & Workspace Settings**: Manage workspace administrators, sales agents, invitations, and appearance preferences.
 
 ## Development
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+```sh
+npm install
+npm run dev
+```
+
+## Testing & Build
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+npm test
+npm run build
 ```

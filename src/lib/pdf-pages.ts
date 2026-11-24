@@ -1,31 +1,93 @@
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
-export async function renderPdfPages(file: File): Promise<Blob[]> {
+export async function renderPdfPages(
+  file: File,
+  options: { maxPages?: number; scale?: number } = {},
+): Promise<Blob[]> {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const documentTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
   const pdf = await documentTask.promise;
   const images: Blob[] = [];
+  const totalToRender = options.maxPages ? Math.min(pdf.numPages, options.maxPages) : pdf.numPages;
+  const scale = options.scale ?? 1.5;
 
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-    const page = await pdf.getPage(pageNumber);
-    const viewport = page.getViewport({ scale: 1.35 });
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("This browser could not prepare a brochure page.");
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    await page.render({ canvas, canvasContext: context, viewport }).promise;
-    const image = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error(`Brochure page ${pageNumber} could not be prepared.`));
-      }, "image/png");
-    });
-    images.push(image);
-    canvas.width = 0;
-    canvas.height = 0;
+  try {
+    for (let pageNumber = 1; pageNumber <= totalToRender; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser could not prepare a PDF page.");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvas, canvasContext: context, viewport }).promise;
+      const image = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error(`PDF page ${pageNumber} could not be prepared.`));
+        }, "image/png");
+      });
+      images.push(image);
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  } finally {
+    await pdf.cleanup?.();
   }
 
   return images;
+}
+
+export async function extractPdfContent(
+  file: File,
+  options: { maxTextPages?: number; maxImagePages?: number; scale?: number } = {},
+): Promise<{ pageCount: number; text: string; imageDataUrls: string[] }> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const documentTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const pdf = await documentTask.promise;
+
+  const textPages = Math.min(pdf.numPages, options.maxTextPages ?? 12);
+  const imagePages = Math.min(pdf.numPages, options.maxImagePages ?? 3);
+  const scale = options.scale ?? 1.25;
+  const chunks: string[] = [];
+  const imageDataUrls: string[] = [];
+
+  try {
+    for (let pageNumber = 1; pageNumber <= textPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const textContent = await page.getTextContent();
+      const line = textContent.items
+        .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (line) {
+        chunks.push(`[Page ${pageNumber}]\n${line}`);
+      }
+
+      if (pageNumber <= imagePages && typeof document !== "undefined") {
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        if (context) {
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          await page.render({ canvas, canvasContext: context, viewport }).promise;
+          imageDataUrls.push(canvas.toDataURL("image/jpeg", 0.82));
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      }
+    }
+  } finally {
+    await pdf.cleanup?.();
+  }
+
+  return {
+    pageCount: pdf.numPages,
+    text: chunks.join("\n\n"),
+    imageDataUrls,
+  };
 }
