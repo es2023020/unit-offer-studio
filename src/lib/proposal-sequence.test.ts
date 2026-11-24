@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  assignBrochureSlots,
+  buildOfferPagePlan,
+  LEGACY_PAGE_TYPE_TO_SLOT,
+  looksLikeGeneratedPage,
+  PROPOSAL_SLOTS,
+  STATIC_SLOT_ORDER,
+} from "@/lib/proposal-sequence";
+
+describe("proposal slot table", () => {
+  it("defines the full 23-page sequence", () => {
+    expect(PROPOSAL_SLOTS).toHaveLength(23);
+    expect(PROPOSAL_SLOTS.map((slot) => slot.slot)).toEqual(
+      Array.from({ length: 23 }, (_, i) => i + 1),
+    );
+  });
+
+  it("has 19 static brochure slots", () => {
+    expect(STATIC_SLOT_ORDER).toHaveLength(19);
+    expect(STATIC_SLOT_ORDER[0]).toBe("cover");
+    expect(STATIC_SLOT_ORDER[STATIC_SLOT_ORDER.length - 1]).toBe("about_developer");
+  });
+
+  it("maps legacy page types onto slots", () => {
+    expect(LEGACY_PAGE_TYPE_TO_SLOT["amenities"]).toBe("facilities");
+    expect(LEGACY_PAGE_TYPE_TO_SLOT["renders"]).toBe("apartments_render");
+  });
+});
+
+describe("looksLikeGeneratedPage", () => {
+  it("detects payment schedule pages", () => {
+    expect(
+      looksLikeGeneratedPage("Payment Plan A Down Payment 10% Installments every 3 months"),
+    ).toBe(true);
+  });
+
+  it("detects unit callout pages", () => {
+    expect(looksLikeGeneratedPage("Unit Number A-104 Floor Plan 85 m2")).toBe(true);
+  });
+
+  it("leaves marketing pages alone", () => {
+    expect(looksLikeGeneratedPage("Experience resort living by the lagoon")).toBe(false);
+    expect(looksLikeGeneratedPage("")).toBe(false);
+  });
+});
+
+describe("assignBrochureSlots", () => {
+  it("maps a 19-page brochure positionally", () => {
+    const slots = assignBrochureSlots(Array.from({ length: 19 }, () => ""));
+    expect(slots).toEqual(STATIC_SLOT_ORDER);
+  });
+
+  it("excludes generated pages from a full 23-page proposal export", () => {
+    const texts = Array.from({ length: 23 }, () => "");
+    texts[17] = "Unit Number B-210 Master Plan callout";
+    texts[18] = "Floor Plan Unit Number B-210";
+    texts[19] = "Payment Plan A Down Payment and Installments";
+    texts[20] = "Payment Plan B Down Payment and Installments";
+    const slots = assignBrochureSlots(texts);
+    expect(slots[17]).toBeNull();
+    expect(slots[18]).toBeNull();
+    expect(slots[19]).toBeNull();
+    expect(slots[20]).toBeNull();
+    // The remaining 19 pages map positionally onto the static slots.
+    expect(slots[0]).toBe("cover");
+    expect(slots[16]).toBe("interior_features");
+    expect(slots[21]).toBe("branded_apartments");
+    expect(slots[22]).toBe("about_developer");
+  });
+
+  it("classifies by keywords and keeps slots monotonic", () => {
+    const slots = assignBrochureSlots([
+      "Project overview welcome",
+      "Location map, minutes to the airport",
+      "The clubhouse",
+      "Swimming pools and gym",
+      "About the developer and our track record",
+    ]);
+    expect(slots[0]).toBe("overview");
+    expect(slots[1]).toBe("location");
+    expect(slots[2]).toBe("clubhouse");
+    expect(slots[3]).toBe("pools_gym");
+    expect(slots[4]).toBe("about_developer");
+    const order = slots.map((key) => STATIC_SLOT_ORDER.indexOf(key!));
+    for (let i = 1; i < order.length; i += 1) {
+      expect(order[i]!).toBeGreaterThanOrEqual(order[i - 1]!);
+    }
+  });
+});
+
+describe("buildOfferPagePlan", () => {
+  const page = (slot_key: string | null, page_number: number) => ({
+    slot_key,
+    page_number,
+    include_in_offer: true,
+  });
+  const plan = (installments: number) => ({
+    calculation: { installments: Array.from({ length: installments }, (_, i) => i) },
+  });
+
+  it("assembles brochure pages and generated pages in slot order", () => {
+    const brochure = [page("cover", 1), page("overview", 2), page("about_developer", 3)];
+    const entries = buildOfferPagePlan(brochure, [plan(12), plan(4)]);
+    expect(entries.map((e) => e.kind)).toEqual([
+      "brochure",
+      "brochure",
+      "unit_master_plan",
+      "floor_plan",
+      "payment_plan",
+      "payment_plan",
+      "brochure",
+    ]);
+    expect(entries.map((e) => e.slot)).toEqual([1, 3, 18, 19, 20, 21, 23]);
+  });
+
+  it("orders payment plans longest first and labels them A then B", () => {
+    const entries = buildOfferPagePlan([], [plan(3), plan(10)]);
+    const payments = entries.filter((e) => e.kind === "payment_plan");
+    expect(payments).toHaveLength(2);
+    expect(payments[0]).toMatchObject({ planIndex: 1, label: "A", slot: 20 });
+    expect(payments[1]).toMatchObject({ planIndex: 0, label: "B", slot: 21 });
+  });
+
+  it("inserts a generated summary cover when the brochure has none", () => {
+    const entries = buildOfferPagePlan([page("overview", 1)], [plan(6), plan(2)]);
+    expect(entries[0]).toMatchObject({ kind: "summary_cover", slot: 1 });
+  });
+
+  it("skips excluded and unassigned brochure pages", () => {
+    const entries = buildOfferPagePlan(
+      [{ ...page("cover", 1), include_in_offer: false }, page(null, 2), page("tagline", 3)],
+      [plan(6), plan(2)],
+    );
+    const brochureEntries = entries.filter((e) => e.kind === "brochure");
+    expect(brochureEntries).toHaveLength(1);
+    expect(brochureEntries[0]).toMatchObject({ slotKey: "tagline", pageIndex: 2 });
+    // No cover -> summary cover fallback appears.
+    expect(entries.some((e) => e.kind === "summary_cover")).toBe(true);
+  });
+
+  it("keeps multiple pages assigned to the same slot adjacent", () => {
+    const entries = buildOfferPagePlan(
+      [page("apartments_render", 1), page("apartments_render", 2)],
+      [plan(6), plan(2)],
+    );
+    const renders = entries.filter(
+      (e) => e.kind === "brochure" && e.slotKey === "apartments_render",
+    );
+    expect(renders.map((e) => (e.kind === "brochure" ? e.pageIndex : -1))).toEqual([0, 1]);
+  });
+
+  it("falls back to the legacy page_type when slot_key is missing", () => {
+    const entries = buildOfferPagePlan(
+      [{ page_type: "location", page_number: 1, include_in_offer: true }],
+      [plan(6), plan(2)],
+    );
+    const brochure = entries.find((e) => e.kind === "brochure");
+    expect(brochure).toMatchObject({ kind: "brochure", slotKey: "location", slot: 4 });
+  });
+});

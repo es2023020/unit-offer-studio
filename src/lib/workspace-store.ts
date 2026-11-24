@@ -1,4 +1,5 @@
 import type { OfferSnapshotInput, PaymentScheduleRow } from "@/lib/offer-engine";
+import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
 
 export type AppRole = "admin" | "agent";
 
@@ -44,10 +45,23 @@ export type BrochurePage = {
   project_id: string;
   page_number: number;
   image_path: string;
+  /** @deprecated Coarse tag kept for backward compatibility; slot_key is authoritative. */
   page_type: "cover" | "overview" | "location" | "amenities" | "renders" | "closing";
+  /** Position in the 23-page proposal sequence this page fills (static slots only). */
+  slot_key?: StaticSlotKey | null;
   include_in_offer: boolean;
   created_at: string;
 };
+
+function migrateBrochurePageSlot(page: BrochurePage): BrochurePage {
+  if (page.slot_key !== undefined) return page;
+  return { ...page, slot_key: LEGACY_PAGE_TYPE_TO_SLOT[page.page_type] ?? null };
+}
+
+function migrateBrochurePages(pages: BrochurePage[] | undefined): BrochurePage[] {
+  if (!Array.isArray(pages)) return [];
+  return pages.map(migrateBrochurePageSlot);
+}
 
 export type BuildingTypeSpec = {
   floor: string;
@@ -637,6 +651,7 @@ function readData(): WorkspaceData {
         const parsed = JSON.parse(raw) as WorkspaceData;
         return {
           ...parsed,
+          brochurePages: migrateBrochurePages(parsed.brochurePages),
           projectDocuments: Array.isArray(parsed.projectDocuments) ? parsed.projectDocuments : [],
         };
       }
@@ -652,6 +667,7 @@ function readData(): WorkspaceData {
   }
   return {
     ...memoryData,
+    brochurePages: migrateBrochurePages(memoryData.brochurePages),
     projectDocuments: Array.isArray(memoryData.projectDocuments) ? memoryData.projectDocuments : [],
   };
 }
@@ -1345,6 +1361,7 @@ export function replaceBrochurePages(
     page_number: number;
     image_path: string;
     page_type: BrochurePage["page_type"];
+    slot_key?: StaticSlotKey | null;
     include_in_offer: boolean;
   }>,
 ): void {
@@ -1359,6 +1376,7 @@ export function replaceBrochurePages(
       page_number: row.page_number,
       image_path: row.image_path,
       page_type: row.page_type,
+      slot_key: row.slot_key ?? LEGACY_PAGE_TYPE_TO_SLOT[row.page_type] ?? null,
       include_in_offer: row.include_in_offer,
       created_at: now,
     });
@@ -1370,7 +1388,11 @@ export function replaceBrochurePages(
   );
 }
 
-export function addBrochurePage(projectId: string, imagePath: string): BrochurePage {
+export function addBrochurePage(
+  projectId: string,
+  imagePath: string,
+  slotKey?: StaticSlotKey | null,
+): BrochurePage {
   const data = readData();
   const projectPages = data.brochurePages.filter((p) => p.project_id === projectId);
   const nextNumber = projectPages.reduce((max, p) => Math.max(max, p.page_number), 0) + 1;
@@ -1380,6 +1402,7 @@ export function addBrochurePage(projectId: string, imagePath: string): BrochureP
     page_number: nextNumber,
     image_path: imagePath,
     page_type: nextNumber === 1 ? "cover" : "overview",
+    slot_key: slotKey ?? (nextNumber === 1 ? "cover" : "overview"),
     include_in_offer: true,
     created_at: new Date().toISOString(),
   };
@@ -1393,6 +1416,7 @@ export function appendBrochurePages(
   pages: Array<{
     image_path: string;
     page_type?: BrochurePage["page_type"];
+    slot_key?: StaticSlotKey | null;
     include_in_offer?: boolean;
   }>,
 ): BrochurePage[] {
@@ -1408,6 +1432,10 @@ export function appendBrochurePages(
       page_number: nextNumber,
       image_path: item.image_path,
       page_type: item.page_type ?? (nextNumber === 1 ? "cover" : "overview"),
+      slot_key:
+        item.slot_key ??
+        LEGACY_PAGE_TYPE_TO_SLOT[item.page_type ?? ""] ??
+        (nextNumber === 1 ? "cover" : "overview"),
       include_in_offer: item.include_in_offer ?? true,
       created_at: now,
     };
@@ -1452,7 +1480,7 @@ export function deleteProjectDocument(id: string): void {
 
 export function updateBrochurePage(
   id: string,
-  patch: Partial<Pick<BrochurePage, "page_type" | "include_in_offer" | "page_number">>,
+  patch: Partial<Pick<BrochurePage, "page_type" | "slot_key" | "include_in_offer" | "page_number">>,
 ): void {
   const data = readData();
   const index = data.brochurePages.findIndex((p) => p.id === id);
