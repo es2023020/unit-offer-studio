@@ -39,6 +39,35 @@ export async function renderPdfPages(
   return images;
 }
 
+/**
+ * Extract the text of every page (up to maxPages) without rendering images.
+ * Used to auto-classify imported brochure pages into the proposal sequence.
+ */
+export async function extractPdfPageTexts(file: File, maxPages = 60): Promise<string[]> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const documentTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const pdf = await documentTask.promise;
+  const texts: string[] = [];
+  try {
+    const total = Math.min(pdf.numPages, maxPages);
+    for (let pageNumber = 1; pageNumber <= total; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      texts.push(
+        content.items
+          .map((item) => ("str" in item && typeof item.str === "string" ? item.str : ""))
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim(),
+      );
+    }
+  } finally {
+    await pdf.cleanup?.();
+  }
+  return texts;
+}
+
 export async function extractPdfContent(
   file: File,
   options: { maxTextPages?: number; maxImagePages?: number; scale?: number } = {},

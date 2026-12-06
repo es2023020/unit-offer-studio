@@ -10,7 +10,14 @@ import {
   type Project,
   type Unit,
 } from "@/lib/app-data";
-import { buildPaymentSchedule, type OfferSnapshotInput, type OfferUnit } from "@/lib/offer-engine";
+import {
+  buildPaymentSchedule,
+  type OfferSnapshotInput,
+  type OfferUnit,
+  type PaymentCalculation,
+  type PaymentPlan,
+} from "@/lib/offer-engine";
+import { buildOfferPagePlan } from "@/lib/proposal-sequence";
 
 type LoadedImage = {
   dataUrl: string;
@@ -164,597 +171,695 @@ function stampRunningHeadersAndFooters(
   }
 }
 
-export async function buildOfferPdfDocument(
+export type OfferPdfOptions = {
+  /**
+   * Optional image loader override. Defaults to the browser Image/canvas
+   * pipeline in loadImageAsset; tests and server-side callers can inject a
+   * loader that understands data: URLs directly.
+   */
+  imageLoader?: (
+    src: string | undefined,
+    options: { preserveLossless?: boolean; preserveAlpha?: boolean },
+  ) => Promise<LoadedImage | null>;
+};
+
+/**
+ * Read PNG/JPEG pixel dimensions straight from a data: URL, with no canvas.
+ * Returns null when the payload is not a PNG or JPEG data URL.
+ */
+export function imageSizeFromDataUrl(src: string): { width: number; height: number } | null {
+  const comma = src.indexOf(",");
+  if (!src.startsWith("data:") || comma < 0) return null;
+  const mime = src.slice(5, src.indexOf(";") > 0 ? src.indexOf(";") : comma);
+  let bytes: Uint8Array;
+  try {
+    const binary = atob(src.slice(comma + 1));
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  } catch {
+    return null;
+  }
+  if (mime === "image/png" && bytes.length > 24) {
+    const view = new DataView(bytes.buffer);
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  }
+  if ((mime === "image/jpeg" || mime === "image/jpg") && bytes.length > 4) {
+    // Walk JPEG markers to the start-of-frame segment.
+    let offset = 2;
+    while (offset + 9 < bytes.length) {
+      if (bytes[offset] !== 0xff) return null;
+      const marker = bytes[offset + 1]!;
+      if (
+        marker >= 0xc0 &&
+        marker <= 0xcf &&
+        marker !== 0xc4 &&
+        marker !== 0xc8 &&
+        marker !== 0xcc
+      ) {
+        const view = new DataView(bytes.buffer);
+        return { width: view.getUint16(offset + 7), height: view.getUint16(offset + 5) };
+      }
+      const view = new DataView(bytes.buffer);
+      offset += 2 + view.getUint16(offset + 2);
+    }
+  }
+  return null;
+}
+
+/**
+ * Data-URL image loader that skips the canvas entirely: the original bytes
+ * are embedded as-is. Works in the browser and in Node, which makes the PDF
+ * builder testable outside a DOM.
+ */
+export function loadDataUrlImage(src: string | undefined): Promise<LoadedImage | null> {
+  if (!src || !src.startsWith("data:")) return Promise.resolve(null);
+  const size = imageSizeFromDataUrl(src);
+  if (!size) return Promise.resolve(null);
+  const format = src.slice(5, 15).includes("png") ? ("PNG" as const) : ("JPEG" as const);
+  return Promise.resolve({ dataUrl: src, format, width: size.width, height: size.height });
+}
+
+type PageFormat = { w: number; h: number };
+
+const LONG_SIDE_MM = 297;
+
+/**
+ * The final document matches the brochure's own page size and orientation so
+ * imported spreads and generated pages sit side by side without letterboxing
+ * surprises. With no brochure pages we default to a landscape A4 spread.
+ */
+function resolvePageFormat(brochureImages: Array<LoadedImage | null>): PageFormat {
+  const first = brochureImages.find((img): img is LoadedImage => Boolean(img));
+  if (!first) return { w: LONG_SIDE_MM, h: 210 };
+  const ratio = first.height / first.width;
+  if (first.width >= first.height) {
+    return { w: LONG_SIDE_MM, h: Math.round(LONG_SIDE_MM * ratio * 10) / 10 };
+  }
+  return { w: Math.round((LONG_SIDE_MM / ratio) * 10) / 10, h: LONG_SIDE_MM };
+}
+
+function drawFullBleedImage(doc: jsPDF, img: LoadedImage, page: PageFormat) {
+  doc.setFillColor(...WHITE);
+  doc.rect(0, 0, page.w, page.h, "F");
+  const sized = fitRect(img.width, img.height, page.w, page.h);
+  const x = (page.w - sized.w) / 2;
+  const y = (page.h - sized.h) / 2;
+  doc.addImage(img.dataUrl, img.format, x, y, sized.w, sized.h);
+}
+
+function drawGeneratedFooter(
+  doc: jsPDF,
+  page: PageFormat,
+  offer: OfferRecord,
+  brandColor: RgbTuple,
+) {
+  const parts = [
+    `Prepared exclusively for ${offer.client_name}`,
+    `Ref #${offer.id.slice(0, 8).toUpperCase()}`,
+    `Issued ${formatDate(offer.offer_date)}`,
+    `Valid until ${formatDate(offer.valid_until)}`,
+  ];
+  doc.setDrawColor(...BORDER);
+  doc.setLineWidth(0.3);
+  doc.line(14, page.h - 12, page.w - 14, page.h - 12);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.5);
+  doc.setTextColor(...MUTED);
+  doc.text(parts.join("   ·   "), page.w / 2, page.h - 7.5, { align: "center" });
+  doc.setFont("helvetica", "bold");
+  doc.setTextColor(...brandColor);
+  doc.text("UNIT OFFER", 14, page.h - 7.5);
+}
+
+function drawSpreadTitle(doc: jsPDF, page: PageFormat, title: string, subtitle: string) {
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+  doc.setTextColor(...INK);
+  doc.text(title, 14, 16);
+  if (subtitle) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...MUTED);
+    doc.text(subtitle, 14, 22);
+  }
+  doc.setDrawColor(...BORDER);
+  doc.setLineWidth(0.35);
+  doc.line(14, 26, page.w - 14, 26);
+}
+
+function drawSpecCells(
+  doc: jsPDF,
+  items: Array<[string, string]>,
+  x: number,
+  y: number,
+  width: number,
+  columns: number,
+) {
+  const colW = width / columns;
+  items.forEach(([label, val], idx) => {
+    const col = idx % columns;
+    const row = Math.floor(idx / columns);
+    const cellX = x + col * colW;
+    const cellY = y + row * 17;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    doc.text(label, cellX, cellY);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(10);
+    doc.setTextColor(...INK);
+    doc.text(val, cellX, cellY + 5, { maxWidth: colW - 5 });
+  });
+}
+
+function drawSummaryCoverPage(
+  doc: jsPDF,
+  page: PageFormat,
   offer: OfferRecord,
   snapshot: OfferSnapshotInput,
-  assetUrls: Record<string, string>,
-): Promise<jsPDF> {
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-
+  logoImg: LoadedImage | null,
+  brandColor: RgbTuple,
+  brandMutedText: RgbTuple,
+) {
   const projectName = readText(snapshot.project, "name") || "Property Offer";
   const developerName = readText(snapshot.project, "developer_name") || projectName;
   const location = readText(snapshot.project, "location");
   const currency = readText(snapshot.project, "currency") || "USD";
-  const disclaimer = readText(snapshot.project, "disclaimer");
-  const developerEmail = readText(snapshot.project, "developer_email");
-  const developerPhone = readText(snapshot.project, "developer_phone");
-  const masterPath = readText(snapshot.project, "master_plan_path");
-  const logoPath = readText(snapshot.project, "logo_path");
-  const floorPath = readText(snapshot.buildingType, "floor_plan_path");
-  const buildingTypeName = readText(snapshot.buildingType, "name") || "Architectural unit layout";
 
-  const brandColor = parseHexColor(readText(snapshot.project, "brand_color")) ?? DEFAULT_BRAND;
-  const brandMutedText = mixWithWhite(brandColor, 0.72);
-  const deliveryTint = mixWithWhite(brandColor, 0.91);
-
-  // Preload visual assets cleanly in parallel (preserve lossless PNG for architectural floor plans & transparent logos)
-  const brochurePaths = snapshot.includedBrochurePages.map((p) => readText(p, "image_path"));
-  const [logoImg, masterImg, floorImg, ...brochureImgs] = await Promise.all([
-    loadImageAsset(logoPath ? assetUrls[logoPath] : undefined, {
-      preserveLossless: true,
-      preserveAlpha: true,
-    }),
-    loadImageAsset(masterPath ? assetUrls[masterPath] : undefined),
-    loadImageAsset(floorPath ? assetUrls[floorPath] : undefined, { preserveLossless: true }),
-    ...brochurePaths.map((path) => loadImageAsset(path ? assetUrls[path] : undefined)),
-  ]);
-
-  // =========================================================================
-  // PAGE 1: COVER & EXECUTIVE PROPOSAL SUMMARY
-  // =========================================================================
   doc.setFillColor(...brandColor);
-  doc.rect(0, 0, PAGE_W, 44, "F");
+  doc.rect(0, 0, page.w, 34, "F");
 
-  let headerTextX = MARGIN;
+  let headerTextX = 14;
   if (logoImg) {
-    const sizedLogo = fitRect(logoImg.width, logoImg.height, 26, 24);
-    const logoBoxY = (44 - sizedLogo.h) / 2;
+    const sizedLogo = fitRect(logoImg.width, logoImg.height, 24, 20);
+    const logoBoxY = (34 - sizedLogo.h) / 2;
     doc.setFillColor(...WHITE);
-    doc.roundedRect(MARGIN - 1, logoBoxY - 1, sizedLogo.w + 2, sizedLogo.h + 2, 1.5, 1.5, "F");
-    doc.addImage(logoImg.dataUrl, logoImg.format, MARGIN, logoBoxY, sizedLogo.w, sizedLogo.h);
-    headerTextX = MARGIN + sizedLogo.w + 7;
+    doc.roundedRect(13, logoBoxY - 1, sizedLogo.w + 2, sizedLogo.h + 2, 1.5, 1.5, "F");
+    doc.addImage(logoImg.dataUrl, logoImg.format, 14, logoBoxY, sizedLogo.w, sizedLogo.h);
+    headerTextX = 14 + sizedLogo.w + 7;
   }
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9.5);
+  doc.setFontSize(9);
   doc.setTextColor(...brandMutedText);
-  doc.text("OFFICIAL UNIT PROPOSAL", headerTextX, 16);
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(16.5);
+  doc.text("OFFICIAL UNIT PROPOSAL", headerTextX, 13);
+  doc.setFontSize(15);
   doc.setTextColor(...WHITE);
-  doc.text(developerName, headerTextX, 26, { maxWidth: 96 });
-
+  doc.text(developerName, headerTextX, 22, { maxWidth: 120 });
   if (location) {
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
+    doc.setFontSize(9);
     doc.setTextColor(...brandMutedText);
-    doc.text(location, headerTextX, 33, { maxWidth: 96 });
+    doc.text(location, headerTextX, 28.5, { maxWidth: 120 });
   }
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...brandMutedText);
-  doc.text(`Ref #${offer.id.slice(0, 8).toUpperCase()}`, PAGE_W - MARGIN, 16, { align: "right" });
-  doc.text(`Issued ${formatDate(offer.offer_date)}`, PAGE_W - MARGIN, 24, { align: "right" });
-  doc.text(`Valid until ${formatDate(offer.valid_until)}`, PAGE_W - MARGIN, 30, { align: "right" });
-  const offerStatus = offer.status ?? "sent";
-  if (offerStatus !== "sent") {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...WHITE);
-    doc.text(`STATUS: ${offerStatus.toUpperCase()}`, PAGE_W - MARGIN, 36.5, { align: "right" });
-  }
+  doc.text(`Ref #${offer.id.slice(0, 8).toUpperCase()}`, page.w - 14, 13, { align: "right" });
+  doc.text(`Issued ${formatDate(offer.offer_date)}`, page.w - 14, 20, { align: "right" });
+  doc.text(`Valid until ${formatDate(offer.valid_until)}`, page.w - 14, 27, { align: "right" });
 
-  let y = 58;
+  const centerY = page.h * 0.38;
   doc.setFont("times", "bold");
-  doc.setFontSize(26);
+  doc.setFontSize(34);
   doc.setTextColor(...INK);
-  doc.text(projectName, MARGIN, y);
-  y += 9;
-
+  doc.text(projectName, 14, centerY);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(12);
+  doc.setFontSize(13);
   doc.setTextColor(...MUTED);
-  doc.text(`Prepared exclusively for ${offer.client_name}`, MARGIN, y);
-  y += 6;
+  doc.text(`Prepared exclusively for ${offer.client_name}`, 14, centerY + 10);
 
-  const clientContact = [offer.client_email, offer.client_phone].filter(Boolean).join("  ·  ");
-  if (clientContact) {
-    doc.setFontSize(9.5);
-    doc.text(clientContact, MARGIN, y);
-    y += 5;
-  }
-  y += 6;
-
-  // Property summary box
+  const boxY = page.h - 66;
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
   doc.setLineWidth(0.35);
-  doc.roundedRect(MARGIN, y, CONTENT_W, 44, 2, 2, "FD");
-
-  const colW = CONTENT_W / 4;
-  const specRows: Array<[string, string]> = [
-    ["Unit Code", snapshot.unit.code],
-    ["Building", `Building ${snapshot.building.code}`],
-    ["Floor / Door", `${snapshot.unit.floor || "—"} / ${snapshot.unit.unitNumber || "—"}`],
-    ["Area / Layout", `${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bd`],
-    ["Finishing", snapshot.unit.finishing || "Per specification"],
-    ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
-    ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
-    [
-      "Parking / Garage",
-      snapshot.unit.garagePrice > 0
-        ? formatCurrency(snapshot.unit.garagePrice, currency)
-        : "Not included",
-    ],
-  ];
-
-  specRows.forEach(([label, val], idx) => {
-    const col = idx % 4;
-    const row = Math.floor(idx / 4);
-    const cellX = MARGIN + 5 + col * colW;
-    const cellY = y + 9 + row * 19;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.setTextColor(...MUTED);
-    doc.text(label, cellX, cellY);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.setTextColor(...INK);
-    doc.text(val, cellX, cellY + 5.5, { maxWidth: colW - 7 });
-  });
-
-  y += 52;
-
-  // Optional advisor note (guarded against overflowing footer)
-  if (offer.note.trim()) {
-    const noteLines = doc.splitTextToSize(offer.note.trim(), CONTENT_W - 10) as string[];
-    const noteBoxH = Math.max(16, noteLines.length * 5 + 10);
-    if (y + noteBoxH > PAGE_H - 36) {
-      doc.addPage();
-      drawHeaderBand(doc, "Advisor Note", `${projectName} · Unit ${snapshot.unit.code}`);
-      y = 42;
-    }
-    doc.setDrawColor(...BORDER);
-    doc.setFillColor(...WHITE);
-    doc.roundedRect(MARGIN, y, CONTENT_W, noteBoxH, 1.5, 1.5, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...brandColor);
-    doc.text("ADVISOR NOTE", MARGIN + 5, y + 6.5);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
-    doc.setTextColor(...INK);
-    doc.text(noteLines, MARGIN + 5, y + 12);
-    y += noteBoxH + 8;
-  }
-
-  // Decision-ready Payment Plan Comparison Table on Cover (with overflow pagination)
-  const drawCoverOptionsHeader = (currY: number): number => {
-    doc.setFillColor(...brandColor);
-    doc.rect(MARGIN, currY, CONTENT_W, 8, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(...WHITE);
-    doc.text("Payment Option", MARGIN + 3, currY + 5.3);
-    doc.text("Disc.", MARGIN + 60, currY + 5.3, { align: "right" });
-    doc.text("Down Payment", MARGIN + 92, currY + 5.3, { align: "right" });
-    doc.text("At Delivery", MARGIN + 123, currY + 5.3, { align: "right" });
-    doc.text("Unit + Garage", MARGIN + 154, currY + 5.3, { align: "right" });
-    doc.text("Maint.", MARGIN + CONTENT_W - 3, currY + 5.3, { align: "right" });
-    return currY + 8;
-  };
-
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  doc.setTextColor(...INK);
-  doc.text("Included Payment Options", MARGIN, y);
-  y += 4;
-  y = drawCoverOptionsHeader(y);
-
-  for (const { plan, calculation } of snapshot.plans) {
-    if (y > PAGE_H - 54) {
-      doc.addPage();
-      drawHeaderBand(
-        doc,
-        "Included Payment Options (continued)",
-        `${projectName} · Unit ${snapshot.unit.code}`,
-      );
-      y = drawCoverOptionsHeader(42);
-    }
-
-    const firstInst = calculation.installments[0];
-    const deliveryInst = calculation.installments.find((item) => item.deliveryMilestone);
-    const totalWithGarage = calculation.planPrice + calculation.garagePrice;
-
-    doc.setFillColor(...WHITE);
-    doc.setDrawColor(...BORDER);
-    doc.rect(MARGIN, y, CONTENT_W, 10.5, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.8);
-    doc.setTextColor(...INK);
-    doc.text(plan.name, MARGIN + 3, y + 4.8, { maxWidth: 46 });
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...MUTED);
-    doc.text(`${calculation.installments.length} installments`, MARGIN + 3, y + 8.8);
-
-    doc.setFontSize(8.5);
-    doc.setTextColor(...INK);
-    doc.text(`${plan.discountPercent}%`, MARGIN + 60, y + 6.2, { align: "right" });
-    doc.text(
-      firstInst ? formatCurrency(firstInst.totalAmount, currency) : "—",
-      MARGIN + 92,
-      y + 6.2,
-      { align: "right" },
-    );
-    doc.text(
-      deliveryInst ? formatCurrency(deliveryInst.totalAmount, currency) : "—",
-      MARGIN + 123,
-      y + 6.2,
-      { align: "right" },
-    );
-    doc.setFont("helvetica", "bold");
-    doc.text(formatCurrency(totalWithGarage, currency), MARGIN + 154, y + 6.2, { align: "right" });
-    doc.setFont("helvetica", "normal");
-    doc.text(
-      formatCurrency(calculation.maintenanceAmount, currency),
-      MARGIN + CONTENT_W - 3,
-      y + 6.2,
-      { align: "right" },
-    );
-    y += 10.5;
-  }
-
-  // Cover bottom advisor card (place on current cover page if space permits, else cleanly pinned)
-  const advisorY = Math.max(y + 8, PAGE_H - 44);
-  if (advisorY <= PAGE_H - 22) {
-    doc.setDrawColor(...BORDER);
-    doc.line(MARGIN, advisorY, PAGE_W - MARGIN, advisorY);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...MUTED);
-    doc.text("Sales Advisor", MARGIN, advisorY + 6);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.setTextColor(...INK);
-    doc.text(offer.agent_name || "Sales Representative", MARGIN, advisorY + 11.5);
-    if (offer.agent_contact) {
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(...MUTED);
-      doc.text(offer.agent_contact, MARGIN, advisorY + 16.5);
-    }
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...MUTED);
-    doc.text("Developer Office", PAGE_W / 2 + 8, advisorY + 6);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.setTextColor(...INK);
-    doc.text(developerName, PAGE_W / 2 + 8, advisorY + 11.5);
-    const devContact = [developerEmail, developerPhone].filter(Boolean).join("  ·  ");
-    if (devContact) {
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(...MUTED);
-      doc.text(devContact, PAGE_W / 2 + 8, advisorY + 16.5, { maxWidth: CONTENT_W / 2 - 8 });
-    }
-  }
-
-  // =========================================================================
-  // BROCHURE PAGES (if included)
-  // =========================================================================
-  brochureImgs.forEach((img, idx) => {
-    if (!img) return;
-    doc.addPage();
-    const pageMeta = snapshot.includedBrochurePages[idx];
-    const pageTag = readText(pageMeta ?? null, "page_type") || "overview";
-    drawHeaderBand(doc, `${projectName} · Brochure`, `Section: ${pageTag}`);
-    const maxW = CONTENT_W;
-    const maxH = PAGE_H - 60;
-    const sized = fitRect(img.width, img.height, maxW, maxH);
-    const drawX = MARGIN + (maxW - sized.w) / 2;
-    const drawY = 40 + (maxH - sized.h) / 2;
-    doc.addImage(img.dataUrl, img.format, drawX, drawY, sized.w, sized.h);
-  });
-
-  // =========================================================================
-  // MASTER PLAN & LOCATION PAGE
-  // =========================================================================
-  doc.addPage();
-  drawHeaderBand(
+  doc.roundedRect(14, boxY, page.w - 28, 36, 2, 2, "FD");
+  drawSpecCells(
     doc,
-    "Site Location & Unit Specifications",
-    `Building ${snapshot.building.code}  ·  Unit ${snapshot.unit.code}`,
+    [
+      ["Unit Code", snapshot.unit.code],
+      ["Floor / Door", `${snapshot.unit.floor || "—"} / ${snapshot.unit.unitNumber || "—"}`],
+      ["Area / Layout", `${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bd`],
+      ["Finishing", snapshot.unit.finishing || "Per specification"],
+      ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
+      ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
+    ],
+    19,
+    boxY + 9,
+    page.w - 38,
+    3,
+  );
+}
+
+function drawUnitMasterPlanPage(
+  doc: jsPDF,
+  page: PageFormat,
+  snapshot: OfferSnapshotInput,
+  masterImg: LoadedImage | null,
+  brandColor: RgbTuple,
+) {
+  const projectName = readText(snapshot.project, "name") || "Property Offer";
+  drawSpreadTitle(
+    doc,
+    page,
+    "Your Unit on the Master Plan",
+    `${projectName} · Building ${snapshot.building.code} · Unit ${snapshot.unit.code}`,
   );
 
-  let mapBottomY = 42;
+  const imageW = page.w * 0.62;
+  const imageH = page.h - 46;
+  const imageX = 14;
+  const imageY = 32;
+
+  let pinPoint: { x: number; y: number } | null = null;
   if (masterImg) {
-    const maxMapW = CONTENT_W;
-    const maxMapH = 162;
-    const sized = fitRect(masterImg.width, masterImg.height, maxMapW, maxMapH);
-    const mapX = MARGIN + (maxMapW - sized.w) / 2;
-    const mapY = 40;
+    const sized = fitRect(masterImg.width, masterImg.height, imageW, imageH);
+    const mapX = imageX + (imageW - sized.w) / 2;
+    const mapY = imageY + (imageH - sized.h) / 2;
     doc.setDrawColor(...BORDER);
     doc.rect(mapX - 0.5, mapY - 0.5, sized.w + 1, sized.h + 1);
     doc.addImage(masterImg.dataUrl, masterImg.format, mapX, mapY, sized.w, sized.h);
-
     if (snapshot.building.master_plan_x !== null && snapshot.building.master_plan_y !== null) {
-      const pinX = mapX + (snapshot.building.master_plan_x / 100) * sized.w;
-      const pinY = mapY + (snapshot.building.master_plan_y / 100) * sized.h;
-      doc.setFillColor(...WHITE);
-      doc.circle(pinX, pinY, 5.4, "F");
-      doc.setFillColor(...brandColor);
-      doc.circle(pinX, pinY, 4.4, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...WHITE);
-      doc.text(snapshot.building.code, pinX, pinY + 1.1, { align: "center" });
+      pinPoint = {
+        x: mapX + (snapshot.building.master_plan_x / 100) * sized.w,
+        y: mapY + (snapshot.building.master_plan_y / 100) * sized.h,
+      };
     }
-    mapBottomY = mapY + sized.h + 10;
   } else {
     doc.setFillColor(...SURFACE);
     doc.setDrawColor(...BORDER);
-    doc.rect(MARGIN, 42, CONTENT_W, 80, "FD");
+    doc.rect(imageX, imageY, imageW, imageH * 0.6, "FD");
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10);
     doc.setTextColor(...MUTED);
-    doc.text("Master site plan image not attached.", PAGE_W / 2, 82, { align: "center" });
-    mapBottomY = 132;
+    doc.text("Master site plan image not attached.", imageX + imageW / 2, imageY + imageH * 0.3, {
+      align: "center",
+    });
   }
 
-  // Unit Spec Details below master plan
+  // Unit callout panel on the right half.
+  const panelX = page.w * 0.68;
+  const panelW = page.w - 14 - panelX;
+  const panelY = 40;
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
-  doc.roundedRect(MARGIN, mapBottomY, CONTENT_W, 38, 2, 2, "FD");
-  const detailItems: Array<[string, string]> = [
-    ["Unit Code", snapshot.unit.code],
-    ["Building", `Building ${snapshot.building.code}`],
-    ["Floor", snapshot.unit.floor || "—"],
-    ["Door Number", snapshot.unit.unitNumber || "—"],
-    ["Total Area", `${snapshot.unit.area} m²`],
-    ["Bedrooms", String(snapshot.unit.bedrooms)],
-    ["Finishing", snapshot.unit.finishing || "—"],
-    ["Estimated Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
-  ];
-  detailItems.forEach(([label, val], idx) => {
-    const col = idx % 4;
-    const row = Math.floor(idx / 4);
-    const cellX = MARGIN + 5 + col * colW;
-    const cellY = mapBottomY + 8 + row * 17;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.setTextColor(...MUTED);
-    doc.text(label, cellX, cellY);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(9.5);
-    doc.setTextColor(...INK);
-    doc.text(val, cellX, cellY + 5, { maxWidth: colW - 7 });
-  });
-
-  // =========================================================================
-  // ARCHITECTURAL FLOOR PLAN PAGE (lossless PNG)
-  // =========================================================================
-  doc.addPage();
-  drawHeaderBand(
+  doc.roundedRect(panelX, panelY, panelW, 86, 2, 2, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...brandColor);
+  doc.text("UNIT CALLOUT", panelX + 5, panelY + 8);
+  doc.setFont("times", "bold");
+  doc.setFontSize(22);
+  doc.setTextColor(...INK);
+  doc.text(snapshot.unit.code, panelX + 5, panelY + 19);
+  drawSpecCells(
     doc,
-    "Architectural Floor Plan",
-    `${buildingTypeName}  ·  ${snapshot.unit.area} m²`,
+    [
+      ["Floor", snapshot.unit.floor || "—"],
+      ["Door Number", snapshot.unit.unitNumber || "—"],
+      ["Total Area", `${snapshot.unit.area} m²`],
+      ["Bedrooms", String(snapshot.unit.bedrooms)],
+      ["Finishing", snapshot.unit.finishing || "—"],
+      ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
+    ],
+    panelX + 5,
+    panelY + 30,
+    panelW - 10,
+    2,
   );
+
+  if (pinPoint) {
+    const anchorX = panelX;
+    const anchorY = panelY + 12;
+    doc.setDrawColor(...brandColor);
+    doc.setLineWidth(0.6);
+    doc.line(pinPoint.x, pinPoint.y, anchorX, anchorY);
+    doc.setFillColor(...WHITE);
+    doc.circle(pinPoint.x, pinPoint.y, 5.6, "F");
+    doc.setFillColor(...brandColor);
+    doc.circle(pinPoint.x, pinPoint.y, 4.6, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...WHITE);
+    doc.text(snapshot.building.code, pinPoint.x, pinPoint.y + 1.1, { align: "center" });
+  }
+}
+
+function drawFloorPlanPage(
+  doc: jsPDF,
+  page: PageFormat,
+  snapshot: OfferSnapshotInput,
+  floorImg: LoadedImage | null,
+  brandColor: RgbTuple,
+) {
+  const buildingTypeName = readText(snapshot.buildingType, "name") || "Architectural unit layout";
+  drawSpreadTitle(
+    doc,
+    page,
+    "Floor Plan",
+    `${buildingTypeName} · Unit ${snapshot.unit.code} · ${snapshot.unit.area} m²`,
+  );
+
+  const imageW = page.w * 0.62;
+  const imageH = page.h - 46;
   if (floorImg) {
-    const maxW = CONTENT_W;
-    const maxH = PAGE_H - 70;
-    const sized = fitRect(floorImg.width, floorImg.height, maxW, maxH);
-    const drawX = MARGIN + (maxW - sized.w) / 2;
-    const drawY = 42 + (maxH - sized.h) / 2;
+    const sized = fitRect(floorImg.width, floorImg.height, imageW, imageH);
+    const drawX = 14 + (imageW - sized.w) / 2;
+    const drawY = 32 + (imageH - sized.h) / 2;
     doc.setDrawColor(...BORDER);
     doc.rect(drawX - 0.5, drawY - 0.5, sized.w + 1, sized.h + 1);
     doc.addImage(floorImg.dataUrl, floorImg.format, drawX, drawY, sized.w, sized.h);
   } else {
     doc.setFillColor(...SURFACE);
     doc.setDrawColor(...BORDER);
-    doc.rect(MARGIN, 46, CONTENT_W, 120, "FD");
+    doc.rect(14, 36, imageW, imageH * 0.6, "FD");
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10);
     doc.setTextColor(...MUTED);
-    doc.text("No floor plan drawing was attached for this building type.", PAGE_W / 2, 106, {
-      align: "center",
-    });
+    doc.text(
+      "No floor plan drawing was attached for this building type.",
+      14 + imageW / 2,
+      36 + imageH * 0.3,
+      { align: "center" },
+    );
   }
 
-  // =========================================================================
-  // PAYMENT SCHEDULE PAGES (auto-paginated)
-  // =========================================================================
-  doc.addPage();
-  drawHeaderBand(doc, "Payment Schedules", `Unit ${snapshot.unit.code}  ·  Currency: ${currency}`);
-  let sy = 42;
+  // Spec table on the right half, from the building-type specifications.
+  const panelX = page.w * 0.68;
+  const panelW = page.w - 14 - panelX;
+  let ty = 38;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...brandColor);
+  doc.text("SPECIFICATIONS", panelX, ty);
+  ty += 5;
 
-  const drawScheduleTableHeader = (currY: number): number => {
-    doc.setFillColor(...brandColor);
-    doc.rect(MARGIN, currY, CONTENT_W, 7.5, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(...WHITE);
-    doc.text("#", MARGIN + 3, currY + 5);
-    doc.text("Installment", MARGIN + 12, currY + 5);
-    doc.text("Due Date", MARGIN + 78, currY + 5);
-    doc.text("Share", MARGIN + 106, currY + 5, { align: "right" });
-    doc.text("Unit Payment", MARGIN + 134, currY + 5, { align: "right" });
-    doc.text("Garage", MARGIN + 157, currY + 5, { align: "right" });
-    doc.text("Total", MARGIN + CONTENT_W - 3, currY + 5, { align: "right" });
-    return currY + 7.5;
-  };
-
-  for (const { plan, calculation } of snapshot.plans) {
-    if (sy > PAGE_H - 55) {
-      doc.addPage();
-      drawHeaderBand(doc, "Payment Schedules (continued)", `Unit ${snapshot.unit.code}`);
-      sy = 42;
-    }
-
-    // Plan header strip
-    doc.setFillColor(...SURFACE);
-    doc.setDrawColor(...BORDER);
-    doc.rect(MARGIN, sy, CONTENT_W, 11, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10.5);
-    doc.setTextColor(...INK);
-    doc.text(plan.name, MARGIN + 3.5, sy + 7);
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...MUTED);
-    doc.text(
-      `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}`,
-      MARGIN + CONTENT_W - 3.5,
-      sy + 7,
-      { align: "right" },
-    );
-    sy += 12.5;
-
-    sy = drawScheduleTableHeader(sy);
-
-    for (const row of calculation.installments) {
-      if (sy > PAGE_H - 28) {
-        doc.addPage();
-        drawHeaderBand(
-          doc,
-          `Payment Schedule · ${plan.name}`,
-          `Unit ${snapshot.unit.code} (continued)`,
-        );
-        sy = 42;
-        sy = drawScheduleTableHeader(sy);
-      }
-
-      if (row.deliveryMilestone) {
-        doc.setFillColor(...deliveryTint);
-      } else {
-        doc.setFillColor(...WHITE);
-      }
-      doc.setDrawColor(...BORDER);
-      doc.rect(MARGIN, sy, CONTENT_W, 7, "FD");
-
-      doc.setFont("helvetica", row.deliveryMilestone ? "bold" : "normal");
-      doc.setFontSize(8.2);
-      doc.setTextColor(...INK);
-      doc.text(String(row.number), MARGIN + 3, sy + 4.8);
-      const labelText = row.deliveryMilestone ? `${row.label} (Delivery)` : row.label;
-      doc.text(labelText, MARGIN + 12, sy + 4.8, { maxWidth: 63 });
-      doc.setTextColor(...MUTED);
-      doc.text(formatDate(row.date), MARGIN + 78, sy + 4.8);
-      doc.setTextColor(...INK);
-      doc.text(`${row.percentage.toFixed(2)}%`, MARGIN + 106, sy + 4.8, { align: "right" });
-      doc.text(formatCurrency(row.amount, currency), MARGIN + 134, sy + 4.8, { align: "right" });
-      doc.text(
-        row.garageAmount > 0 ? formatCurrency(row.garageAmount, currency) : "—",
-        MARGIN + 157,
-        sy + 4.8,
-        { align: "right" },
-      );
-      doc.setFont("helvetica", "bold");
-      doc.text(formatCurrency(row.totalAmount, currency), MARGIN + CONTENT_W - 3, sy + 4.8, {
-        align: "right",
-      });
-      sy += 7;
-    }
-
-    const sumPrincipal = calculation.installments.reduce((s, r) => s + r.amount, 0);
-    const sumGarage = calculation.installments.reduce((s, r) => s + r.garageAmount, 0);
-    const sumTotal = calculation.installments.reduce((s, r) => s + r.totalAmount, 0);
-
-    doc.setFillColor(...SURFACE);
-    doc.setDrawColor(...BORDER);
-    doc.rect(MARGIN, sy, CONTENT_W, 8, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...INK);
-    doc.text("Schedule Total", MARGIN + 12, sy + 5.4);
-    doc.text(formatCurrency(sumPrincipal, currency), MARGIN + 134, sy + 5.4, { align: "right" });
-    doc.text(formatCurrency(sumGarage, currency), MARGIN + 157, sy + 5.4, { align: "right" });
-    doc.text(formatCurrency(sumTotal, currency), MARGIN + CONTENT_W - 3, sy + 5.4, {
-      align: "right",
-    });
-    sy += 11;
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...MUTED);
-    doc.text(
-      `Maintenance Reserve (separate lump sum): ${formatCurrency(calculation.maintenanceAmount, currency)}`,
-      MARGIN,
-      sy,
-    );
-    sy += 10;
+  const specs = Array.isArray(snapshot.buildingType?.["specifications"])
+    ? (snapshot.buildingType["specifications"] as Array<Record<string, unknown>>)
+    : [];
+  const rows: Array<[string, string, string]> = specs.map((spec) => [
+    String(spec["floor"] ?? "—"),
+    spec["area"] !== undefined ? `${spec["area"]} m²` : "—",
+    spec["bedrooms"] !== undefined ? String(spec["bedrooms"]) : "—",
+  ]);
+  if (!rows.length) {
+    rows.push([
+      snapshot.unit.floor || "Typical",
+      `${snapshot.unit.area} m²`,
+      String(snapshot.unit.bedrooms),
+    ]);
   }
 
-  // =========================================================================
-  // FINAL PAGE: TERMS, LEGAL DISCLAIMER & SIGN-OFF
-  // =========================================================================
-  doc.addPage();
-  drawHeaderBand(doc, "Important Information & Terms", `${developerName}  ·  ${projectName}`);
+  const colX = [panelX, panelX + panelW * 0.4, panelX + panelW * 0.72];
+  doc.setFillColor(...brandColor);
+  doc.rect(panelX, ty, panelW, 7, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.setTextColor(...WHITE);
+  doc.text("Floor", colX[0]! + 2, ty + 4.8);
+  doc.text("Area", colX[1]! + 2, ty + 4.8);
+  doc.text("Beds", colX[2]! + 2, ty + 4.8);
+  ty += 7;
+  rows.slice(0, 12).forEach((row) => {
+    doc.setFillColor(...WHITE);
+    doc.setDrawColor(...BORDER);
+    doc.rect(panelX, ty, panelW, 7, "FD");
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...INK);
+    doc.text(row[0], colX[0]! + 2, ty + 4.8, { maxWidth: panelW * 0.38 });
+    doc.text(row[1], colX[1]! + 2, ty + 4.8);
+    doc.text(row[2], colX[2]! + 2, ty + 4.8);
+    ty += 7;
+  });
 
-  let ty = 44;
+  ty += 8;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...brandColor);
+  doc.text("THIS UNIT", panelX, ty);
+  ty += 6;
+  drawSpecCells(
+    doc,
+    [
+      ["Unit", snapshot.unit.code],
+      ["Finishing", snapshot.unit.finishing || "—"],
+      ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
+    ],
+    panelX,
+    ty,
+    panelW,
+    1,
+  );
+}
+
+function drawPaymentPlanSpread(
+  doc: jsPDF,
+  page: PageFormat,
+  snapshot: OfferSnapshotInput,
+  plan: PaymentPlan,
+  calculation: PaymentCalculation,
+  label: string,
+  brandColor: RgbTuple,
+  deliveryTint: RgbTuple,
+) {
+  const currency = readText(snapshot.project, "currency") || "USD";
+  const subtitle =
+    label === "A"
+      ? "Longer payment schedule"
+      : label === "B"
+        ? "Shorter payment schedule"
+        : "Additional payment schedule";
+  drawSpreadTitle(
+    doc,
+    page,
+    `Payment Plan ${label} · ${plan.name}`,
+    `${subtitle} · Unit ${snapshot.unit.code}`,
+  );
+
+  let y = 32;
+  doc.setFillColor(...SURFACE);
+  doc.setDrawColor(...BORDER);
+  doc.rect(14, y, page.w - 28, 11, "FD");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(...INK);
-  doc.text("Legal Disclaimer & Conditions", MARGIN, ty);
-  ty += 6;
-
+  doc.text(plan.name, 17, y + 7);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(9.5);
+  doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
-  const disclaimerText =
-    disclaimer ||
-    "All prices, unit specifications, and installment schedules in this proposal are subject to final contract confirmation.";
-  const disclaimerLines = doc.splitTextToSize(disclaimerText, CONTENT_W) as string[];
-  doc.text(disclaimerLines, MARGIN, ty);
-  ty += disclaimerLines.length * 5 + 14;
+  doc.text(
+    `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}  ·  ${calculation.installments.length} installments`,
+    page.w - 17,
+    y + 7,
+    { align: "right" },
+  );
+  y += 13;
 
-  // Contact boxes
+  const tableW = page.w - 28;
+  const cols = {
+    num: 16,
+    label: 24,
+    date: page.w * 0.42,
+    share: page.w * 0.55,
+    unit: page.w * 0.68,
+    garage: page.w * 0.81,
+    total: page.w - 16,
+  };
+
+  const drawTableHeader = (currY: number): number => {
+    doc.setFillColor(...brandColor);
+    doc.rect(14, currY, tableW, 7.5, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(...WHITE);
+    doc.text("#", cols.num, currY + 5);
+    doc.text("Installment", cols.label, currY + 5);
+    doc.text("Due Date", cols.date, currY + 5);
+    doc.text("Share", cols.share, currY + 5, { align: "right" });
+    doc.text("Unit Payment", cols.unit, currY + 5, { align: "right" });
+    doc.text("Garage", cols.garage, currY + 5, { align: "right" });
+    doc.text("Total", cols.total, currY + 5, { align: "right" });
+    return currY + 7.5;
+  };
+
+  y = drawTableHeader(y);
+  for (const row of calculation.installments) {
+    if (y > page.h - 26) {
+      drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
+      doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+      drawSpreadTitle(
+        doc,
+        page,
+        `Payment Plan ${label} · ${plan.name} (continued)`,
+        `Unit ${snapshot.unit.code}`,
+      );
+      y = drawTableHeader(32);
+    }
+
+    if (row.deliveryMilestone) {
+      doc.setFillColor(...deliveryTint);
+    } else {
+      doc.setFillColor(...WHITE);
+    }
+    doc.setDrawColor(...BORDER);
+    doc.rect(14, y, tableW, 7, "FD");
+
+    doc.setFont("helvetica", row.deliveryMilestone ? "bold" : "normal");
+    doc.setFontSize(8.2);
+    doc.setTextColor(...INK);
+    doc.text(String(row.number), cols.num, y + 4.8);
+    const labelText = row.deliveryMilestone ? `${row.label} (Delivery)` : row.label;
+    doc.text(labelText, cols.label, y + 4.8, { maxWidth: cols.date - cols.label - 4 });
+    doc.setTextColor(...MUTED);
+    doc.text(formatDate(row.date), cols.date, y + 4.8);
+    doc.setTextColor(...INK);
+    doc.text(`${row.percentage.toFixed(2)}%`, cols.share, y + 4.8, { align: "right" });
+    doc.text(formatCurrency(row.amount, currency), cols.unit, y + 4.8, { align: "right" });
+    doc.text(
+      row.garageAmount > 0 ? formatCurrency(row.garageAmount, currency) : "—",
+      cols.garage,
+      y + 4.8,
+      { align: "right" },
+    );
+    doc.setFont("helvetica", "bold");
+    doc.text(formatCurrency(row.totalAmount, currency), cols.total, y + 4.8, { align: "right" });
+    y += 7;
+  }
+
+  const sumPrincipal = calculation.installments.reduce((s, r) => s + r.amount, 0);
+  const sumGarage = calculation.installments.reduce((s, r) => s + r.garageAmount, 0);
+  const sumTotal = calculation.installments.reduce((s, r) => s + r.totalAmount, 0);
+
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
-  doc.roundedRect(MARGIN, ty, CONTENT_W / 2 - 4, 38, 2, 2, "FD");
-  doc.roundedRect(MARGIN + CONTENT_W / 2 + 4, ty, CONTENT_W / 2 - 4, 38, 2, 2, "FD");
-
+  doc.rect(14, y, tableW, 8, "FD");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
-  doc.setTextColor(...brandColor);
-  doc.text("DEVELOPER OFFICE", MARGIN + 5, ty + 8);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
   doc.setTextColor(...INK);
-  doc.text(developerName, MARGIN + 5, ty + 15);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  doc.setTextColor(...MUTED);
-  if (developerEmail) doc.text(developerEmail, MARGIN + 5, ty + 22);
-  if (developerPhone) doc.text(developerPhone, MARGIN + 5, ty + 28);
+  doc.text("Schedule Total", cols.label, y + 5.4);
+  doc.text(formatCurrency(sumPrincipal, currency), cols.unit, y + 5.4, { align: "right" });
+  doc.text(formatCurrency(sumGarage, currency), cols.garage, y + 5.4, { align: "right" });
+  doc.text(formatCurrency(sumTotal, currency), cols.total, y + 5.4, { align: "right" });
+  y += 11;
 
-  const rightX = MARGIN + CONTENT_W / 2 + 9;
-  doc.setFont("helvetica", "bold");
+  doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
-  doc.setTextColor(...brandColor);
-  doc.text("SALES ADVISOR", rightX, ty + 8);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.setTextColor(...INK);
-  doc.text(offer.agent_name || "Sales Representative", rightX, ty + 15);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
   doc.setTextColor(...MUTED);
-  if (offer.agent_contact) doc.text(offer.agent_contact, rightX, ty + 22);
-  doc.text(`Valid through ${formatDate(offer.valid_until)}`, rightX, ty + 28);
-
-  stampRunningHeadersAndFooters(
-    doc,
-    projectName,
-    snapshot.unit.code,
-    offer.client_name,
-    offer.offer_date,
+  doc.text(
+    `Maintenance Reserve (separate lump sum): ${formatCurrency(calculation.maintenanceAmount, currency)}`,
+    14,
+    y,
   );
+}
+
+// Mutable ref so the paginated table helper can stamp footers on overflow
+// pages without threading the offer through every call.
+const currentOfferRef: { offer: OfferRecord } = { offer: {} as OfferRecord };
+
+export async function buildOfferPdfDocument(
+  offer: OfferRecord,
+  snapshot: OfferSnapshotInput,
+  assetUrls: Record<string, string>,
+  options: OfferPdfOptions = {},
+): Promise<jsPDF> {
+  const loadImage =
+    options.imageLoader ??
+    ((src: string | undefined, opts: { preserveLossless?: boolean; preserveAlpha?: boolean }) =>
+      loadImageAsset(src, opts));
+
+  const currency = readText(snapshot.project, "currency") || "USD";
+  void currency;
+  const brandColor = parseHexColor(readText(snapshot.project, "brand_color")) ?? DEFAULT_BRAND;
+  const brandMutedText = mixWithWhite(brandColor, 0.72);
+  const deliveryTint = mixWithWhite(brandColor, 0.91);
+
+  const masterPath = readText(snapshot.project, "master_plan_path");
+  const logoPath = readText(snapshot.project, "logo_path");
+  const unitFloorPath = (snapshot.unit as unknown as Record<string, unknown>)["floor_plan_path"];
+  const floorPath =
+    readText(snapshot.buildingType, "floor_plan_path") ||
+    (typeof unitFloorPath === "string" ? unitFloorPath : "");
+
+  const brochurePaths = snapshot.includedBrochurePages.map((p) => readText(p, "image_path"));
+  const [logoImg, masterImg, floorImg, ...brochureImgs] = await Promise.all([
+    loadImage(logoPath ? assetUrls[logoPath] : undefined, {
+      preserveLossless: true,
+      preserveAlpha: true,
+    }),
+    loadImage(masterPath ? assetUrls[masterPath] : undefined, {}),
+    loadImage(floorPath ? assetUrls[floorPath] : undefined, { preserveLossless: true }),
+    ...brochurePaths.map((path) => loadImage(path ? assetUrls[path] : undefined, {})),
+  ]);
+
+  const pagePlan = buildOfferPagePlan(snapshot.includedBrochurePages, snapshot.plans);
+  const page = resolvePageFormat(brochureImgs);
+  const orientation = page.w >= page.h ? "landscape" : "portrait";
+
+  const doc = new jsPDF({ orientation, unit: "mm", format: [page.w, page.h], compress: true });
+  currentOfferRef.offer = offer;
+
+  let firstPage = true;
+  const openPage = () => {
+    if (firstPage) {
+      firstPage = false;
+    } else {
+      doc.addPage([page.w, page.h], orientation);
+    }
+  };
+
+  for (const entry of pagePlan) {
+    openPage();
+    switch (entry.kind) {
+      case "brochure": {
+        const img = brochureImgs[entry.pageIndex];
+        if (img) {
+          drawFullBleedImage(doc, img, page);
+        } else {
+          // Slot had no loadable image: leave a clean branded placeholder.
+          doc.setFillColor(...SURFACE);
+          doc.rect(0, 0, page.w, page.h, "F");
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(10);
+          doc.setTextColor(...MUTED);
+          doc.text("Brochure page could not be loaded.", page.w / 2, page.h / 2, {
+            align: "center",
+          });
+        }
+        break;
+      }
+      case "summary_cover":
+        drawSummaryCoverPage(doc, page, offer, snapshot, logoImg, brandColor, brandMutedText);
+        break;
+      case "unit_master_plan":
+        drawUnitMasterPlanPage(doc, page, snapshot, masterImg, brandColor);
+        drawGeneratedFooter(doc, page, offer, brandColor);
+        break;
+      case "floor_plan":
+        drawFloorPlanPage(doc, page, snapshot, floorImg, brandColor);
+        drawGeneratedFooter(doc, page, offer, brandColor);
+        break;
+      case "payment_plan": {
+        const schedule = snapshot.plans[entry.planIndex];
+        if (schedule) {
+          drawPaymentPlanSpread(
+            doc,
+            page,
+            snapshot,
+            schedule.plan,
+            schedule.calculation,
+            entry.label,
+            brandColor,
+            deliveryTint,
+          );
+          drawGeneratedFooter(doc, page, offer, brandColor);
+        }
+        break;
+      }
+    }
+  }
+
   return doc;
 }
 

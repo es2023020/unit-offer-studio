@@ -46,6 +46,12 @@ import {
 import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
 import type { AiExtractedProject } from "@/lib/openrouter-models";
 import {
+  assignBrochureSlots,
+  slotTitle,
+  STATIC_SLOT_ORDER,
+  type StaticSlotKey,
+} from "@/lib/proposal-sequence";
+import {
   addBrochurePage,
   appendBrochurePages,
   createBuilding,
@@ -377,15 +383,18 @@ function ProjectsPage() {
             page_number: number;
             image_path: string;
             page_type: BrochurePage["page_type"];
+            slot_key: StaticSlotKey | null;
             include_in_offer: boolean;
           }> = [];
+          const slotKeys = assignBrochureSlots(files.map(() => ""));
           for (let idx = 0; idx < files.length; idx += 1) {
             const path = await uploadProjectAsset(activeProject.id, "brochure-pages", files[idx]!);
             rows.push({
               page_number: idx + 1,
               image_path: path,
               page_type: idx === 0 ? "cover" : "overview",
-              include_in_offer: true,
+              slot_key: slotKeys[idx] ?? null,
+              include_in_offer: slotKeys[idx] != null,
             });
           }
           replaceBrochurePages(activeProject.id, rows);
@@ -402,15 +411,23 @@ function ProjectsPage() {
         return;
       }
 
-      const [{ renderPdfPages }, originalPath] = await Promise.all([
+      const [{ renderPdfPages, extractPdfPageTexts }, originalPath] = await Promise.all([
         import("@/lib/pdf-pages"),
         uploadProjectAsset(activeProject.id, "brochure", firstFile),
       ]);
-      const images = await renderPdfPages(firstFile, { scale: 1.4 });
+      const [images, pageTexts] = await Promise.all([
+        renderPdfPages(firstFile, { scale: 1.4 }),
+        extractPdfPageTexts(firstFile),
+      ]);
+      // Auto-map each imported page onto its slot in the 23-page proposal
+      // sequence; pages that look like the old designed unit/payment pages
+      // stay unassigned because those are regenerated per offer.
+      const slotKeys = assignBrochureSlots(images.map((_, index) => pageTexts[index] ?? ""));
       const rows: Array<{
         page_number: number;
         image_path: string;
         page_type: BrochurePage["page_type"];
+        slot_key: StaticSlotKey | null;
         include_in_offer: boolean;
       }> = [];
       for (let index = 0; index < images.length; index += 1) {
@@ -422,7 +439,8 @@ function ProjectsPage() {
           page_number: number,
           image_path: await uploadProjectAsset(activeProject.id, "brochure-pages", pageFile),
           page_type: number === 1 ? "cover" : "overview",
-          include_in_offer: true,
+          slot_key: slotKeys[index] ?? null,
+          include_in_offer: slotKeys[index] != null,
         });
       }
       if (mode === "append") {
@@ -1679,31 +1697,23 @@ function ProjectsPage() {
                           disabled={!isAdmin}
                           onValueChange={(value) => {
                             updateBrochurePage(page.id, {
-                              page_type: value as BrochurePage["page_type"],
+                              slot_key: value === "unassigned" ? null : (value as StaticSlotKey),
                             });
                             void router.invalidate();
                           }}
-                          value={page.page_type}
+                          value={page.slot_key ?? "unassigned"}
                         >
                           <SelectTrigger
-                            aria-label={`Category for brochure page ${page.page_number}`}
-                            className="h-8 w-32 text-xs"
+                            aria-label={`Proposal page for brochure page ${page.page_number}`}
+                            className="h-8 w-44 text-xs"
                           >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {(
-                              [
-                                "cover",
-                                "overview",
-                                "location",
-                                "amenities",
-                                "renders",
-                                "closing",
-                              ] as const
-                            ).map((tag) => (
-                              <SelectItem key={tag} value={tag}>
-                                {tag}
+                            <SelectItem value="unassigned">Not in offer</SelectItem>
+                            {STATIC_SLOT_ORDER.map((key) => (
+                              <SelectItem key={key} value={key}>
+                                {slotTitle(key)}
                               </SelectItem>
                             ))}
                           </SelectContent>
