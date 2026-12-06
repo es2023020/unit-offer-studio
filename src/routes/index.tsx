@@ -8,9 +8,10 @@ import { Label } from "@/components/ui/label";
 import {
   getCurrentUser,
   signInAsDemo,
-  signInWithEmail,
-  signUpWithEmail,
+  signInWorkspaceAsync,
+  signUpWorkspaceAsync,
 } from "@/lib/workspace-store";
+import { isSupabaseConfigured } from "@/lib/supabase";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -51,9 +52,9 @@ function SignInPage() {
 
     try {
       if (mode === "signup") {
-        signUpWithEmail(email, password, name);
+        await signUpWorkspaceAsync(email, password, name);
       } else {
-        signInWithEmail(email, password);
+        await signInWorkspaceAsync(email, password);
       }
       await navigate({ to: "/app" });
     } catch (cause) {
@@ -289,38 +290,50 @@ function SignInPage() {
             </Button>
           </form>
 
-          <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground">
-            <span className="h-px flex-1 bg-border" />
-            <span>instant local demo</span>
-            <span className="h-px flex-1 bg-border" />
-          </div>
+          {!isSupabaseConfigured() ? (
+            <>
+              <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />
+                <span>instant local demo</span>
+                <span className="h-px flex-1 bg-border" />
+              </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <button
-              className="flex flex-col items-start rounded-xl border border-border bg-background p-3.5 text-left transition-all hover:border-primary/40 hover:bg-muted/40 disabled:opacity-50"
-              disabled={busy}
-              onClick={() => void handleDemoAccess("admin")}
-              type="button"
-            >
-              <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
-                <ShieldCheck aria-hidden="true" className="size-4 text-primary" />
-                Workspace Admin
-              </span>
-              <span className="mt-1 text-xs text-muted-foreground">Full setup, pricing & team</span>
-            </button>
-            <button
-              className="flex flex-col items-start rounded-xl border border-border bg-background p-3.5 text-left transition-all hover:border-primary/40 hover:bg-muted/40 disabled:opacity-50"
-              disabled={busy}
-              onClick={() => void handleDemoAccess("agent")}
-              type="button"
-            >
-              <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
-                <UserCheck aria-hidden="true" className="size-4 text-primary" />
-                Sales Agent
-              </span>
-              <span className="mt-1 text-xs text-muted-foreground">Inventory & client offers</span>
-            </button>
-          </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button
+                  className="flex flex-col items-start rounded-xl border border-border bg-background p-3.5 text-left transition-all hover:border-primary/40 hover:bg-muted/40 disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => void handleDemoAccess("admin")}
+                  type="button"
+                >
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <ShieldCheck aria-hidden="true" className="size-4 text-primary" />
+                    Workspace Admin
+                  </span>
+                  <span className="mt-1 text-xs text-muted-foreground">
+                    Full setup, pricing &amp; team
+                  </span>
+                </button>
+                <button
+                  className="flex flex-col items-start rounded-xl border border-border bg-background p-3.5 text-left transition-all hover:border-primary/40 hover:bg-muted/40 disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => void handleDemoAccess("agent")}
+                  type="button"
+                >
+                  <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <UserCheck aria-hidden="true" className="size-4 text-primary" />
+                    Sales Agent
+                  </span>
+                  <span className="mt-1 text-xs text-muted-foreground">
+                    Inventory &amp; client offers
+                  </span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="mt-5 text-center text-xs text-muted-foreground">
+              Protected by Supabase Auth &amp; role-based workspace access.
+            </p>
+          )}
         </div>
       </section>
     </main>

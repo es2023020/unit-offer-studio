@@ -159,4 +159,25 @@ describe("buildOfferPagePlan", () => {
     const brochure = entries.find((e) => e.kind === "brochure");
     expect(brochure).toMatchObject({ kind: "brochure", slotKey: "location", slot: 4 });
   });
+
+  it("emits all 23 spreads in exact order when fullProposal is true", () => {
+    const entries = buildOfferPagePlan(
+      [
+        { slot_key: "cover", page_number: 1, include_in_offer: true },
+        { slot_key: "branded_apartments", page_number: 22, include_in_offer: true, use_studio_layout: true },
+      ],
+      [plan(8), plan(2)],
+      { fullProposal: true },
+    );
+    expect(entries).toHaveLength(23);
+    expect(entries.map((e) => e.slot)).toEqual(Array.from({ length: 23 }, (_, i) => i + 1));
+    expect(entries[0]).toMatchObject({ kind: "brochure", slot: 1, slotKey: "cover" });
+    expect(entries[17]).toMatchObject({ kind: "unit_master_plan", slot: 18 });
+    expect(entries[18]).toMatchObject({ kind: "floor_plan", slot: 19 });
+    expect(entries[19]).toMatchObject({ kind: "payment_plan", slot: 20, label: "A" });
+    expect(entries[20]).toMatchObject({ kind: "payment_plan", slot: 21, label: "B" });
+    // Page 22 uses the fixed studio spread rather than the broken brochure image
+    expect(entries[21]).toMatchObject({ kind: "studio_spread", slot: 22, slotKey: "branded_apartments" });
+    expect(entries[22]).toMatchObject({ kind: "studio_spread", slot: 23, slotKey: "about_developer" });
+  });
 });

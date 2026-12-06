@@ -42,11 +42,13 @@ import {
   type Project,
   type ProjectDocument,
   type ProjectDocumentCategory,
+  type ProposalDossier,
 } from "@/lib/app-data";
 import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
 import type { AiExtractedProject } from "@/lib/openrouter-models";
 import {
   assignBrochureSlots,
+  PROPOSAL_SLOTS,
   slotTitle,
   STATIC_SLOT_ORDER,
   type StaticSlotKey,
@@ -56,6 +58,7 @@ import {
   appendBrochurePages,
   createBuilding,
   createBuildingType,
+  createDefaultProposalDossier,
   createProject,
   createProjectDocument,
   deleteBrochurePage,
@@ -116,8 +119,12 @@ function ProjectsPage() {
 
   const [selectedId, setSelectedId] = useState(searchParams.projectId ?? "");
   const [masterPlanUrl, setMasterPlanUrl] = useState<string | null>(null);
+  const [unnumberedPlanUrl, setUnnumberedPlanUrl] = useState<string | null>(null);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [projectLogoUrl, setProjectLogoUrl] = useState<string | null>(null);
   const [brochureUrls, setBrochureUrls] = useState<Record<string, string>>({});
+  const [dossierOpen, setDossierOpen] = useState(false);
+  const [dossierDraft, setDossierDraft] = useState<ProposalDossier | null>(null);
   const [floorPlanPreview, setFloorPlanPreview] = useState<{ name: string; url: string } | null>(
     null,
   );
@@ -174,6 +181,23 @@ function ProjectsPage() {
 
   useEffect(() => {
     let active = true;
+    setUnnumberedPlanUrl(null);
+    if (activeProject?.unnumbered_master_plan_path) {
+      void signedAssetUrl(activeProject.unnumbered_master_plan_path)
+        .then((url) => {
+          if (active) setUnnumberedPlanUrl(url);
+        })
+        .catch(() => {
+          if (active) setUnnumberedPlanUrl(null);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [activeProject?.unnumbered_master_plan_path]);
+
+  useEffect(() => {
+    let active = true;
     setLogoUrl(null);
     if (activeProject?.logo_path) {
       void signedAssetUrl(activeProject.logo_path)
@@ -188,6 +212,33 @@ function ProjectsPage() {
       active = false;
     };
   }, [activeProject?.logo_path]);
+
+  useEffect(() => {
+    let active = true;
+    setProjectLogoUrl(null);
+    if (activeProject?.project_logo_path) {
+      void signedAssetUrl(activeProject.project_logo_path)
+        .then((url) => {
+          if (active) setProjectLogoUrl(url);
+        })
+        .catch(() => {
+          if (active) setProjectLogoUrl(null);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [activeProject?.project_logo_path]);
+
+  useEffect(() => {
+    if (activeProject) {
+      setDossierDraft(
+        activeProject.proposal_dossier ?? createDefaultProposalDossier(activeProject),
+      );
+    } else {
+      setDossierDraft(null);
+    }
+  }, [activeProject?.id, activeProject?.updated_at]);
 
   useEffect(() => {
     let active = true;
@@ -312,7 +363,50 @@ function ProjectsPage() {
   async function clearMasterPlan() {
     if (!activeProject) return;
     updateProject(activeProject.id, { master_plan_path: null });
-    setNotice("Master plan removed.");
+    setNotice("Numbered master plan removed.");
+    await router.invalidate();
+  }
+
+  async function uploadUnnumberedMasterPlan(file: File | undefined) {
+    if (!activeProject || !file) return;
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+    if (!isPdf && !isImage) {
+      setError("Choose an unnumbered master-plan image or PDF file.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      let assetFile = file;
+      if (isPdf) {
+        setNotice("Converting unnumbered master-plan PDF…");
+        const { renderPdfPages } = await import("@/lib/pdf-pages");
+        const [firstPage] = await renderPdfPages(file, { maxPages: 1, scale: 2 });
+        if (!firstPage) throw new Error("No readable page found in that PDF.");
+        assetFile = new File([firstPage], `${file.name.replace(/\.pdf$/i, "")}.png`, {
+          type: "image/png",
+        });
+      }
+      const path = await uploadProjectAsset(activeProject.id, "unnumbered-master-plan", assetFile);
+      updateProject(activeProject.id, { unnumbered_master_plan_path: path });
+      setNotice("Unnumbered master plan uploaded for Spread 06 (Access).");
+      await router.invalidate();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The unnumbered master plan could not be uploaded.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearUnnumberedMasterPlan() {
+    if (!activeProject) return;
+    updateProject(activeProject.id, { unnumbered_master_plan_path: null });
+    setNotice("Unnumbered master plan removed.");
     await router.invalidate();
   }
 
@@ -355,6 +449,97 @@ function ProjectsPage() {
     updateProject(activeProject.id, { logo_path: null });
     setNotice("Developer logo removed.");
     await router.invalidate();
+  }
+
+  async function uploadProjectLogo(file: File | undefined) {
+    if (!activeProject || !file) return;
+    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const isImage = file.type.startsWith("image/");
+    if (!isImage && !isPdf) {
+      setError("Choose an image or PDF file for the project logo.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      let assetFile = file;
+      if (isPdf) {
+        const { renderPdfPages } = await import("@/lib/pdf-pages");
+        const [firstPage] = await renderPdfPages(file, { maxPages: 1, scale: 2 });
+        if (!firstPage) throw new Error("No readable page found in that logo PDF.");
+        assetFile = new File([firstPage], `${file.name.replace(/\.pdf$/i, "")}.png`, {
+          type: "image/png",
+        });
+      }
+      const path = await uploadProjectAsset(activeProject.id, "project-logo", assetFile);
+      updateProject(activeProject.id, { project_logo_path: path });
+      setNotice("Project logo updated for Cover right half.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "The project logo could not be uploaded.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearProjectLogo() {
+    if (!activeProject) return;
+    updateProject(activeProject.id, { project_logo_path: null });
+    setNotice("Project logo removed.");
+    await router.invalidate();
+  }
+
+  async function uploadDossierSlotImage(
+    field: keyof ProposalDossier,
+    file: File | undefined,
+  ) {
+    if (!activeProject || !dossierDraft || !file) return;
+    if (!file.type.startsWith("image/") && file.type !== "application/pdf") {
+      setError("Choose an image or PDF render for this spread.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      let assetFile = file;
+      if (file.type === "application/pdf") {
+        const { renderPdfPages } = await import("@/lib/pdf-pages");
+        const [firstPage] = await renderPdfPages(file, { maxPages: 1, scale: 2 });
+        if (!firstPage) throw new Error("No readable page found in that PDF.");
+        assetFile = new File([firstPage], `${file.name.replace(/\.pdf$/i, "")}.png`, {
+          type: "image/png",
+        });
+      }
+      const path = await uploadProjectAsset(activeProject.id, `dossier-${String(field)}`, assetFile);
+      const next = { ...dossierDraft, [field]: path };
+      setDossierDraft(next);
+      updateProject(activeProject.id, { proposal_dossier: next });
+      setNotice("Spread visual uploaded.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not upload spread visual.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveDossier(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeProject || !dossierDraft) return;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      updateProject(activeProject.id, { proposal_dossier: dossierDraft });
+      setNotice("23-page proposal dossier content saved.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save proposal dossier.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
@@ -429,18 +614,21 @@ function ProjectsPage() {
         page_type: BrochurePage["page_type"];
         slot_key: StaticSlotKey | null;
         include_in_offer: boolean;
+        use_studio_layout: boolean;
       }> = [];
       for (let index = 0; index < images.length; index += 1) {
         const image = images[index];
         if (!image) continue;
         const number = index + 1;
         const pageFile = new File([image], `page-${number}.png`, { type: "image/png" });
+        const slot = slotKeys[index] ?? null;
         rows.push({
           page_number: number,
           image_path: await uploadProjectAsset(activeProject.id, "brochure-pages", pageFile),
           page_type: number === 1 ? "cover" : "overview",
-          slot_key: slotKeys[index] ?? null,
-          include_in_offer: slotKeys[index] != null,
+          slot_key: slot,
+          include_in_offer: slot != null,
+          use_studio_layout: slot === "branded_apartments",
         });
       }
       if (mode === "append") {
@@ -996,27 +1184,37 @@ function ProjectsPage() {
             <div className="mb-5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
               <ReadinessStep
                 detail={
-                  activeProject.disclaimer.trim()
-                    ? "Disclaimer & contacts saved"
-                    : "Add disclaimer text"
+                  activeProject.unnumbered_master_plan_path
+                    ? "Page 6 unnumbered plan ready"
+                    : "Upload unnumbered site plan"
                 }
-                done={
-                  Boolean(activeProject.disclaimer.trim()) &&
-                  Boolean(activeProject.developer_email || activeProject.developer_phone)
-                }
-                label="Disclaimer & contacts"
+                done={Boolean(activeProject.unnumbered_master_plan_path)}
+                label="Unnumbered plan (Page 6)"
               />
               <ReadinessStep
                 detail={
                   activeProject.master_plan_path
-                    ? `${projectBuildings.filter((b) => b.master_plan_x !== null).length}/${projectBuildings.length} pinned`
-                    : "Upload site plan"
+                    ? `${projectBuildings.filter((b) => b.master_plan_x !== null).length}/${projectBuildings.length} numbered pins`
+                    : "Upload numbered plan"
                 }
                 done={
                   Boolean(activeProject.master_plan_path) &&
                   projectBuildings.some((b) => b.master_plan_x !== null)
                 }
-                label="Master plan & pins"
+                label="Numbered pins (Page 18)"
+              />
+              <ReadinessStep
+                detail={
+                  activeProject.proposal_dossier?.hotel_brand &&
+                  !/world[- ]?famous/i.test(activeProject.proposal_dossier.hotel_brand)
+                    ? activeProject.proposal_dossier.hotel_brand
+                    : "Name the hotel brand (Page 7)"
+                }
+                done={
+                  Boolean(activeProject.proposal_dossier?.hotel_brand?.trim()) &&
+                  !/world[- ]?famous/i.test(activeProject.proposal_dossier?.hotel_brand ?? "")
+                }
+                label="Named hotel brand"
               />
               <ReadinessStep
                 detail={
@@ -1025,16 +1223,7 @@ function ProjectsPage() {
                     : "Add floor-plan type"
                 }
                 done={projectTypes.some((t) => Boolean(t.floor_plan_path))}
-                label="Floor-plan types"
-              />
-              <ReadinessStep
-                detail={
-                  projectPages.length
-                    ? `${projectPages.filter((p) => p.include_in_offer).length} included in offer`
-                    : "Upload PDF or images"
-                }
-                done={projectPages.some((p) => p.include_in_offer)}
-                label="Brochure pages"
+                label="Floor plans (Page 19)"
               />
             </div>
 
@@ -1069,9 +1258,9 @@ function ProjectsPage() {
                     </span>
                   )}
                   <div>
-                    <p className="text-sm font-medium">Brand & logo</p>
+                    <p className="text-sm font-medium">Developer logo (Cover left)</p>
                     <p className="text-xs text-muted-foreground tabular-nums">
-                      {activeProject.logo_path ? "Logo ready" : "No logo"} ·{" "}
+                      {activeProject.logo_path ? "Logo ready" : "Monogram fallback"} ·{" "}
                       {activeProject.brand_color || "#1A3C34"}
                     </p>
                   </div>
@@ -1101,7 +1290,7 @@ function ProjectsPage() {
                         type="file"
                       />
                       <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
-                        <Upload aria-hidden="true" className="size-3.5" /> Logo
+                        <Upload aria-hidden="true" className="size-3.5" /> Dev Logo
                       </span>
                     </label>
                   </div>
@@ -1110,22 +1299,34 @@ function ProjectsPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 p-4">
                 <div className="flex items-center gap-3">
-                  <span className="grid size-9 place-items-center rounded-lg bg-primary/10 text-primary">
-                    <FileImage aria-hidden="true" className="size-4" />
-                  </span>
+                  {projectLogoUrl ? (
+                    <img
+                      alt={`${activeProject.name} project logo`}
+                      className="size-10 rounded-lg border border-border/80 bg-white object-contain p-1"
+                      referrerPolicy="no-referrer"
+                      src={projectLogoUrl}
+                    />
+                  ) : (
+                    <span
+                      className="grid size-10 place-items-center rounded-lg border border-border/70 text-xs font-semibold text-white"
+                      style={{ backgroundColor: activeProject.brand_color || "#1A3C34" }}
+                    >
+                      {activeProject.name.slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
                   <div>
-                    <p className="text-sm font-medium">Master plan</p>
+                    <p className="text-sm font-medium">Project logo (Cover right)</p>
                     <p className="text-xs text-muted-foreground">
-                      {activeProject.master_plan_path ? "Site plan ready" : "Add a site plan image"}
+                      {activeProject.project_logo_path ? "Project logo ready" : "Optional project mark"}
                     </p>
                   </div>
                 </div>
                 {isAdmin ? (
                   <div className="flex items-center gap-2">
-                    {activeProject.master_plan_path ? (
+                    {activeProject.project_logo_path ? (
                       <Button
                         className="h-8 px-2 text-xs text-muted-foreground"
-                        onClick={() => void clearMasterPlan()}
+                        onClick={() => void clearProjectLogo()}
                         size="sm"
                         type="button"
                         variant="ghost"
@@ -1139,13 +1340,13 @@ function ProjectsPage() {
                         className="sr-only"
                         disabled={busy}
                         onChange={(event) => {
-                          void uploadMasterPlan(event.target.files?.[0]);
+                          void uploadProjectLogo(event.target.files?.[0]);
                           event.target.value = "";
                         }}
                         type="file"
                       />
                       <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
-                        <Upload aria-hidden="true" className="size-3.5" /> Upload
+                        <Upload aria-hidden="true" className="size-3.5" /> Project Logo
                       </span>
                     </label>
                   </div>
@@ -1161,8 +1362,8 @@ function ProjectsPage() {
                     <p className="text-sm font-medium">Offer brochure</p>
                     <p className="text-xs text-muted-foreground tabular-nums">
                       {projectPages.length
-                        ? `${projectPages.length} prepared pages`
-                        : "Add PDF or page images"}
+                        ? `${projectPages.length} custom spreads`
+                        : "Studio 23-spread layout active"}
                     </p>
                   </div>
                 </div>
@@ -1216,6 +1417,102 @@ function ProjectsPage() {
                   ) : null}
                 </div>
               </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 p-4 lg:col-span-3">
+                <div className="grid w-full gap-3 sm:grid-cols-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card px-3.5 py-2.5">
+                    <div className="flex items-center gap-3">
+                      <span className="grid size-8 place-items-center rounded-md bg-primary/10 text-primary">
+                        <FileImage aria-hidden="true" className="size-4" />
+                      </span>
+                      <div>
+                        <p className="text-sm font-medium">Unnumbered master plan (Spread 06 · Access)</p>
+                        <p className="text-xs text-muted-foreground">
+                          {activeProject.unnumbered_master_plan_path
+                            ? "Clean unnumbered plan ready"
+                            : "Upload plan without building numbers"}
+                        </p>
+                      </div>
+                    </div>
+                    {isAdmin ? (
+                      <div className="flex items-center gap-2">
+                        {activeProject.unnumbered_master_plan_path ? (
+                          <Button
+                            className="h-8 px-2 text-xs text-muted-foreground"
+                            onClick={() => void clearUnnumberedMasterPlan()}
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            Remove
+                          </Button>
+                        ) : null}
+                        <label className="cursor-pointer">
+                          <input
+                            accept="image/*,application/pdf"
+                            className="sr-only"
+                            disabled={busy}
+                            onChange={(event) => {
+                              void uploadUnnumberedMasterPlan(event.target.files?.[0]);
+                              event.target.value = "";
+                            }}
+                            type="file"
+                          />
+                          <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                            <Upload aria-hidden="true" className="size-3.5" /> Upload
+                          </span>
+                        </label>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card px-3.5 py-2.5">
+                    <div className="flex items-center gap-3">
+                      <span className="grid size-8 place-items-center rounded-md bg-primary/10 text-primary">
+                        <MapPin aria-hidden="true" className="size-4" />
+                      </span>
+                      <div>
+                        <p className="text-sm font-medium">Numbered master plan (Spread 18 · Unit pin)</p>
+                        <p className="text-xs text-muted-foreground">
+                          {activeProject.master_plan_path
+                            ? "Numbered site plan ready for pins"
+                            : "Upload numbered plan for unit callouts"}
+                        </p>
+                      </div>
+                    </div>
+                    {isAdmin ? (
+                      <div className="flex items-center gap-2">
+                        {activeProject.master_plan_path ? (
+                          <Button
+                            className="h-8 px-2 text-xs text-muted-foreground"
+                            onClick={() => void clearMasterPlan()}
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            Remove
+                          </Button>
+                        ) : null}
+                        <label className="cursor-pointer">
+                          <input
+                            accept="image/*,application/pdf"
+                            className="sr-only"
+                            disabled={busy}
+                            onChange={(event) => {
+                              void uploadMasterPlan(event.target.files?.[0]);
+                              event.target.value = "";
+                            }}
+                            type="file"
+                          />
+                          <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
+                            <Upload aria-hidden="true" className="size-3.5" /> Upload
+                          </span>
+                        </label>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {isAdmin ? (
@@ -1237,7 +1534,9 @@ function ProjectsPage() {
                     accept="application/pdf,image/*,text/plain,.txt,.md"
                     disabled={aiExtractBusy || busy}
                     hint="PDF brochure, fact-sheet image, or text document"
-                    onFiles={(files) => void handleAiExtractProject({ file: files[0] })}
+                    onFiles={(files) => {
+                      if (files[0]) void handleAiExtractProject({ file: files[0] });
+                    }}
                     title={aiExtractBusy ? "Extracting project details…" : "Drop file for AI analysis"}
                   />
                   <div className="flex flex-col gap-2">
@@ -1696,8 +1995,10 @@ function ProjectsPage() {
                         <Select
                           disabled={!isAdmin}
                           onValueChange={(value) => {
+                            const nextSlot = value === "unassigned" ? null : (value as StaticSlotKey);
                             updateBrochurePage(page.id, {
-                              slot_key: value === "unassigned" ? null : (value as StaticSlotKey),
+                              slot_key: nextSlot,
+                              ...(nextSlot === "branded_apartments" ? { use_studio_layout: true } : {}),
                             });
                             void router.invalidate();
                           }}
@@ -1733,6 +2034,23 @@ function ProjectsPage() {
                           Include
                         </label>
                       </div>
+                      {page.include_in_offer ? (
+                        <label className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
+                          <input
+                            checked={Boolean(page.use_studio_layout)}
+                            disabled={!isAdmin}
+                            onChange={(event) => {
+                              updateBrochurePage(page.id, {
+                                use_studio_layout: event.target.checked,
+                              });
+                              void router.invalidate();
+                            }}
+                            type="checkbox"
+                          />
+                          Use fixed Studio spread instead of raw image
+                          {page.slot_key === "branded_apartments" ? " (recommended for Spread 22)" : ""}
+                        </label>
+                      ) : null}
                     </div>
                   );
                 })}
@@ -1740,10 +2058,353 @@ function ProjectsPage() {
             ) : (
               <p className="border-y border-border py-6 text-sm text-muted-foreground">
                 No brochure pages have been prepared yet. Upload a PDF brochure or page images
-                above.
+                above, or customize the built-in 23-page Studio Dossier below.
               </p>
             )}
           </section>
+
+          {dossierDraft ? (
+            <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-semibold">23-page proposal dossier studio</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Configure every two-page spread (Cover, Tagline, Landmarks, Page 6 Access, Page 7
+                    Named Hotel Brand, Clubhouse, Interiors, fixed Page 22 Branded Apartments &amp; Page 23
+                    Developer Track Record).
+                  </p>
+                </div>
+                <Button
+                  className="whitespace-nowrap"
+                  onClick={() => setDossierOpen((prev) => !prev)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {dossierOpen ? "Hide spread editor" : "Edit 23-page content"}
+                </Button>
+              </div>
+
+              <div className="mt-4 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+                {PROPOSAL_SLOTS.map((slot) => (
+                  <div
+                    className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-1.5 text-xs"
+                    key={slot.key}
+                  >
+                    <span className="truncate font-medium">
+                      {String(slot.slot).padStart(2, "0")} · {slot.title}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        slot.kind === "generated"
+                          ? "bg-primary/15 text-primary"
+                          : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {slot.kind === "generated" ? "Per offer" : "Static"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {dossierOpen ? (
+                <form className="mt-6 space-y-6 border-t border-border/80 pt-6" onSubmit={(e) => void handleSaveDossier(e)}>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="01 · Developer hotline">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) => setDossierDraft({ ...dossierDraft, hotline: e.target.value })}
+                        value={dossierDraft.hotline}
+                      />
+                    </Field>
+                    <Field label="01 · Developer website">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) => setDossierDraft({ ...dossierDraft, website: e.target.value })}
+                        value={dossierDraft.website}
+                      />
+                    </Field>
+                    <Field label="02 · Project tagline">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) => setDossierDraft({ ...dossierDraft, tagline: e.target.value })}
+                        value={dossierDraft.tagline}
+                      />
+                    </Field>
+                    <Field label="02 · Tagline subtitle">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, tagline_subtitle: e.target.value })
+                        }
+                        value={dossierDraft.tagline_subtitle}
+                      />
+                    </Field>
+                    <Field className="sm:col-span-2" label="03 · Project overview text">
+                      <Textarea
+                        className="min-h-20"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, overview_text: e.target.value })
+                        }
+                        value={dossierDraft.overview_text}
+                      />
+                    </Field>
+                    <Field className="sm:col-span-2" label="04 · Location & connectivity narrative">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, location_text: e.target.value })
+                        }
+                        value={dossierDraft.location_text}
+                      />
+                    </Field>
+                    <Field label="06 · Neighboring development (Access)">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, neighboring_development: e.target.value })
+                        }
+                        value={dossierDraft.neighboring_development}
+                      />
+                    </Field>
+                    <Field label="06 · Number of entry points">
+                      <Input
+                        disabled={!isAdmin}
+                        min={1}
+                        onChange={(e) =>
+                          setDossierDraft({
+                            ...dossierDraft,
+                            entry_points_count: Math.max(1, Number(e.target.value) || 1),
+                          })
+                        }
+                        type="number"
+                        value={String(dossierDraft.entry_points_count)}
+                      />
+                    </Field>
+                    <Field className="sm:col-span-2" label="06 · Entry roads (one per line)">
+                      <Textarea
+                        className="min-h-20"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({
+                            ...dossierDraft,
+                            access_roads: e.target.value.split("\n"),
+                          })
+                        }
+                        value={dossierDraft.access_roads.join("\n")}
+                      />
+                    </Field>
+                    <Field label="07 · Named hotel brand (replaces 'world-famous')">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) => setDossierDraft({ ...dossierDraft, hotel_brand: e.target.value })}
+                        placeholder="e.g. Fairmont / Four Seasons / Vespera Grand"
+                        value={dossierDraft.hotel_brand}
+                      />
+                    </Field>
+                    <Field label="07 · Hotel rooms count">
+                      <Input
+                        disabled={!isAdmin}
+                        min={0}
+                        onChange={(e) =>
+                          setDossierDraft({
+                            ...dossierDraft,
+                            hotel_rooms: e.target.value ? Number(e.target.value) : null,
+                          })
+                        }
+                        type="number"
+                        value={dossierDraft.hotel_rooms ?? ""}
+                      />
+                    </Field>
+                    <Field className="sm:col-span-2" label="07 · Retail outlets summary">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, retail_outlets: e.target.value })
+                        }
+                        value={dossierDraft.retail_outlets}
+                      />
+                    </Field>
+                    <Field label="08 · Business park">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, business_park_text: e.target.value })
+                        }
+                        value={dossierDraft.business_park_text}
+                      />
+                    </Field>
+                    <Field label="08 · Food & beverage outlets">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) => setDossierDraft({ ...dossierDraft, fb_outlets: e.target.value })}
+                        value={dossierDraft.fb_outlets}
+                      />
+                    </Field>
+                    <Field label="09 · Entertainment area">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, entertainment_area_text: e.target.value })
+                        }
+                        value={dossierDraft.entertainment_area_text}
+                      />
+                    </Field>
+                    <Field label="09 · Entertainment outlets">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, entertainment_outlets: e.target.value })
+                        }
+                        value={dossierDraft.entertainment_outlets}
+                      />
+                    </Field>
+                    <Field label="10 · Residential clubhouse">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, clubhouse_text: e.target.value })
+                        }
+                        value={dossierDraft.clubhouse_text}
+                      />
+                    </Field>
+                    <Field label="11 · Pools & gym">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, pools_gym_text: e.target.value })
+                        }
+                        value={dossierDraft.pools_gym_text}
+                      />
+                    </Field>
+                    <Field label="12 · Lounges & coworking">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, lounges_coworking_text: e.target.value })
+                        }
+                        value={dossierDraft.lounges_coworking_text}
+                      />
+                    </Field>
+                    <Field label="13 · Clubhouse restaurants & cafés">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, restaurants_cafes_text: e.target.value })
+                        }
+                        value={dossierDraft.restaurants_cafes_text}
+                      />
+                    </Field>
+                    <Field label="14 · Residential apartments caption">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, apartments_render_caption: e.target.value })
+                        }
+                        value={dossierDraft.apartments_render_caption}
+                      />
+                    </Field>
+                    <Field label="15 · Building front-view caption">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, building_render_caption: e.target.value })
+                        }
+                        value={dossierDraft.building_render_caption}
+                      />
+                    </Field>
+                    <Field label="16 · Interior intro">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, interior_intro_text: e.target.value })
+                        }
+                        value={dossierDraft.interior_intro_text}
+                      />
+                    </Field>
+                    <Field label="17 · Interior features">
+                      <Textarea
+                        className="min-h-16"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, interior_features_text: e.target.value })
+                        }
+                        value={dossierDraft.interior_features_text}
+                      />
+                    </Field>
+                    <Field label="22 · Branded apartments title (fixed spread)">
+                      <Input
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, branded_apartments_title: e.target.value })
+                        }
+                        value={dossierDraft.branded_apartments_title}
+                      />
+                    </Field>
+                    <Field label="22 · Branded apartments image">
+                      <div className="flex items-center gap-2">
+                        <label className="cursor-pointer">
+                          <input
+                            accept="image/*,application/pdf"
+                            className="sr-only"
+                            disabled={!isAdmin || busy}
+                            onChange={(e) => {
+                              void uploadDossierSlotImage("branded_apartments_image_path", e.target.files?.[0]);
+                              e.target.value = "";
+                            }}
+                            type="file"
+                          />
+                          <span className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted">
+                            <Upload aria-hidden="true" className="size-3.5" />
+                            {dossierDraft.branded_apartments_image_path ? "Replace render" : "Upload render"}
+                          </span>
+                        </label>
+                      </div>
+                    </Field>
+                    <Field className="sm:col-span-2" label="22 · Branded apartments narrative (fixed, no duplicates)">
+                      <Textarea
+                        className="min-h-20"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, branded_apartments_text: e.target.value })
+                        }
+                        value={dossierDraft.branded_apartments_text}
+                      />
+                    </Field>
+                    <Field className="sm:col-span-2" label="23 · Developer history & track record summary">
+                      <Textarea
+                        className="min-h-20"
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, developer_history: e.target.value })
+                        }
+                        value={dossierDraft.developer_history}
+                      />
+                    </Field>
+                  </div>
+                  {isAdmin ? (
+                    <div className="flex justify-end">
+                      <Button disabled={busy} type="submit">
+                        {busy ? "Saving…" : "Save 23-page dossier content"}
+                      </Button>
+                    </div>
+                  ) : null}
+                </form>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-3">

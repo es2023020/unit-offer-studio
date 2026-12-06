@@ -18,11 +18,13 @@ import { Button } from "@/components/ui/button";
 import {
   getCurrentUser,
   getWorkspaceSettings,
-  signOutWorkspace,
+  hydrateFromSupabase,
+  signOutWorkspaceAsync,
   subscribeWorkspace,
   updateWorkspaceSettings,
   type WorkspaceUser,
 } from "@/lib/workspace-store";
+import { isSupabaseConfigured } from "@/lib/supabase";
 
 export const Route = createFileRoute("/_authenticated/app")({
   head: () => ({
@@ -69,13 +71,16 @@ function AppShell() {
       setCompanyName(settings.companyName);
     };
     sync();
+    if (isSupabaseConfigured()) {
+      void hydrateFromSupabase().catch(() => false);
+    }
     return subscribeWorkspace(sync);
   }, []);
 
   async function signOut() {
     await queryClient.cancelQueries();
     queryClient.clear();
-    signOutWorkspace();
+    await signOutWorkspaceAsync();
     await navigate({ to: "/", replace: true });
   }
 
@@ -110,7 +115,7 @@ function AppShell() {
               <p className="truncate font-semibold leading-tight">
                 {companyName || "Unit Offer Studio"}
               </p>
-              <p className="mt-0.5 text-xs text-sidebar-foreground/65">Local workspace</p>
+              <p className="mt-0.5 text-xs text-sidebar-foreground/65">Developer sales workspace</p>
             </div>
           </div>
           <Button

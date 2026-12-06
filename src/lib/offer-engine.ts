@@ -69,6 +69,7 @@ export type OfferSnapshotInput = {
   buildingType: Record<string, unknown> | null;
   includedBrochurePages: Array<Record<string, unknown>>;
   plans: Array<{ plan: PaymentPlan; calculation: PaymentCalculation }>;
+  fullProposal?: boolean;
 };
 
 export function validatePaymentPlan(plan: PaymentPlan): string[] {
@@ -283,6 +284,88 @@ export function validateUnitForOffer(unit: OfferUnit, offerDate: string): string
     errors.push("This unit’s price has expired. Update the price before creating an offer.");
   }
   return errors;
+}
+
+export type OfferFinancialPolicy = {
+  vatPercent?: number;
+  registrationFeePercent?: number;
+  clubhouseFee?: number;
+  annualDiscountRatePercent?: number;
+};
+
+export type OfferFinancialSummary = {
+  unitAndGarageTotal: number;
+  maintenanceAmount: number;
+  vatAmount: number;
+  registrationFeeAmount: number;
+  clubhouseFeeAmount: number;
+  grossTotalWithFees: number;
+  netPresentValue: number;
+};
+
+/**
+ * Compute enterprise tax, registration, clubhouse, and Net Present Value (NPV)
+ * metrics from a pure payment calculation, independent of the UI.
+ */
+export function calculateOfferFinancialSummary(
+  calculation: PaymentCalculation,
+  policy: OfferFinancialPolicy = {},
+  referenceDateIso?: string,
+): OfferFinancialSummary {
+  const unitAndGarageTotal = roundMoney(calculation.planPrice + calculation.garagePrice);
+  const vatRate = Math.max(0, policy.vatPercent ?? 0);
+  const regRate = Math.max(0, policy.registrationFeePercent ?? 0);
+  const clubhouseFeeAmount = roundMoney(Math.max(0, policy.clubhouseFee ?? 0));
+  const vatAmount = roundMoney((unitAndGarageTotal * vatRate) / 100);
+  const registrationFeeAmount = roundMoney((unitAndGarageTotal * regRate) / 100);
+  const grossTotalWithFees = roundMoney(
+    unitAndGarageTotal +
+      calculation.maintenanceAmount +
+      vatAmount +
+      registrationFeeAmount +
+      clubhouseFeeAmount,
+  );
+
+  const annualRate = Math.max(0, policy.annualDiscountRatePercent ?? 0) / 100;
+  const anchorDate =
+    referenceDateIso ?? calculation.installments[0]?.date ?? new Date().toISOString().slice(0, 10);
+  const anchorMs = Date.parse(`${anchorDate}T00:00:00Z`);
+
+  let npv = 0;
+  for (const inst of calculation.installments) {
+    const instMs = Date.parse(`${inst.date}T00:00:00Z`);
+    const years =
+      Number.isFinite(anchorMs) && Number.isFinite(instMs)
+        ? Math.max(0, (instMs - anchorMs) / (365.25 * 86_400_000))
+        : 0;
+    const discountFactor = annualRate > 0 ? Math.pow(1 + annualRate, years) : 1;
+    npv += inst.totalAmount / discountFactor;
+  }
+
+  return {
+    unitAndGarageTotal,
+    maintenanceAmount: calculation.maintenanceAmount,
+    vatAmount,
+    registrationFeeAmount,
+    clubhouseFeeAmount,
+    grossTotalWithFees,
+    netPresentValue: roundMoney(npv),
+  };
+}
+
+export function evaluateDiscountApproval(
+  plans: Array<{ name: string; discountPercent: number }>,
+  maxStandardDiscountPercent = 10,
+): { requiresApproval: boolean; reason: string } {
+  const violating = plans.filter((p) => p.discountPercent > maxStandardDiscountPercent);
+  if (!violating.length) {
+    return { requiresApproval: false, reason: "" };
+  }
+  const names = violating.map((p) => `${p.name} (${p.discountPercent}%)`).join(", ");
+  return {
+    requiresApproval: true,
+    reason: `Discount exceeds standard ${maxStandardDiscountPercent}% policy: ${names}.`,
+  };
 }
 
 export function createOfferSnapshot(input: OfferSnapshotInput): OfferSnapshotInput {

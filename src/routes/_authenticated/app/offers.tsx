@@ -38,6 +38,8 @@ import {
   type OfferRecord,
   type OfferStatus,
   type PlanRecord,
+  type ProposalDossier,
+  type RoomDimension,
   type Unit,
 } from "@/lib/app-data";
 import {
@@ -53,6 +55,11 @@ import { downloadOfferPdf } from "@/lib/offer-pdf";
 import { runOpenRouterTask } from "@/lib/openrouter-client";
 import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
 import {
+  buildOfferPagePlan,
+  PROPOSAL_SLOTS,
+  type StaticSlotKey,
+} from "@/lib/proposal-sequence";
+import {
   createOffer,
   deleteOffer,
   getCurrentUser,
@@ -64,6 +71,7 @@ import {
   listPaymentPlans,
   listProjects,
   listUnits,
+  reviewOfferApproval,
   updateOfferStatus,
 } from "@/lib/workspace-store";
 
@@ -176,7 +184,18 @@ function OffersPage() {
     setUnitId((current) =>
       projectUnits.some((unit) => unit.id === current) ? current : (projectUnits[0]?.id ?? ""),
     );
-    setPlanIds((current) => current.filter((id) => projectPlans.some((plan) => plan.id === id)));
+    setPlanIds((current) => {
+      const valid = current.filter((id) => projectPlans.some((plan) => plan.id === id));
+      if (valid.length > 0) return valid;
+      // Default to up to 2 plans (longest = Plan A, shortest = Plan B) to populate Spreads 20-21.
+      const sorted = [...projectPlans].sort(
+        (a, b) =>
+          b.schedule_rows.reduce((sum, r) => sum + r.installments, 0) -
+          a.schedule_rows.reduce((sum, r) => sum + r.installments, 0),
+      );
+      if (sorted.length >= 2) return [sorted[0]!.id, sorted[sorted.length - 1]!.id];
+      return sorted[0] ? [sorted[0].id] : [];
+    });
   }, [project?.id, projectUnits, projectPlans]);
 
   const previewSnapshot = preview ? preview.snapshot : null;
@@ -330,6 +349,7 @@ function OffersPage() {
     try {
       const buildingType = buildingTypeFor(selectedUnit, building, buildingTypes);
       const snapshot = createOfferSnapshot({
+        fullProposal: true,
         project,
         unit: toOfferUnit(selectedUnit),
         building: {
@@ -472,7 +492,11 @@ function OffersPage() {
     setNotice("");
     setPdfBusy(true);
     try {
-      const filename = await downloadOfferPdf(preview, previewSnapshot, assetUrls);
+      const filename = await downloadOfferPdf(
+        preview,
+        { ...previewSnapshot, fullProposal: true },
+        assetUrls,
+      );
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not generate the PDF offer.");
@@ -493,7 +517,11 @@ function OffersPage() {
       const urls = Object.fromEntries(
         resolvedEntries.flatMap(([path, url]) => (url ? [[path, url]] : [])),
       );
-      const filename = await downloadOfferPdf(offerRecord, offerRecord.snapshot, urls);
+      const filename = await downloadOfferPdf(
+        offerRecord,
+        { ...offerRecord.snapshot, fullProposal: true },
+        urls,
+      );
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not generate the PDF offer.");
@@ -659,8 +687,15 @@ function OffersPage() {
           aiMessageBusy={aiMessageBusy}
           aiMessagePreview={aiMessagePreview}
           assetUrls={assetUrls}
+          isAdmin={isAdmin}
           offer={preview}
           onAiLanguageChange={setAiLanguage}
+          onApproveDecision={(decision) => {
+            const updated = reviewOfferApproval(preview.id, decision);
+            setPreview(updated);
+            setNotice(`Offer ${decision}.`);
+            void router.invalidate();
+          }}
           onClose={() => {
             setPreview(null);
             setAiMessagePreview("");
@@ -1131,10 +1166,12 @@ function OfferDocument({
   offer,
   snapshot,
   assetUrls,
+  isAdmin,
   aiLanguage,
   aiMessageBusy,
   aiMessagePreview,
   onAiLanguageChange,
+  onApproveDecision,
   onClose,
   onCopyAiMessage,
   onDownloadPdf,
@@ -1147,10 +1184,12 @@ function OfferDocument({
   offer: OfferRecord;
   snapshot: OfferSnapshotInput;
   assetUrls: Record<string, string>;
+  isAdmin: boolean;
   aiLanguage: string;
   aiMessageBusy: boolean;
   aiMessagePreview: string;
   onAiLanguageChange: (language: string) => void;
+  onApproveDecision: (decision: "approved" | "rejected") => void;
   onClose: () => void;
   onCopyAiMessage: () => void;
   onDownloadPdf: () => void;
@@ -1166,10 +1205,48 @@ function OfferDocument({
   const currency = readText(snapshot.project, "currency") || "USD";
   const brandColor = readText(snapshot.project, "brand_color") || "#1A3C34";
   const logoPath = readText(snapshot.project, "logo_path");
+  const projectLogoPath = readText(snapshot.project, "project_logo_path");
   const logoSrc = logoPath ? assetUrls[logoPath] : undefined;
+  const projectLogoSrc = (projectLogoPath ? assetUrls[projectLogoPath] : undefined) ?? logoSrc;
   const masterPath = readText(snapshot.project, "master_plan_path");
+  const unnumberedMasterPath =
+    readText(snapshot.project, "unnumbered_master_plan_path") || masterPath;
   const floorPath = readText(snapshot.buildingType, "floor_plan_path");
   const currentStatus: OfferStatus = offer.status ?? "sent";
+  const dossierRaw = snapshot.project["proposal_dossier"];
+  const dossier = (dossierRaw && typeof dossierRaw === "object"
+    ? dossierRaw
+    : {}) as Partial<ProposalDossier>;
+  const hotline = dossier.hotline || readText(snapshot.project, "developer_phone") || "19840";
+  const website = dossier.website || "www.developer.example";
+  const hotelBrand = dossier.hotel_brand?.trim() || "Signature Hospitality Partner";
+  const [spreadGroup, setSpreadGroup] = useState<
+    "all" | "cover" | "project" | "surroundings" | "homes" | "personalized" | "closing"
+  >("all");
+
+  const pagePlan = useMemo(
+    () => buildOfferPagePlan(snapshot.includedBrochurePages, snapshot.plans, { fullProposal: true }),
+    [snapshot.includedBrochurePages, snapshot.plans],
+  );
+
+  const visibleEntries = useMemo(() => {
+    if (spreadGroup === "all") return pagePlan;
+    const ranges: Record<Exclude<typeof spreadGroup, "all">, [number, number]> = {
+      cover: [1, 2],
+      project: [3, 4],
+      surroundings: [5, 13],
+      homes: [14, 17],
+      personalized: [18, 21],
+      closing: [22, 23],
+    };
+    const [min, max] = ranges[spreadGroup];
+    return pagePlan.filter((e) => e.slot >= min && e.slot <= max);
+  }, [pagePlan, spreadGroup]);
+
+  const resolveSlotSrc = (path: string | null | undefined): string | undefined => {
+    if (!path) return undefined;
+    return assetUrls[path] ?? (path.startsWith("/") ? path : undefined);
+  };
 
   return (
     <div className="mx-auto max-w-[880px] space-y-6">
@@ -1180,9 +1257,21 @@ function OfferDocument({
           </Button>
           <div className="h-5 w-px bg-border" />
           <div>
-            <p className="text-sm font-semibold">Proposal for {offer.client_name}</p>
+            <p className="text-sm font-semibold">
+              Proposal for {offer.client_name}
+              {offer.offer_number ? (
+                <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">
+                  {offer.offer_number}
+                </span>
+              ) : null}
+            </p>
             <p className="text-xs text-muted-foreground tabular-nums">
               {snapshot.unit.code} · Valid through {formatDate(offer.valid_until)}
+              {offer.approval_status === "pending_approval"
+                ? " · Pending discount approval"
+                : offer.approval_status === "rejected"
+                  ? " · Approval rejected"
+                  : ""}
             </p>
           </div>
         </div>
@@ -1242,6 +1331,38 @@ function OfferDocument({
         </div>
       </div>
 
+      {offer.approval_status === "pending_approval" ? (
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+          <div>
+            <p className="font-semibold text-foreground">Discount exception pending approval</p>
+            <p className="text-xs text-muted-foreground">
+              {offer.approval_reason || "This offer exceeds the standard discount policy."}
+            </p>
+          </div>
+          {isAdmin ? (
+            <div className="flex items-center gap-2">
+              <Button
+                className="h-8 text-xs"
+                onClick={() => onApproveDecision("rejected")}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Reject
+              </Button>
+              <Button
+                className="h-8 text-xs"
+                onClick={() => onApproveDecision("approved")}
+                size="sm"
+                type="button"
+              >
+                Approve discount
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {aiMessagePreview ? (
         <div className="no-print space-y-2.5 rounded-xl border border-primary/30 bg-primary/5 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1288,334 +1409,723 @@ function OfferDocument({
         </div>
       ) : null}
 
-      {/* Sheet 1: Cover */}
-      <section className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
-        <div className="px-7 py-6 text-white sm:px-10" style={{ backgroundColor: brandColor }}>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              {logoSrc ? (
-                <img
-                  alt={`${developerName} logo`}
-                  className="size-12 rounded-lg bg-white/95 object-contain p-1.5 shadow-xs"
-                  referrerPolicy="no-referrer"
-                  src={logoSrc}
-                />
-              ) : null}
-              <div>
-                <p className="text-xs font-medium text-white/80">Official Unit Proposal</p>
-                <p className="mt-1 text-lg font-semibold">{developerName}</p>
-                {projectLocation ? (
-                  <p className="mt-0.5 text-xs text-white/75">{projectLocation}</p>
-                ) : null}
-              </div>
-            </div>
-            <div className="text-right text-xs text-white/80 tabular-nums">
-              <p>Ref #{offer.id.slice(0, 8).toUpperCase()}</p>
-              <p className="mt-0.5">Issued {formatDate(offer.offer_date)}</p>
-              <p className="mt-0.5">Valid through {formatDate(offer.valid_until)}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-7 sm:p-10">
-          <h2 className="font-display text-4xl sm:text-5xl">{projectName}</h2>
-          <p className="mt-3 text-lg text-muted-foreground">
-            Prepared exclusively for{" "}
-            <span className="font-medium text-foreground">{offer.client_name}</span>
-          </p>
-          {offer.client_email || offer.client_phone ? (
-            <p className="mt-1 text-sm text-muted-foreground">
-              {[offer.client_email, offer.client_phone].filter(Boolean).join(" · ")}
-            </p>
-          ) : null}
-
-          <div className="mt-8 grid gap-5 rounded-xl border border-border/80 bg-muted/30 p-5 sm:grid-cols-2 md:grid-cols-4">
-            <UnitDatum label="Unit code" value={snapshot.unit.code} />
-            <UnitDatum label="Building" value={`Building ${snapshot.building.code}`} />
-            <UnitDatum
-              label="Floor / Door"
-              value={`${snapshot.unit.floor || "—"} / ${snapshot.unit.unitNumber || "—"}`}
-            />
-            <UnitDatum
-              label="Dimensions"
-              value={`${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bd`}
-            />
-          </div>
-
-          <div className="mt-8 flex flex-wrap items-end justify-between gap-6 border-t border-border/80 pt-6">
-            <div>
-              <p className="text-sm text-muted-foreground">Standard list price</p>
-              <p className="mt-1 font-display text-4xl tabular-nums">
-                {formatCurrency(snapshot.unit.listPrice, currency)}
-              </p>
-            </div>
-            <div className="text-right text-sm text-muted-foreground tabular-nums">
-              <p>
-                {snapshot.unit.garagePrice > 0
-                  ? `Garage ${formatCurrency(snapshot.unit.garagePrice, currency)}`
-                  : "Standard unit package"}
-              </p>
-              <p className="mt-1">{snapshot.unit.finishing || "Finishing per specification"}</p>
-            </div>
-          </div>
-
-          {snapshot.plans.length ? (
-            <div className="mt-8">
-              <p className="mb-2.5 text-sm font-semibold">Included payment options</p>
-              <div className="overflow-x-auto rounded-lg border border-border/80">
-                <table className="w-full min-w-[580px] text-left text-xs tabular-nums">
-                  <thead className="text-white" style={{ backgroundColor: brandColor }}>
-                    <tr>
-                      <th className="px-3 py-2 font-medium">Payment option</th>
-                      <th className="px-3 py-2 font-medium text-right">Disc.</th>
-                      <th className="px-3 py-2 font-medium text-right">Down payment</th>
-                      <th className="px-3 py-2 font-medium text-right">At delivery</th>
-                      <th className="px-3 py-2 font-medium text-right">Unit + garage</th>
-                      <th className="px-3 py-2 font-medium text-right">Maint.</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70">
-                    {snapshot.plans.map(({ plan, calculation }) => {
-                      const downPayment = calculation.installments[0]?.totalAmount ?? 0;
-                      const delivery =
-                        calculation.installments.find((item) => item.deliveryMilestone)
-                          ?.totalAmount ?? 0;
-                      return (
-                        <tr key={plan.name}>
-                          <td className="px-3 py-2 font-medium">{plan.name}</td>
-                          <td className="px-3 py-2 text-right">{plan.discountPercent}%</td>
-                          <td className="px-3 py-2 text-right">
-                            {formatCurrency(downPayment, currency)}
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            {delivery > 0 ? formatCurrency(delivery, currency) : "—"}
-                          </td>
-                          <td className="px-3 py-2 text-right font-semibold">
-                            {formatCurrency(
-                              calculation.planPrice + calculation.garagePrice,
-                              currency,
-                            )}
-                          </td>
-                          <td className="px-3 py-2 text-right">
-                            {formatCurrency(calculation.maintenanceAmount, currency)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : null}
-
-          {offer.note ? (
-            <div className="mt-8 rounded-lg border border-border/80 bg-muted/30 p-4 text-sm leading-6">
-              <p className="mb-1 text-xs font-semibold" style={{ color: brandColor }}>
-                Advisor note
-              </p>
-              {offer.note}
-            </div>
-          ) : null}
-        </div>
-      </section>
-
-      {/* Optional Brochure Pages */}
-      {snapshot.includedBrochurePages.map((page, index) => {
-        const path = readText(page, "image_path");
-        const source = assetUrls[path];
-        return (
-          <section
-            className="print-sheet print-page-break grid min-h-[60vh] place-items-center rounded-xl border border-border/80 bg-card p-6 shadow-sm"
-            key={`${path}-${index}`}
+      <div className="no-print flex flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-card p-2">
+        {(
+          [
+            ["all", `All ${pagePlan.length} spreads`],
+            ["cover", "01–02 Cover & Tagline"],
+            ["project", "03–04 Overview & Location"],
+            ["surroundings", "05–13 Surroundings & Clubhouse"],
+            ["homes", "14–17 The Homes"],
+            ["personalized", "18–21 Unit & Payments"],
+            ["closing", "22–23 Closing"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              spreadGroup === key
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            }`}
+            key={key}
+            onClick={() => setSpreadGroup(key)}
+            type="button"
           >
-            {source ? (
-              <img
-                alt={`${projectName} brochure page ${index + 1}`}
-                className="max-h-[78vh] w-full object-contain"
-                referrerPolicy="no-referrer"
-                src={source}
-              />
-            ) : (
-              <p className="text-sm text-muted-foreground">Brochure page {index + 1}</p>
-            )}
-          </section>
-        );
-      })}
+            {label}
+          </button>
+        ))}
+      </div>
 
-      {/* Master Plan & Location */}
-      <section className="print-sheet print-page-break rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
-        <h2 className="font-display text-3xl">Location & unit</h2>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          Building {snapshot.building.code} · Unit {snapshot.unit.code}
-        </p>
-        <div className="relative mt-6 overflow-hidden rounded-lg border border-border/80 bg-muted">
-          {masterPath && assetUrls[masterPath] ? (
-            <img
-              alt={`${projectName} site plan`}
-              className="block h-auto w-full"
-              referrerPolicy="no-referrer"
-              src={assetUrls[masterPath]}
-            />
-          ) : (
-            <div className="grid aspect-[4/3] place-items-center text-sm text-muted-foreground">
-              Master plan image unavailable
-            </div>
-          )}
-          {snapshot.building.master_plan_x !== null &&
-          snapshot.building.master_plan_y !== null &&
-          masterPath &&
-          assetUrls[masterPath] ? (
-            <span
-              className="absolute grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white text-xs font-bold text-white shadow"
-              style={{
-                left: `${snapshot.building.master_plan_x}%`,
-                top: `${snapshot.building.master_plan_y}%`,
-                backgroundColor: brandColor,
-              }}
+      {visibleEntries.map((entry, idx) => {
+        const slotMeta = PROPOSAL_SLOTS.find((s) => s.slot === entry.slot);
+        const spreadNum = String(entry.slot).padStart(2, "0");
+
+        if (entry.kind === "brochure") {
+          const page = snapshot.includedBrochurePages[entry.pageIndex];
+          const path = page ? readText(page, "image_path") : "";
+          const source = resolveSlotSrc(path);
+          return (
+            <section
+              className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm"
+              key={`brochure-${entry.slot}-${idx}`}
             >
-              {snapshot.building.code}
-            </span>
-          ) : null}
-        </div>
-        <div className="mt-6 grid grid-cols-2 gap-4 border-t border-border/80 pt-5 text-sm sm:grid-cols-4">
-          <UnitDatum label="Floor" value={snapshot.unit.floor || "—"} />
-          <UnitDatum label="Area" value={`${snapshot.unit.area} m²`} />
-          <UnitDatum label="Bedrooms" value={String(snapshot.unit.bedrooms)} />
-          <UnitDatum label="Delivery" value={snapshot.unit.deliveryPeriod || "To be confirmed"} />
-        </div>
-      </section>
+              <SpreadBar badge={`Spread ${spreadNum} / 23`} title={slotMeta?.title ?? "Brochure"} />
+              <div className="grid min-h-[420px] place-items-center bg-muted/20 p-4">
+                {source ? (
+                  <img
+                    alt={`${projectName} ${slotMeta?.title ?? ""}`}
+                    className="max-h-[75vh] w-full object-contain"
+                    referrerPolicy="no-referrer"
+                    src={source}
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">Brochure spread {spreadNum}</p>
+                )}
+              </div>
+            </section>
+          );
+        }
 
-      {/* Floor Plan */}
-      <section className="print-sheet print-page-break rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
-        <h2 className="font-display text-3xl">Architectural floor plan</h2>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          {readText(snapshot.buildingType, "name") || "Architectural unit layout"}
-        </p>
-        <div className="mt-6 grid min-h-[40vh] place-items-center rounded-lg border border-border/80 bg-muted/50 p-4">
-          {floorPath && assetUrls[floorPath] ? (
-            <img
-              alt={`${snapshot.unit.code} floor plan`}
-              className="max-h-[60vh] w-full object-contain"
-              referrerPolicy="no-referrer"
-              src={assetUrls[floorPath]}
-            />
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              Floor plan not attached to this building type.
-            </p>
-          )}
-        </div>
-      </section>
+        if (entry.kind === "unit_master_plan") {
+          const numberedSrc = resolveSlotSrc(masterPath);
+          return (
+            <section
+              className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm"
+              key={`unit-master-${idx}`}
+            >
+              <SpreadBar
+                badge={`Spread ${spreadNum} / 23 · Per unit`}
+                title="Unit on the numbered master plan"
+              />
+              <div className="grid divide-y divide-border/70 md:grid-cols-2 md:divide-x md:divide-y-0">
+                <div className="p-6">
+                  <div className="relative overflow-hidden rounded-lg border border-border/80 bg-muted">
+                    {numberedSrc ? (
+                      <img
+                        alt={`${projectName} numbered master plan`}
+                        className="block h-auto w-full"
+                        referrerPolicy="no-referrer"
+                        src={numberedSrc}
+                      />
+                    ) : (
+                      <div className="grid aspect-[4/3] place-items-center text-sm text-muted-foreground">
+                        Numbered master plan image unavailable
+                      </div>
+                    )}
+                    {snapshot.building.master_plan_x !== null &&
+                    snapshot.building.master_plan_y !== null &&
+                    numberedSrc ? (
+                      <span
+                        className="absolute grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-white text-xs font-bold text-white shadow"
+                        style={{
+                          left: `${snapshot.building.master_plan_x}%`,
+                          top: `${snapshot.building.master_plan_y}%`,
+                          backgroundColor: brandColor,
+                        }}
+                      >
+                        {snapshot.building.code}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex flex-col justify-between p-6">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: brandColor }}>
+                      Unit callout
+                    </p>
+                    <h2 className="mt-1 font-display text-3xl">{snapshot.unit.code}</h2>
+                    <div className="mt-5 grid grid-cols-2 gap-4 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                      <UnitDatum label="Building" value={`Building ${snapshot.building.code}`} />
+                      <UnitDatum label="Floor" value={snapshot.unit.floor || "—"} />
+                      <UnitDatum label="Door number" value={snapshot.unit.unitNumber || "—"} />
+                      <UnitDatum label="Area" value={`${snapshot.unit.area} m²`} />
+                      <UnitDatum label="Bedrooms" value={String(snapshot.unit.bedrooms)} />
+                      <UnitDatum label="Finishing" value={snapshot.unit.finishing || "—"} />
+                      <UnitDatum
+                        label="Delivery"
+                        value={snapshot.unit.deliveryPeriod || "To be confirmed"}
+                      />
+                      <UnitDatum
+                        label="List price"
+                        value={formatCurrency(snapshot.unit.listPrice, currency)}
+                      />
+                    </div>
+                  </div>
+                  {offer.note ? (
+                    <div className="mt-4 rounded-lg border border-border/80 bg-muted/25 p-3.5 text-xs leading-5">
+                      <p className="font-semibold" style={{ color: brandColor }}>
+                        Advisor note
+                      </p>
+                      <p className="mt-1 text-muted-foreground">{offer.note}</p>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </section>
+          );
+        }
 
-      {/* Payment Schedules */}
-      <section className="print-sheet print-page-break rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
-        <h2 className="font-display text-3xl">Payment schedule</h2>
-        {snapshot.plans.map(({ plan, calculation }) => {
+        if (entry.kind === "floor_plan") {
+          const floorSrc = resolveSlotSrc(floorPath);
+          const rawUnit = snapshot.unit as unknown as Record<string, unknown>;
+          const terraceVal = rawUnit["terrace_area"] ?? snapshot.buildingType?.["terrace_area"];
+          const dressingVal =
+            (typeof rawUnit["dressing_room"] === "string" && rawUnit["dressing_room"]) ||
+            readText(snapshot.buildingType, "dressing_room") ||
+            "Master dressing suite";
+          const bathroomsVal = rawUnit["bathrooms"] ?? snapshot.buildingType?.["bathrooms"];
+          const rooms = (
+            (Array.isArray(rawUnit["room_dimensions"]) ? rawUnit["room_dimensions"] : null) ??
+            (Array.isArray(snapshot.buildingType?.["room_dimensions"])
+              ? snapshot.buildingType?.["room_dimensions"]
+              : [])
+          ) as RoomDimension[];
+          const specs = Array.isArray(snapshot.buildingType?.["specifications"])
+            ? (snapshot.buildingType["specifications"] as Array<Record<string, unknown>>)
+            : [];
+          return (
+            <section
+              className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm"
+              key={`floor-plan-${idx}`}
+            >
+              <SpreadBar
+                badge={`Spread ${spreadNum} / 23 · Per unit`}
+                title={`Floor plan · ${readText(snapshot.buildingType, "name") || snapshot.unit.code}`}
+              />
+              <div className="grid divide-y divide-border/70 md:grid-cols-2 md:divide-x md:divide-y-0">
+                <div className="grid min-h-[340px] place-items-center bg-muted/30 p-6">
+                  {floorSrc ? (
+                    <img
+                      alt={`${snapshot.unit.code} floor plan`}
+                      className="max-h-[420px] w-full object-contain"
+                      referrerPolicy="no-referrer"
+                      src={floorSrc}
+                    />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Floor plan drawing not attached.</p>
+                  )}
+                </div>
+                <div className="space-y-5 p-6">
+                  <div className="grid grid-cols-3 gap-3 rounded-lg border border-border/80 bg-muted/25 p-3 text-xs">
+                    <UnitDatum
+                      label="Terrace"
+                      value={typeof terraceVal === "number" ? `${terraceVal} m²` : "Included"}
+                    />
+                    <UnitDatum label="Dressing room" value={dressingVal} />
+                    <UnitDatum
+                      label="Bathrooms"
+                      value={
+                        typeof bathroomsVal === "number"
+                          ? String(bathroomsVal)
+                          : `${Math.max(1, snapshot.unit.bedrooms)} bath`
+                      }
+                    />
+                  </div>
+                  {rooms.length ? (
+                    <div>
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: brandColor }}>
+                        Room dimensions
+                      </p>
+                      <div className="divide-y divide-border/70 rounded-lg border border-border/80 text-xs">
+                        {rooms.map((r) => (
+                          <div className="flex items-center justify-between px-3 py-1.5" key={r.room}>
+                            <span className="text-muted-foreground">{r.room}</span>
+                            <span className="font-medium tabular-nums">{r.dimensions}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  <div>
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: brandColor }}>
+                      Specifications
+                    </p>
+                    <table className="w-full overflow-hidden rounded-lg border border-border/80 text-left text-xs tabular-nums">
+                      <thead className="text-white" style={{ backgroundColor: brandColor }}>
+                        <tr>
+                          <th className="px-3 py-1.5">Floor</th>
+                          <th className="px-3 py-1.5">Area</th>
+                          <th className="px-3 py-1.5">Beds</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/70">
+                        {(specs.length
+                          ? specs
+                          : [{ floor: snapshot.unit.floor || "Typical", area: snapshot.unit.area, bedrooms: snapshot.unit.bedrooms }]
+                        ).map((s, si) => (
+                          <tr key={si}>
+                            <td className="px-3 py-1.5">{String(s["floor"] ?? "—")}</td>
+                            <td className="px-3 py-1.5">{String(s["area"] ?? snapshot.unit.area)} m²</td>
+                            <td className="px-3 py-1.5">{String(s["bedrooms"] ?? snapshot.unit.bedrooms)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </section>
+          );
+        }
+
+        if (entry.kind === "payment_plan") {
+          const item = snapshot.plans[entry.planIndex];
+          if (!item) return null;
+          const { plan, calculation } = item;
           const totalPrincipal = calculation.installments.reduce((s, r) => s + r.amount, 0);
           const totalGarage = calculation.installments.reduce((s, r) => s + r.garageAmount, 0);
           const grandTotal = calculation.installments.reduce((s, r) => s + r.totalAmount, 0);
           return (
-            <div className="mt-7" key={plan.name}>
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-lg font-semibold">{plan.name}</h3>
-                <p className="text-sm text-muted-foreground tabular-nums">
-                  {plan.discountPercent}% discount · Unit price:{" "}
+            <section
+              className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm"
+              key={`plan-${entry.label}-${idx}`}
+            >
+              <SpreadBar
+                badge={`Spread ${spreadNum} / 23 · Per offer`}
+                title={`Payment Plan ${entry.label} · ${plan.name}`}
+              />
+              <div className="p-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-4 py-3 text-sm tabular-nums">
+                  <span className="font-semibold">
+                    {entry.label === "A" ? "Longer payment schedule" : entry.label === "B" ? "Shorter payment schedule" : "Additional schedule"}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {plan.discountPercent}% discount · Unit price{" "}
+                    <strong className="text-foreground">
+                      {formatCurrency(calculation.planPrice, currency)}
+                    </strong>{" "}
+                    · {calculation.installments.length} installments
+                  </span>
+                </div>
+                <div className="mt-4 overflow-x-auto rounded-lg border border-border/80">
+                  <table className="w-full min-w-[600px] text-left text-xs tabular-nums">
+                    <thead className="text-white" style={{ backgroundColor: brandColor }}>
+                      <tr>
+                        <th className="px-3 py-2">#</th>
+                        <th className="px-3 py-2">Payment</th>
+                        <th className="px-3 py-2">Due date</th>
+                        <th className="px-3 py-2 text-right">Share</th>
+                        <th className="px-3 py-2 text-right">Unit payment</th>
+                        <th className="px-3 py-2 text-right">Garage</th>
+                        <th className="px-3 py-2 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/70">
+                      {calculation.installments.map((inst) => (
+                        <tr
+                          className={inst.deliveryMilestone ? "bg-primary/5 font-semibold" : ""}
+                          key={`${plan.name}-${inst.number}`}
+                        >
+                          <td className="px-3 py-2">{inst.number}</td>
+                          <td className="px-3 py-2">
+                            {inst.label}
+                            {inst.deliveryMilestone ? " · Delivery" : ""}
+                          </td>
+                          <td className="px-3 py-2 text-muted-foreground">{formatDate(inst.date)}</td>
+                          <td className="px-3 py-2 text-right">{inst.percentage.toFixed(2)}%</td>
+                          <td className="px-3 py-2 text-right">{formatCurrency(inst.amount, currency)}</td>
+                          <td className="px-3 py-2 text-right">
+                            {inst.garageAmount > 0 ? formatCurrency(inst.garageAmount, currency) : "—"}
+                          </td>
+                          <td className="px-3 py-2 text-right font-semibold">
+                            {formatCurrency(inst.totalAmount, currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t border-border bg-muted/40 font-semibold">
+                      <tr>
+                        <td className="px-3 py-2" colSpan={4}>
+                          Schedule total
+                        </td>
+                        <td className="px-3 py-2 text-right">{formatCurrency(totalPrincipal, currency)}</td>
+                        <td className="px-3 py-2 text-right">{formatCurrency(totalGarage, currency)}</td>
+                        <td className="px-3 py-2 text-right">{formatCurrency(grandTotal, currency)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                <p className="mt-3 text-xs tabular-nums text-muted-foreground">
+                  Maintenance reserve (separate lump sum):{" "}
                   <strong className="text-foreground">
-                    {formatCurrency(calculation.planPrice, currency)}
+                    {formatCurrency(calculation.maintenanceAmount, currency)}
                   </strong>
                 </p>
               </div>
-              <div className="mt-3 overflow-x-auto rounded-lg border border-border/80">
-                <table className="w-full min-w-[600px] text-left text-sm tabular-nums">
-                  <thead className="border-b border-border/80 bg-muted/60 text-xs font-medium text-muted-foreground">
-                    <tr>
-                      <th className="px-3.5 py-2.5">Payment</th>
-                      <th className="px-3.5 py-2.5">Due date</th>
-                      <th className="px-3.5 py-2.5 text-right">Unit payment</th>
-                      <th className="px-3.5 py-2.5 text-right">Garage</th>
-                      <th className="px-3.5 py-2.5 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70">
-                    {calculation.installments.map((item) => (
-                      <tr
-                        className={item.deliveryMilestone ? "bg-primary/5 font-medium" : ""}
-                        key={`${plan.name}-${item.number}`}
-                      >
-                        <td className="px-3.5 py-2.5">
-                          {item.label}
-                          {item.deliveryMilestone ? " · Delivery" : ""}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-muted-foreground">
-                          {formatDate(item.date)}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right">
-                          {formatCurrency(item.amount, currency)}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right">
-                          {item.garageAmount > 0
-                            ? formatCurrency(item.garageAmount, currency)
-                            : "—"}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-right font-medium">
-                          {formatCurrency(item.totalAmount, currency)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot className="border-t border-border bg-muted/40 font-semibold">
-                    <tr>
-                      <td className="px-3.5 py-2.5" colSpan={2}>
-                        Schedule total
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right">
-                        {formatCurrency(totalPrincipal, currency)}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right">
-                        {formatCurrency(totalGarage, currency)}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right">
-                        {formatCurrency(grandTotal, currency)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+            </section>
+          );
+        }
+
+        if (entry.kind === "payment_plan_comparison") {
+          const first = snapshot.plans[0];
+          return (
+            <section
+              className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm"
+              key={`plan-comp-${idx}`}
+            >
+              <SpreadBar
+                badge={`Spread ${spreadNum} / 23 · Per offer`}
+                title="Payment Plan B · Standard List Reference"
+              />
+              <div className="grid divide-y divide-border/70 p-6 md:grid-cols-2 md:divide-x md:divide-y-0 md:gap-6">
+                <div className="space-y-2 text-sm">
+                  <p className="text-xs font-semibold uppercase" style={{ color: brandColor }}>
+                    Selected schedule
+                  </p>
+                  {first ? (
+                    <p className="text-muted-foreground">
+                      {first.plan.name}: {formatCurrency(first.calculation.planPrice, currency)} (
+                      {first.plan.discountPercent}% discount, {first.calculation.installments.length}{" "}
+                      installments).
+                    </p>
+                  ) : null}
+                </div>
+                <div className="space-y-2 pt-4 text-sm md:pl-6 md:pt-0">
+                  <p className="text-xs font-semibold uppercase" style={{ color: brandColor }}>
+                    Standard list price reference
+                  </p>
+                  <p className="text-muted-foreground">
+                    List price {formatCurrency(snapshot.unit.listPrice, currency)} + Garage{" "}
+                    {formatCurrency(snapshot.unit.garagePrice, currency)}.
+                  </p>
+                </div>
               </div>
-              <p className="mt-3 text-sm tabular-nums">
-                Maintenance reserve:{" "}
-                <strong>{formatCurrency(calculation.maintenanceAmount, currency)}</strong>{" "}
-                <span className="text-muted-foreground">(separate lump sum at handover)</span>
+            </section>
+          );
+        }
+
+        // Studio static two-page spread (Spreads 01-17, 22, 23)
+        const resolvedSlotKey: StaticSlotKey =
+          entry.kind === "studio_spread" ? entry.slotKey : "cover";
+        return (
+          <StudioSpreadPreviewCard
+            brandColor={brandColor}
+            currency={currency}
+            developerName={developerName}
+            dossier={dossier}
+            hotelBrand={hotelBrand}
+            hotline={hotline}
+            key={`studio-${resolvedSlotKey}-${idx}`}
+            logoSrc={logoSrc}
+            offer={offer}
+            projectLocation={projectLocation}
+            projectLogoSrc={projectLogoSrc}
+            projectName={projectName}
+            resolveSlotSrc={resolveSlotSrc}
+            slotKey={resolvedSlotKey}
+            slotNumber={entry.slot}
+            slotTitle={slotMeta?.title ?? resolvedSlotKey}
+            snapshot={snapshot}
+            unnumberedMasterSrc={resolveSlotSrc(unnumberedMasterPath)}
+            website={website}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function SpreadBar({ title, badge }: { title: string; badge: string }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-muted/35 px-5 py-2.5 text-xs">
+      <span className="font-semibold text-foreground">{title}</span>
+      <span className="rounded-md bg-background px-2 py-0.5 font-medium text-muted-foreground tabular-nums">
+        {badge}
+      </span>
+    </div>
+  );
+}
+
+function StudioSpreadPreviewCard({
+  slotKey,
+  slotNumber,
+  slotTitle,
+  brandColor,
+  projectName,
+  developerName,
+  projectLocation,
+  currency,
+  logoSrc,
+  projectLogoSrc,
+  unnumberedMasterSrc,
+  hotline,
+  website,
+  hotelBrand,
+  dossier,
+  offer,
+  snapshot,
+  resolveSlotSrc,
+}: {
+  slotKey: StaticSlotKey;
+  slotNumber: number;
+  slotTitle: string;
+  brandColor: string;
+  projectName: string;
+  developerName: string;
+  projectLocation: string;
+  currency: string;
+  logoSrc: string | undefined;
+  projectLogoSrc: string | undefined;
+  unnumberedMasterSrc: string | undefined;
+  hotline: string;
+  website: string;
+  hotelBrand: string;
+  dossier: Partial<ProposalDossier>;
+  offer: OfferRecord;
+  snapshot: OfferSnapshotInput;
+  resolveSlotSrc: (path: string | null | undefined) => string | undefined;
+}) {
+  const badge = `Spread ${String(slotNumber).padStart(2, "0")} / 23 · Static`;
+
+  if (slotKey === "cover") {
+    return (
+      <section className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
+        <SpreadBar badge={badge} title="Cover" />
+        <div className="grid md:grid-cols-2">
+          <div className="flex flex-col justify-between bg-muted/30 p-7">
+            <div className="space-y-3">
+              {logoSrc ? (
+                <img alt={developerName} className="h-12 w-auto object-contain" src={logoSrc} />
+              ) : (
+                <span
+                  className="inline-grid size-12 place-items-center rounded-lg text-sm font-bold text-white"
+                  style={{ backgroundColor: brandColor }}
+                >
+                  {developerName.slice(0, 2).toUpperCase()}
+                </span>
+              )}
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: brandColor }}>
+                  Developer
+                </p>
+                <p className="font-display text-2xl">{developerName}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Hotline: {hotline} · {website}
+                </p>
+              </div>
+            </div>
+            <div className="mt-8 rounded-xl border border-border/80 bg-card p-4 text-xs">
+              <p className="font-semibold" style={{ color: brandColor }}>
+                Prepared exclusively for {offer.client_name}
+              </p>
+              <p className="mt-1 text-muted-foreground tabular-nums">
+                Unit {snapshot.unit.code} · {formatCurrency(snapshot.unit.listPrice, currency)} · Valid
+                until {formatDate(offer.valid_until)}
               </p>
             </div>
-          );
-        })}
-      </section>
-
-      {/* Terms & Contacts */}
-      <section className="print-sheet rounded-xl border border-border/80 bg-card p-7 shadow-sm sm:p-10">
-        <h2 className="font-display text-3xl">Important information</h2>
-        <p className="mt-5 whitespace-pre-wrap text-sm leading-7 text-muted-foreground">
-          {readText(snapshot.project, "disclaimer")}
-        </p>
-        <div className="mt-8 grid gap-6 border-t border-border/80 pt-6 sm:grid-cols-2">
-          <div className="rounded-lg border border-border/80 bg-muted/25 p-4">
-            <p className="text-xs font-medium text-muted-foreground">Developer</p>
-            <p className="mt-1.5 font-semibold">{developerName}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {readText(snapshot.project, "developer_email")}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {readText(snapshot.project, "developer_phone")}
-            </p>
           </div>
-          <div className="rounded-lg border border-border/80 bg-muted/25 p-4">
-            <p className="text-xs font-medium text-muted-foreground">Sales advisor</p>
-            <p className="mt-1.5 font-semibold">{offer.agent_name || "Sales representative"}</p>
-            <p className="mt-1 text-sm text-muted-foreground">{offer.agent_contact}</p>
+          <div
+            className="flex flex-col justify-center p-8 text-white"
+            style={{ backgroundColor: brandColor }}
+          >
+            {projectLogoSrc ? (
+              <img
+                alt={projectName}
+                className="mb-6 h-14 w-fit rounded-lg bg-white p-2 object-contain"
+                src={projectLogoSrc}
+              />
+            ) : null}
+            <p className="text-xs uppercase tracking-widest text-white/75">Official Residence Dossier</p>
+            <h2 className="mt-2 font-display text-4xl">{projectName}</h2>
+            <p className="mt-2 text-sm text-white/80">{projectLocation}</p>
           </div>
         </div>
       </section>
-    </div>
+    );
+  }
+
+  if (slotKey === "tagline") {
+    return (
+      <section className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 shadow-sm">
+        <SpreadBar badge={badge} title="Tagline" />
+        <div
+          className="grid min-h-[260px] place-items-center px-8 py-14 text-center text-white"
+          style={{ backgroundColor: brandColor }}
+        >
+          <div className="max-w-2xl">
+            <h2 className="font-display text-3xl sm:text-4xl">
+              {dossier.tagline || `Elevated Living at ${projectName}`}
+            </h2>
+            <p className="mt-3 text-sm text-white/80">
+              {dossier.tagline_subtitle || `${projectName} · ${projectLocation}`}
+            </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const spreadVisual = (src: string | undefined, placeholder: string) =>
+    src ? (
+      <img alt={placeholder} className="h-56 w-full rounded-lg border border-border/80 object-cover" src={src} />
+    ) : (
+      <div
+        className="grid h-56 place-items-center rounded-lg border border-border/80 p-4 text-center text-xs font-medium text-white"
+        style={{ backgroundColor: brandColor }}
+      >
+        {placeholder}
+      </div>
+    );
+
+  let leftContent: React.ReactNode = null;
+  let rightContent: React.ReactNode = null;
+
+  switch (slotKey) {
+    case "overview":
+      leftContent = spreadVisual(
+        resolveSlotSrc(dossier.overview_image_path) ?? unnumberedMasterSrc,
+        `${projectName} · Illustration`,
+      );
+      rightContent = (
+        <div className="space-y-3 text-sm">
+          <h3 className="font-display text-2xl">{dossier.overview_title || projectName}</h3>
+          <p className="leading-6 text-muted-foreground">{dossier.overview_text}</p>
+          <ul className="space-y-1.5 text-xs">
+            {(dossier.overview_highlights ?? []).map((h, i) => (
+              <li className="flex items-start gap-2" key={i}>
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary" />
+                <span>{h}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+      break;
+    case "location":
+      leftContent = (
+        <div className="space-y-3">
+          {spreadVisual(resolveSlotSrc(dossier.location_map_path), `${projectLocation} · Location Map`)}
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            {(dossier.landmarks ?? []).map((lm, i) => (
+              <div className="rounded-lg border border-border/80 bg-muted/25 p-2.5" key={i}>
+                <p className="font-semibold text-primary">{lm.travelTime}</p>
+                <p className="text-muted-foreground">{lm.name}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+      rightContent = (
+        <div className="space-y-2 text-sm">
+          <h3 className="font-display text-2xl">Location &amp; connectivity</h3>
+          <p className="leading-6 text-muted-foreground">{dossier.location_text}</p>
+        </div>
+      );
+      break;
+    case "access":
+      leftContent = (
+        <div className="space-y-2">
+          {spreadVisual(unnumberedMasterSrc, "Unnumbered Master Plan (No Building Numbers)")}
+          {dossier.neighboring_development ? (
+            <p className="text-xs text-muted-foreground">
+              Neighboring development: {dossier.neighboring_development}
+            </p>
+          ) : null}
+        </div>
+      );
+      rightContent = (
+        <div className="space-y-3 text-sm">
+          <p className="text-lg font-semibold">{dossier.entry_points_count ?? 4} Entry Points</p>
+          <ul className="space-y-1.5 text-xs text-muted-foreground">
+            {(dossier.access_roads ?? []).map((r, i) => (
+              <li key={i}>• {r}</li>
+            ))}
+          </ul>
+          <p className="rounded-lg border border-border/80 bg-muted/25 p-3 text-[11px] text-muted-foreground">
+            {dossier.access_disclaimer || readText(snapshot.project, "disclaimer")}
+          </p>
+        </div>
+      );
+      break;
+    case "hotel_retail":
+      leftContent = spreadVisual(
+        resolveSlotSrc(dossier.hotel_image_path),
+        `${hotelBrand} · ${dossier.hotel_rooms ?? ""} Rooms`,
+      );
+      rightContent = (
+        <div className="space-y-3 text-sm">
+          <p className="text-xs font-semibold uppercase" style={{ color: brandColor }}>
+            Hotel Partner: {hotelBrand}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {dossier.hotel_rooms ? `${dossier.hotel_rooms} rooms & suites · ` : ""}
+            {(dossier.hotel_services ?? []).join(" · ")}
+          </p>
+          <p className="text-xs leading-5 text-muted-foreground">{dossier.retail_outlets}</p>
+        </div>
+      );
+      break;
+    case "branded_apartments":
+      leftContent = spreadVisual(
+        resolveSlotSrc(dossier.branded_apartments_image_path),
+        `${hotelBrand} Branded Apartments`,
+      );
+      rightContent = (
+        <div className="space-y-3 text-sm">
+          <h3 className="font-display text-2xl">
+            {dossier.branded_apartments_title || `${hotelBrand} Branded Apartments`}
+          </h3>
+          <p className="leading-6 text-muted-foreground">{dossier.branded_apartments_text}</p>
+          <ul className="space-y-1.5 text-xs">
+            {(dossier.branded_apartments_features ?? []).map((f, i) => (
+              <li className="flex items-start gap-2" key={i}>
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary" />
+                <span>{f}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+      break;
+    case "about_developer":
+      leftContent = (
+        <div className="space-y-3 text-sm">
+          <h3 className="font-display text-2xl">About {developerName}</h3>
+          <p className="leading-6 text-muted-foreground">{dossier.developer_history}</p>
+          <p className="text-xs text-muted-foreground">
+            Hotline: {hotline} · {website}
+          </p>
+        </div>
+      );
+      rightContent = (
+        <div className="grid grid-cols-2 gap-3">
+          {(dossier.developer_track_record ?? []).map((item, i) => (
+            <div className="rounded-xl border border-border/80 bg-muted/25 p-3.5" key={i}>
+              <p className="font-display text-2xl text-primary">{item.metric}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{item.label}</p>
+            </div>
+          ))}
+        </div>
+      );
+      break;
+    default: {
+      const copyMap: Partial<
+        Record<
+          StaticSlotKey,
+          { body?: string | undefined; extra?: string | undefined; img?: string | null | undefined }
+        >
+      > = {
+        facilities: { body: dossier.facilities_intro, img: dossier.facilities_image_path },
+        business_dining: { body: dossier.business_park_text, extra: dossier.fb_outlets, img: dossier.business_dining_image_path },
+        entertainment: { body: dossier.entertainment_area_text, extra: dossier.entertainment_outlets, img: dossier.entertainment_image_path },
+        clubhouse: { body: dossier.clubhouse_text, img: dossier.clubhouse_image_path },
+        pools_gym: { body: dossier.pools_gym_text, extra: (dossier.pools_gym_highlights ?? []).join(" · "), img: dossier.pools_gym_image_path },
+        lounges_coworking: { body: dossier.lounges_coworking_text, img: dossier.lounges_coworking_image_path },
+        restaurants_cafes: { body: dossier.restaurants_cafes_text, img: dossier.restaurants_cafes_image_path },
+        apartments_render: { body: dossier.apartments_render_caption, img: dossier.apartments_render_image_path },
+        building_render: { body: dossier.building_render_caption, img: dossier.building_render_image_path },
+        interior_intro: { body: dossier.interior_intro_text, img: dossier.interior_intro_image_path },
+        interior_features: {
+          body: dossier.interior_features_text,
+          extra: (dossier.interior_features ?? []).join(" · "),
+          img: dossier.interior_features_image_path,
+        },
+      };
+      const entryCopy = copyMap[slotKey];
+      leftContent = spreadVisual(resolveSlotSrc(entryCopy?.img), `${projectName} · ${slotTitle}`);
+      rightContent = (
+        <div className="space-y-3 text-sm">
+          <h3 className="font-display text-2xl">{slotTitle}</h3>
+          <p className="leading-6 text-muted-foreground">{entryCopy?.body}</p>
+          {entryCopy?.extra ? (
+            <p className="rounded-lg border border-border/80 bg-muted/25 p-3 text-xs text-muted-foreground">
+              {entryCopy.extra}
+            </p>
+          ) : null}
+        </div>
+      );
+      break;
+    }
+  }
+
+  return (
+    <section className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
+      <SpreadBar badge={badge} title={slotTitle} />
+      <div className="grid gap-6 divide-y divide-border/70 p-6 md:grid-cols-2 md:divide-x md:divide-y-0">
+        <div>{leftContent}</div>
+        <div className="pt-4 md:pl-6 md:pt-0">{rightContent}</div>
+      </div>
+    </section>
   );
 }
 
@@ -1686,10 +2196,23 @@ function readText(record: Record<string, unknown> | null, key: string): string {
 }
 
 function collectAssetPaths(snapshot: OfferSnapshotInput): string[] {
+  const dossier = snapshot.project["proposal_dossier"];
+  const dossierPaths =
+    dossier && typeof dossier === "object"
+      ? Object.values(dossier as Record<string, unknown>).filter(
+          (v): v is string =>
+            typeof v === "string" &&
+            v.length > 0 &&
+            (v.startsWith("/") || v.startsWith("local://") || v.startsWith("http") || v.startsWith("data:")),
+        )
+      : [];
   const paths = [
     readText(snapshot.project, "logo_path"),
+    readText(snapshot.project, "project_logo_path"),
     readText(snapshot.project, "master_plan_path"),
+    readText(snapshot.project, "unnumbered_master_plan_path"),
     readText(snapshot.buildingType, "floor_plan_path"),
+    ...dossierPaths,
     ...snapshot.includedBrochurePages.map((page) => readText(page, "image_path")),
   ];
   return [...new Set(paths.filter(Boolean))];

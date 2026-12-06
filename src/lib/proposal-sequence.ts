@@ -40,33 +40,174 @@ export type ProposalSlot = {
   slot: number;
   key: StaticSlotKey | "unit_master_plan" | "floor_plan" | "payment_plan_a" | "payment_plan_b";
   title: string;
+  description: string;
   kind: "brochure" | "generated";
 };
 
 export const PROPOSAL_SLOTS: ProposalSlot[] = [
-  { slot: 1, key: "cover", title: "Cover", kind: "brochure" },
-  { slot: 2, key: "tagline", title: "Tagline", kind: "brochure" },
-  { slot: 3, key: "overview", title: "Overview", kind: "brochure" },
-  { slot: 4, key: "location", title: "Location", kind: "brochure" },
-  { slot: 5, key: "facilities", title: "Facilities and amenities", kind: "brochure" },
-  { slot: 6, key: "access", title: "Access", kind: "brochure" },
-  { slot: 7, key: "hotel_retail", title: "Hotel and retail", kind: "brochure" },
-  { slot: 8, key: "business_dining", title: "Business and dining", kind: "brochure" },
-  { slot: 9, key: "entertainment", title: "Entertainment", kind: "brochure" },
-  { slot: 10, key: "clubhouse", title: "Residential clubhouse", kind: "brochure" },
-  { slot: 11, key: "pools_gym", title: "Pools and gym", kind: "brochure" },
-  { slot: 12, key: "lounges_coworking", title: "Lounges and coworking", kind: "brochure" },
-  { slot: 13, key: "restaurants_cafes", title: "Restaurants and cafes", kind: "brochure" },
-  { slot: 14, key: "apartments_render", title: "Residential apartments", kind: "brochure" },
-  { slot: 15, key: "building_render", title: "Building render", kind: "brochure" },
-  { slot: 16, key: "interior_intro", title: "Interior", kind: "brochure" },
-  { slot: 17, key: "interior_features", title: "Interior features", kind: "brochure" },
-  { slot: 18, key: "unit_master_plan", title: "Unit on master plan", kind: "generated" },
-  { slot: 19, key: "floor_plan", title: "Floor plan", kind: "generated" },
-  { slot: 20, key: "payment_plan_a", title: "Payment plan A", kind: "generated" },
-  { slot: 21, key: "payment_plan_b", title: "Payment plan B", kind: "generated" },
-  { slot: 22, key: "branded_apartments", title: "Branded apartments", kind: "brochure" },
-  { slot: 23, key: "about_developer", title: "About the developer", kind: "brochure" },
+  {
+    slot: 1,
+    key: "cover",
+    title: "Cover",
+    description: "Developer logo with hotline and website (left), project logo (right)",
+    kind: "brochure",
+  },
+  {
+    slot: 2,
+    key: "tagline",
+    title: "Tagline",
+    description: "The project's tagline on a solid color background",
+    kind: "brochure",
+  },
+  {
+    slot: 3,
+    key: "overview",
+    title: "Overview",
+    description: "Illustration (left), project overview text (right)",
+    kind: "brochure",
+  },
+  {
+    slot: 4,
+    key: "location",
+    title: "Location",
+    description: "Map with travel times to key landmarks plus location text",
+    kind: "brochure",
+  },
+  {
+    slot: 5,
+    key: "facilities",
+    title: "Facilities and amenities",
+    description: "Section opener with a render and a short intro",
+    kind: "brochure",
+  },
+  {
+    slot: 6,
+    key: "access",
+    title: "Access",
+    description:
+      "Unnumbered master plan next to neighboring development, entry points, roads, and disclaimers",
+    kind: "brochure",
+  },
+  {
+    slot: 7,
+    key: "hotel_retail",
+    title: "Hotel and retail",
+    description: "Named hotel brand (rooms, services) and retail outlets",
+    kind: "brochure",
+  },
+  {
+    slot: 8,
+    key: "business_dining",
+    title: "Business and dining",
+    description: "Business park and food and beverage outlets",
+    kind: "brochure",
+  },
+  {
+    slot: 9,
+    key: "entertainment",
+    title: "Entertainment",
+    description: "Entertainment outlets and entertainment area",
+    kind: "brochure",
+  },
+  {
+    slot: 10,
+    key: "clubhouse",
+    title: "Residential clubhouse",
+    description: "Clubhouse dedicated to the apartments zone, with a render",
+    kind: "brochure",
+  },
+  {
+    slot: 11,
+    key: "pools_gym",
+    title: "Pools and gym",
+    description: "Swimming pools and gym",
+    kind: "brochure",
+  },
+  {
+    slot: 12,
+    key: "lounges_coworking",
+    title: "Lounges and coworking",
+    description: "Lounges and coworking spaces",
+    kind: "brochure",
+  },
+  {
+    slot: 13,
+    key: "restaurants_cafes",
+    title: "Restaurants and cafes",
+    description: "Dining inside the clubhouses",
+    kind: "brochure",
+  },
+  {
+    slot: 14,
+    key: "apartments_render",
+    title: "Residential apartments",
+    description: "Full-width render of the apartment buildings",
+    kind: "brochure",
+  },
+  {
+    slot: 15,
+    key: "building_render",
+    title: "Building render",
+    description: "Front view of the apartment building",
+    kind: "brochure",
+  },
+  {
+    slot: 16,
+    key: "interior_intro",
+    title: "Interior",
+    description: "Interior intro with a render",
+    kind: "brochure",
+  },
+  {
+    slot: 17,
+    key: "interior_features",
+    title: "Interior features",
+    description: "Clean lines, natural light, open layout, natural wooden elements",
+    kind: "brochure",
+  },
+  {
+    slot: 18,
+    key: "unit_master_plan",
+    title: "Unit on master plan",
+    description:
+      "Numbered master plan with unit callout (unit number, floor, area, bedrooms, finishing, delivery)",
+    kind: "generated",
+  },
+  {
+    slot: 19,
+    key: "floor_plan",
+    title: "Floor plan",
+    description: "Room dimensions, terrace, dressing room, bathrooms, and the spec table",
+    kind: "generated",
+  },
+  {
+    slot: 20,
+    key: "payment_plan_a",
+    title: "Payment plan A",
+    description: "Longer plan schedule",
+    kind: "generated",
+  },
+  {
+    slot: 21,
+    key: "payment_plan_b",
+    title: "Payment plan B",
+    description: "Shorter plan schedule",
+    kind: "generated",
+  },
+  {
+    slot: 22,
+    key: "branded_apartments",
+    title: "Branded apartments",
+    description: "Polished spread about the hotel-branded apartments",
+    kind: "brochure",
+  },
+  {
+    slot: 23,
+    key: "about_developer",
+    title: "About the developer",
+    description: "Company history and track record",
+    kind: "brochure",
+  },
 ];
 
 /** Static slots in sequence order, for dropdowns and positional assignment. */
@@ -195,10 +336,21 @@ export function assignBrochureSlots(pageTexts: string[]): (StaticSlotKey | null)
 
 export type OfferPagePlanEntry =
   | { kind: "brochure"; slotKey: StaticSlotKey; slot: number; pageIndex: number }
+  | { kind: "studio_spread"; slotKey: StaticSlotKey; slot: number }
   | { kind: "summary_cover"; slot: 1 }
   | { kind: "unit_master_plan"; slot: 18 }
   | { kind: "floor_plan"; slot: 19 }
-  | { kind: "payment_plan"; slot: number; planIndex: number; label: string };
+  | { kind: "payment_plan"; slot: number; planIndex: number; label: string }
+  | { kind: "payment_plan_comparison"; slot: 21 };
+
+export type BuildOfferPagePlanOptions = {
+  /**
+   * When true, always emits all 23 two-page spread slots (1-23), generating
+   * studio spreads for any static slot without an included brochure spread
+   * (or flagged `use_studio_layout`).
+   */
+  fullProposal?: boolean;
+};
 
 type PlanLike = { calculation: { installments: unknown[] } };
 
@@ -207,6 +359,7 @@ type BrochurePageLike = {
   page_number?: number;
   slot_key?: string | null;
   page_type?: string;
+  use_studio_layout?: boolean;
 };
 
 function resolveSlotKey(page: BrochurePageLike): StaticSlotKey | null {
@@ -220,20 +373,23 @@ function resolveSlotKey(page: BrochurePageLike): StaticSlotKey | null {
 }
 
 /**
- * Build the ordered page plan for an offer document: brochure pages at their
- * assigned slots, generated unit/floor-plan/payment pages at slots 18-21,
- * plus a generated summary cover when the brochure has no cover page.
+ * Build the ordered page plan for an offer document: brochure pages (or studio
+ * spreads when `fullProposal` is true) at their assigned static slots (1-17, 22, 23),
+ * generated unit/floor-plan/payment pages at slots 18-21, plus a generated summary
+ * cover when `fullProposal` is false and the brochure has no cover page.
  * Payment plans are ordered longest first (A) then shorter (B); any extra
  * selected plans follow on their own pages.
  */
 export function buildOfferPagePlan(
   brochurePages: BrochurePageLike[],
   plans: PlanLike[],
+  options: BuildOfferPagePlanOptions = {},
 ): OfferPagePlanEntry[] {
+  const fullProposal = Boolean(options.fullProposal);
   const entries: OfferPagePlanEntry[] = [];
   const included = brochurePages
     .map((page, pageIndex) => ({ page, pageIndex }))
-    .filter(({ page }) => page.include_in_offer !== false);
+    .filter(({ page }) => page.include_in_offer !== false && page.use_studio_layout !== true);
 
   const assigned = included
     .map(({ page, pageIndex }) => ({ page, pageIndex, slotKey: resolveSlotKey(page) }))
@@ -251,24 +407,27 @@ export function buildOfferPagePlan(
 
   for (const slot of PROPOSAL_SLOTS) {
     if (slot.kind === "brochure") {
-      const indexes = pagesBySlot.get(slot.key as StaticSlotKey) ?? [];
-      indexes.forEach((pageIndex) => {
-        entries.push({
-          kind: "brochure",
-          slotKey: slot.key as StaticSlotKey,
-          slot: slot.slot,
-          pageIndex,
+      const slotKey = slot.key as StaticSlotKey;
+      const indexes = pagesBySlot.get(slotKey) ?? [];
+      if (indexes.length > 0) {
+        indexes.forEach((pageIndex) => {
+          entries.push({
+            kind: "brochure",
+            slotKey,
+            slot: slot.slot,
+            pageIndex,
+          });
         });
-      });
-      if (slot.key === "cover" && !hasCover) {
+      } else if (fullProposal) {
+        entries.push({
+          kind: "studio_spread",
+          slotKey,
+          slot: slot.slot,
+        });
+      } else if (slotKey === "cover" && !hasCover) {
         entries.push({ kind: "summary_cover", slot: 1 });
       }
       continue;
-    }
-    if (slot.key === "unit_master_plan") entries.push({ kind: "unit_master_plan", slot: 18 });
-    if (slot.key === "floor_plan") entries.push({ kind: "floor_plan", slot: 19 });
-    if (slot.key === "payment_plan_a" || slot.key === "payment_plan_b") {
-      // handled below, after slot ordering is known
     }
   }
 
@@ -288,6 +447,10 @@ export function buildOfferPagePlan(
     label: paymentLabels[orderIndex] ?? `${orderIndex + 1}`,
   }));
 
+  if (fullProposal && orderedPlans.length < 2) {
+    paymentEntries.push({ kind: "payment_plan_comparison", slot: 21 });
+  }
+
   // Insert generated pages at their slot positions among the brochure pages.
   const generated: OfferPagePlanEntry[] = [
     { kind: "unit_master_plan", slot: 18 },
@@ -295,9 +458,12 @@ export function buildOfferPagePlan(
     ...paymentEntries,
   ];
 
-  const brochureEntries = entries.filter(
-    (entry) => entry.kind === "brochure" || entry.kind === "summary_cover",
+  const staticEntries = entries.filter(
+    (entry) =>
+      entry.kind === "brochure" ||
+      entry.kind === "studio_spread" ||
+      entry.kind === "summary_cover",
   );
-  const all = [...brochureEntries, ...generated].sort((a, b) => a.slot - b.slot);
+  const all = [...staticEntries, ...generated].sort((a, b) => a.slot - b.slot);
   return all;
 }

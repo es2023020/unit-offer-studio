@@ -1,5 +1,40 @@
-import type { OfferSnapshotInput, PaymentScheduleRow } from "@/lib/offer-engine";
+import {
+  evaluateDiscountApproval,
+  type OfferSnapshotInput,
+  type PaymentScheduleRow,
+} from "@/lib/offer-engine";
 import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
+import {
+  deleteSupabaseStorageAsset,
+  isSupabaseConfigured,
+  resolveSupabaseSignedUrl,
+  signInWithSupabaseAuth,
+  signOutSupabaseAuth,
+  signUpWithSupabaseAuth,
+  SUPABASE_PATH_PREFIX,
+  uploadSupabaseStorageAsset,
+} from "@/lib/supabase";
+import {
+  deleteBrochurePageFromSupabase,
+  deleteBuildingFromSupabase,
+  deleteBuildingTypeFromSupabase,
+  deleteOfferFromSupabase,
+  deletePaymentPlanFromSupabase,
+  deleteProjectDocumentFromSupabase,
+  deleteProjectFromSupabase,
+  deleteUnitFromSupabase,
+  fetchWorkspaceFromSupabase,
+  syncAuditLogToSupabase,
+  syncBrochurePagesToSupabase,
+  syncBuildingToSupabase,
+  syncBuildingTypeToSupabase,
+  syncOfferToSupabase,
+  syncPaymentPlanToSupabase,
+  syncProjectDocumentToSupabase,
+  syncProjectToSupabase,
+  syncReplaceBrochurePagesToSupabase,
+  syncUnitsToSupabase,
+} from "@/lib/supabase-sync";
 
 export type AppRole = "admin" | "agent";
 
@@ -21,6 +56,97 @@ export type ProjectInvite = {
   accepted_at: string | null;
 };
 
+export type ProjectLandmark = {
+  name: string;
+  travelTime: string;
+  category?: string;
+};
+
+export type DeveloperTrackRecordItem = {
+  metric: string;
+  label: string;
+};
+
+export type RoomDimension = {
+  room: string;
+  dimensions: string;
+};
+
+export type ProposalDossier = {
+  // Page 1 (Cover)
+  hotline: string;
+  website: string;
+  // Page 2 (Tagline)
+  tagline: string;
+  tagline_subtitle: string;
+  // Page 3 (Overview)
+  overview_title: string;
+  overview_text: string;
+  overview_highlights: string[];
+  overview_image_path: string | null;
+  // Page 4 (Location)
+  location_text: string;
+  location_map_path: string | null;
+  landmarks: ProjectLandmark[];
+  // Page 5 (Facilities & amenities opener)
+  facilities_intro: string;
+  facilities_image_path: string | null;
+  // Page 6 (Access - paired with unnumbered master plan)
+  neighboring_development: string;
+  entry_points_count: number;
+  access_roads: string[];
+  access_disclaimer: string;
+  // Page 7 (Hotel & retail - named hotel brand required)
+  hotel_brand: string;
+  hotel_rooms: number | null;
+  hotel_services: string[];
+  retail_outlets: string;
+  hotel_image_path: string | null;
+  // Page 8 (Business & dining)
+  business_park_text: string;
+  fb_outlets: string;
+  business_dining_image_path: string | null;
+  // Page 9 (Entertainment)
+  entertainment_area_text: string;
+  entertainment_outlets: string;
+  entertainment_image_path: string | null;
+  // Page 10 (Residential clubhouse)
+  clubhouse_text: string;
+  clubhouse_image_path: string | null;
+  // Page 11 (Pools & gym)
+  pools_gym_text: string;
+  pools_gym_highlights: string[];
+  pools_gym_image_path: string | null;
+  // Page 12 (Lounges & coworking)
+  lounges_coworking_text: string;
+  lounges_coworking_image_path: string | null;
+  // Page 13 (Restaurants & cafes)
+  restaurants_cafes_text: string;
+  restaurants_cafes_image_path: string | null;
+  // Page 14 (Residential apartments full-width render)
+  apartments_render_caption: string;
+  apartments_render_image_path: string | null;
+  // Page 15 (Building render front view)
+  building_render_caption: string;
+  building_render_image_path: string | null;
+  // Page 16 (Interior intro)
+  interior_intro_text: string;
+  interior_intro_image_path: string | null;
+  // Page 17 (Interior features)
+  interior_features_text: string;
+  interior_features: string[];
+  interior_features_image_path: string | null;
+  // Page 22 (Branded apartments - fixed spread)
+  branded_apartments_title: string;
+  branded_apartments_text: string;
+  branded_apartments_features: string[];
+  branded_apartments_image_path: string | null;
+  // Page 23 (About the developer)
+  developer_history: string;
+  developer_track_record: DeveloperTrackRecordItem[];
+  developer_image_path: string | null;
+};
+
 export type Project = {
   id: string;
   name: string;
@@ -28,13 +154,20 @@ export type Project = {
   location: string;
   currency: string;
   status: "setup" | "active" | "archived";
+  /** Numbered master plan used on Page 18 (Unit on master plan) with building pins. */
   master_plan_path: string | null;
+  /** Unnumbered master plan used on Page 6 (Access) without building numbers. */
+  unnumbered_master_plan_path?: string | null;
   brochure_pdf_path: string | null;
+  /** Developer logo (left half of Cover). */
   logo_path?: string | null;
+  /** Project logo (right half of Cover). */
+  project_logo_path?: string | null;
   brand_color?: string | null;
   developer_email: string;
   developer_phone: string;
   disclaimer: string;
+  proposal_dossier?: ProposalDossier;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -50,6 +183,8 @@ export type BrochurePage = {
   /** Position in the 23-page proposal sequence this page fills (static slots only). */
   slot_key?: StaticSlotKey | null;
   include_in_offer: boolean;
+  /** When true, overrides the uploaded brochure image with the structured Studio two-page spread (e.g. fixed Page 22). */
+  use_studio_layout?: boolean;
   created_at: string;
 };
 
@@ -75,6 +210,10 @@ export type BuildingType = {
   name: string;
   floor_plan_path: string | null;
   specifications: BuildingTypeSpec[];
+  terrace_area?: number | null;
+  dressing_room?: string;
+  bathrooms?: number | null;
+  room_dimensions?: RoomDimension[];
   created_at: string;
   updated_at: string;
 };
@@ -101,6 +240,10 @@ export type Unit = {
   unit_number: string;
   area: number;
   bedrooms: number;
+  bathrooms?: number | null;
+  terrace_area?: number | null;
+  dressing_room?: string;
+  room_dimensions?: RoomDimension[];
   finishing: string;
   delivery_period: string;
   status: "available" | "reserved" | "sold";
@@ -151,12 +294,27 @@ export type PlanRecord = {
 };
 
 export type OfferStatus = "draft" | "sent" | "accepted" | "expired";
+export type ApprovalStatus = "approved" | "pending_approval" | "rejected";
+
+export type AuditLogEntry = {
+  id: string;
+  actor_id: string;
+  actor_email: string;
+  action: string;
+  entity_type: "offer" | "unit" | "project" | "team" | "settings";
+  entity_id: string;
+  summary: string;
+  created_at: string;
+};
 
 export type OfferRecord = {
   id: string;
   project_id: string;
   unit_id: string | null;
   created_by: string;
+  offer_number?: string;
+  revision?: number;
+  parent_offer_id?: string | null;
   client_name: string;
   client_email: string;
   client_phone: string;
@@ -166,6 +324,9 @@ export type OfferRecord = {
   valid_until: string;
   note: string;
   status?: OfferStatus;
+  approval_status?: ApprovalStatus;
+  approval_reason?: string;
+  approved_by?: string | null;
   snapshot: OfferSnapshotInput;
   created_at: string;
 };
@@ -189,6 +350,7 @@ export type WorkspaceData = {
   units: Unit[];
   paymentPlans: PlanRecord[];
   offers: OfferRecord[];
+  auditLogs?: AuditLogEntry[];
   settings: WorkspaceSettings;
 };
 
@@ -220,6 +382,161 @@ function addMonthsIso(startDate: string, months: number): string {
     .slice(0, 10);
 }
 
+export function createDefaultProposalDossier(project: {
+  name: string;
+  developer_name?: string;
+  location?: string;
+  developer_phone?: string;
+  developer_email?: string;
+  disclaimer?: string;
+}): ProposalDossier {
+  const projectName = project.name || "The Development";
+  const devName = project.developer_name || projectName;
+  const locationName = project.location || "Prime Urban District";
+  const hotelBrand = "Vespera Grand Hotel & Residences";
+
+  return {
+    hotline: project.developer_phone || "19840",
+    website: "www.northline-developments.example",
+    tagline: `Elevated Waterfront Living in ${locationName}`,
+    tagline_subtitle: `${projectName} · Architecture, Hospitality & Calm Courtyards`,
+    overview_title: `A Complete Mixed-Use Sanctuary in ${locationName}`,
+    overview_text: `${projectName} brings together low-rise residential buildings, landscaped courtyard promenades, a signature hospitality hub, and curated retail in one walkable master plan designed by ${devName}.`,
+    overview_highlights: [
+      "78% landscaped open spaces, water features & shaded pedestrian walkways",
+      "Direct underground resident parking & dedicated service cores",
+      "Integrated mixed-use destination with hospitality, offices & dining",
+    ],
+    overview_image_path: null,
+    location_text: `Positioned at the heart of ${locationName}, ${projectName} connects directly to primary arterial highways while preserving quiet interior residential zones.`,
+    location_map_path: null,
+    landmarks: [
+      { name: "International Airport", travelTime: "18 min", category: "Airport" },
+      { name: "Central Business District", travelTime: "12 min", category: "Business" },
+      { name: "Harbor Grand Mall", travelTime: "7 min", category: "Retail" },
+      { name: "Waterfront Cultural Promenade", travelTime: "5 min", category: "Attraction" },
+    ],
+    facilities_intro:
+      "Every residential cluster opens onto shaded courtyards, wellness loops, hospitality privileges, and daily convenience venues just steps from your lobby.",
+    facilities_image_path: null,
+    neighboring_development:
+      "Adjacent to the West Harbor Civic Park and Marina Boulevard linear gardens.",
+    entry_points_count: 4,
+    access_roads: [
+      "Gate 1 & Gate 2 — Direct access to Harbor Boulevard (North Axis)",
+      "Gate 3 — East Ring Expressway residential arrival lane",
+      "Gate 4 — Dedicated Hospitality & Retail service entry (South Avenue)",
+    ],
+    access_disclaimer:
+      project.disclaimer ||
+      "Master plan layout, entry gates, and neighboring road alignments are illustrative and subject to final municipal approvals.",
+    hotel_brand: hotelBrand,
+    hotel_rooms: 220,
+    hotel_services: [
+      "24/7 Concierge, valet parking & private residence check-in",
+      "In-residence dining, housekeeping & laundry services",
+      "Preferential resident access to ballroom, spa & meeting suites",
+    ],
+    retail_outlets:
+      "Curated ground-floor boutique retail promenade featuring flagship fashion, specialty pharmacy, gourmet grocer, and banking services.",
+    hotel_image_path: null,
+    business_park_text:
+      "Grade-A boutique commercial buildings positioned along the outer perimeter with separate visitor parking and executive lobby access.",
+    fb_outlets:
+      "Signature waterfront restaurants, artisan bakeries, all-day bistros, and specialty coffee terraces.",
+    business_dining_image_path: null,
+    entertainment_area_text:
+      "A vibrant family entertainment pavilion combining open-air amphitheater seating, boutique cinema screens, and supervised children's discovery zones.",
+    entertainment_outlets:
+      "4-screen boutique cinema, interactive kids' discovery club, and seasonal cultural plaza.",
+    entertainment_image_path: null,
+    clubhouse_text:
+      "Exclusively reserved for apartment residents and their guests, the Residential Clubhouse anchors the private residential zone with resort-grade wellness and social lounges.",
+    clubhouse_image_path: null,
+    pools_gym_text:
+      "Heated lap pool, sunken leisure deck, dedicated ladies' & family plunge zones, and a sunlit Technogym fitness & Pilates studio.",
+    pools_gym_highlights: [
+      "25m temperature-controlled lap pool & sun loungers",
+      "Panoramic strength, cardio & yoga studio",
+      "Sauna, steam suites & recovery lounges",
+    ],
+    pools_gym_image_path: null,
+    lounges_coworking_text:
+      "Quiet acoustic focus pods, bookable boardrooms, private reading library, and sunlit resident lounges overlooking the central courtyard.",
+    lounges_coworking_image_path: null,
+    restaurants_cafes_text:
+      "Private clubhouse dining room, poolside juice bar, and artisan espresso terrace reserved for residents.",
+    restaurants_cafes_image_path: null,
+    apartments_render_caption:
+      "Low-density stepped residential terraces crafted to maximize cross-ventilation and courtyard vistas.",
+    apartments_render_image_path: null,
+    building_render_caption:
+      "Front architectural elevation featuring warm limestone cladding, bronze louvers, and deep shaded balconies.",
+    building_render_image_path: null,
+    interior_intro_text:
+      "Thoughtfully proportioned residences where generous floor-to-ceiling glazing brings calm courtyard greenery inside.",
+    interior_intro_image_path: null,
+    interior_features_text:
+      "Clean architectural lines, abundant natural light, open-plan living volumes, and warm natural wooden elements throughout every residence.",
+    interior_features: [
+      "Clean architectural lines with recessed linear lighting",
+      "Expansive natural light via double-glazed floor-to-ceiling openings",
+      "Open-plan living & dining layout flowing onto deep terraces",
+      "Natural European oak wood flooring, fluted timber paneling & stone counters",
+    ],
+    interior_features_image_path: null,
+    branded_apartments_title: `${hotelBrand} Serviced Residences`,
+    branded_apartments_text: `Managed in partnership with ${hotelBrand}, the branded apartments combine private residential ownership with five-star hospitality management, seamless lock-and-leave convenience, and dedicated concierge privileges.`,
+    branded_apartments_features: [
+      `Direct hospitality operations by ${hotelBrand}`,
+      "À-la-carte housekeeping, maintenance & airport chauffeur transfers",
+      "Optional managed rental program with transparent owner statements",
+      "Priority reservations across all hotel dining, spa & wellness venues",
+    ],
+    branded_apartments_image_path: null,
+    developer_history: `${devName} has shaped landmark mixed-use communities for over two decades, pairing disciplined engineering delivery with enduring architectural craftsmanship.`,
+    developer_track_record: [
+      { metric: "22+", label: "Years of development track record" },
+      { metric: "14", label: "Completed master-planned communities" },
+      { metric: "18,500+", label: "Homes & commercial units delivered" },
+      { metric: "98%", label: "On-schedule handover record" },
+    ],
+    developer_image_path: null,
+  };
+}
+
+function mergeProposalDossier(
+  project: Project,
+  existing?: Partial<ProposalDossier>,
+): ProposalDossier {
+  const defaults = createDefaultProposalDossier(project);
+  if (!existing) return defaults;
+  return {
+    ...defaults,
+    ...existing,
+    overview_highlights: existing.overview_highlights?.length
+      ? existing.overview_highlights
+      : defaults.overview_highlights,
+    landmarks: existing.landmarks?.length ? existing.landmarks : defaults.landmarks,
+    access_roads: existing.access_roads?.length ? existing.access_roads : defaults.access_roads,
+    hotel_services: existing.hotel_services?.length
+      ? existing.hotel_services
+      : defaults.hotel_services,
+    pools_gym_highlights: existing.pools_gym_highlights?.length
+      ? existing.pools_gym_highlights
+      : defaults.pools_gym_highlights,
+    interior_features: existing.interior_features?.length
+      ? existing.interior_features
+      : defaults.interior_features,
+    branded_apartments_features: existing.branded_apartments_features?.length
+      ? existing.branded_apartments_features
+      : defaults.branded_apartments_features,
+    developer_track_record: existing.developer_track_record?.length
+      ? existing.developer_track_record
+      : defaults.developer_track_record,
+  };
+}
+
 function createSeedData(): WorkspaceData {
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
@@ -234,8 +551,10 @@ function createSeedData(): WorkspaceData {
     currency: "USD",
     status: "active",
     master_plan_path: SAMPLE_MASTER_PLAN_URL,
+    unnumbered_master_plan_path: SAMPLE_MASTER_PLAN_URL,
     brochure_pdf_path: null,
     logo_path: null,
+    project_logo_path: null,
     brand_color: "#1A3C34",
     developer_email: "sales@northline-residences.example",
     developer_phone: "+1 555 0148",
@@ -245,6 +564,7 @@ function createSeedData(): WorkspaceData {
     created_at: now,
     updated_at: now,
   };
+  sampleProject.proposal_dossier = createDefaultProposalDossier(sampleProject);
 
   const sampleBuildingA: Building = {
     id: SAMPLE_BLDG_A_ID,
@@ -274,6 +594,16 @@ function createSeedData(): WorkspaceData {
     name: "2-Bedroom Courtyard Residence",
     floor_plan_path: SAMPLE_FLOOR_PLAN_URL,
     specifications: [{ floor: "Typical (Floors 2–8)", area: 84, bedrooms: 2 }],
+    terrace_area: 12,
+    dressing_room: "Walk-in dressing suite (6.2 m²)",
+    bathrooms: 2,
+    room_dimensions: [
+      { room: "Living & Dining", dimensions: "6.2 × 4.1 m" },
+      { room: "Primary Bedroom", dimensions: "4.4 × 3.7 m" },
+      { room: "Bedroom 2", dimensions: "3.8 × 3.3 m" },
+      { room: "Kitchen", dimensions: "3.2 × 2.7 m" },
+      { room: "Terrace", dimensions: "4.8 × 2.5 m" },
+    ],
     created_at: now,
     updated_at: now,
   };
@@ -284,6 +614,17 @@ function createSeedData(): WorkspaceData {
     name: "3-Bedroom Corner Suite",
     floor_plan_path: SAMPLE_FLOOR_PLAN_URL,
     specifications: [{ floor: "Typical (Floors 2–6)", area: 118, bedrooms: 3 }],
+    terrace_area: 18,
+    dressing_room: "Master walk-in closet (8.4 m²)",
+    bathrooms: 3,
+    room_dimensions: [
+      { room: "Living & Dining", dimensions: "7.4 × 4.6 m" },
+      { room: "Primary Bedroom", dimensions: "4.8 × 4.0 m" },
+      { room: "Bedroom 2", dimensions: "4.0 × 3.5 m" },
+      { room: "Bedroom 3", dimensions: "3.8 × 3.4 m" },
+      { room: "Kitchen", dimensions: "3.8 × 2.9 m" },
+      { room: "Corner Terrace", dimensions: "6.0 × 3.0 m" },
+    ],
     created_at: now,
     updated_at: now,
   };
@@ -297,6 +638,9 @@ function createSeedData(): WorkspaceData {
     unit_number: "03",
     area: 84,
     bedrooms: 2,
+    bathrooms: 2,
+    terrace_area: 12,
+    dressing_room: "Walk-in dressing suite (6.2 m²)",
     finishing: "Turnkey",
     delivery_period: "Q4 2027",
     status: "available",
@@ -348,6 +692,38 @@ function createSeedData(): WorkspaceData {
     updated_at: now,
   };
 
+  const samplePlanCash: PlanRecord = {
+    id: "plan-cash-002",
+    project_id: SAMPLE_PROJECT_ID,
+    name: "Accelerated Cash Advantage",
+    discount_percent: 12,
+    start_date: today,
+    months_between_installments: 1,
+    schedule_rows: [
+      {
+        label: "Contract signing",
+        percentage: 70,
+        installments: 1,
+        remainder: false,
+        deliveryMilestone: false,
+      },
+      {
+        label: "Handover settlement",
+        percentage: 30,
+        installments: 1,
+        remainder: false,
+        deliveryMilestone: true,
+      },
+    ],
+    delivery_milestone: "Handover settlement",
+    garage_installments: 1,
+    validity_start: today,
+    validity_end: nextYear,
+    applies_to_unit_ids: [],
+    created_at: now,
+    updated_at: now,
+  };
+
   const sampleOffer: OfferRecord = {
     id: "offer-sample-001",
     project_id: SAMPLE_PROJECT_ID,
@@ -363,6 +739,7 @@ function createSeedData(): WorkspaceData {
     status: "sent",
     note: "South-facing courtyard view with underground parking bay included in schedule.",
     snapshot: {
+      fullProposal: true,
       project: { ...sampleProject },
       unit: {
         id: sampleUnitA703.id,
@@ -488,6 +865,45 @@ function createSeedData(): WorkspaceData {
             ],
           },
         },
+        {
+          plan: {
+            name: samplePlanCash.name,
+            discountPercent: samplePlanCash.discount_percent,
+            startDate: samplePlanCash.start_date,
+            monthsBetweenInstallments: samplePlanCash.months_between_installments,
+            scheduleRows: samplePlanCash.schedule_rows,
+            garageInstallments: samplePlanCash.garage_installments,
+            validityStart: samplePlanCash.validity_start,
+            validityEnd: samplePlanCash.validity_end,
+          },
+          calculation: {
+            planPrice: 218240,
+            garagePrice: 18000,
+            maintenanceAmount: 13300,
+            installments: [
+              {
+                number: 1,
+                label: "Contract signing",
+                date: today,
+                percentage: 70,
+                amount: 152768,
+                garageAmount: 18000,
+                totalAmount: 170768,
+                deliveryMilestone: false,
+              },
+              {
+                number: 2,
+                label: "Handover settlement",
+                date: addMonthsIso(today, 1),
+                percentage: 30,
+                amount: 65472,
+                garageAmount: 0,
+                totalAmount: 65472,
+                deliveryMilestone: true,
+              },
+            ],
+          },
+        },
       ],
     },
     created_at: now,
@@ -588,40 +1004,7 @@ function createSeedData(): WorkspaceData {
         updated_at: now,
       },
     ],
-    paymentPlans: [
-      samplePlanStandard,
-      {
-        id: "plan-cash-002",
-        project_id: SAMPLE_PROJECT_ID,
-        name: "Accelerated Cash Advantage",
-        discount_percent: 12,
-        start_date: today,
-        months_between_installments: 1,
-        schedule_rows: [
-          {
-            label: "Contract signing",
-            percentage: 70,
-            installments: 1,
-            remainder: false,
-            deliveryMilestone: false,
-          },
-          {
-            label: "Handover settlement",
-            percentage: 30,
-            installments: 1,
-            remainder: false,
-            deliveryMilestone: true,
-          },
-        ],
-        delivery_milestone: "Handover settlement",
-        garage_installments: 1,
-        validity_start: today,
-        validity_end: nextYear,
-        applies_to_unit_ids: [],
-        created_at: now,
-        updated_at: now,
-      },
-    ],
+    paymentPlans: [samplePlanStandard, samplePlanCash],
     projectDocuments: [],
     offers: [sampleOffer],
     settings: {
@@ -632,6 +1015,19 @@ function createSeedData(): WorkspaceData {
       aiLanguage: "English",
     },
   };
+}
+
+function migrateProjects(projects: Project[] | undefined): Project[] {
+  if (!Array.isArray(projects)) return [];
+  return projects.map((project) => ({
+    ...project,
+    unnumbered_master_plan_path:
+      project.unnumbered_master_plan_path !== undefined
+        ? project.unnumbered_master_plan_path
+        : project.master_plan_path,
+    project_logo_path: project.project_logo_path ?? null,
+    proposal_dossier: mergeProposalDossier(project, project.proposal_dossier),
+  }));
 }
 
 let memoryData: WorkspaceData | null = null;
@@ -651,6 +1047,7 @@ function readData(): WorkspaceData {
         const parsed = JSON.parse(raw) as WorkspaceData;
         return {
           ...parsed,
+          projects: migrateProjects(parsed.projects),
           brochurePages: migrateBrochurePages(parsed.brochurePages),
           projectDocuments: Array.isArray(parsed.projectDocuments) ? parsed.projectDocuments : [],
         };
@@ -667,6 +1064,7 @@ function readData(): WorkspaceData {
   }
   return {
     ...memoryData,
+    projects: migrateProjects(memoryData.projects),
     brochurePages: migrateBrochurePages(memoryData.brochurePages),
     projectDocuments: Array.isArray(memoryData.projectDocuments) ? memoryData.projectDocuments : [],
   };
@@ -889,10 +1287,32 @@ async function writeAsset(path: string, url: string): Promise<void> {
   syncLocalStorageAssets();
 }
 
+function collectProjectRecordAssets(project: Record<string, unknown> | undefined): string[] {
+  if (!project) return [];
+  const paths: string[] = [];
+  for (const key of [
+    "master_plan_path",
+    "unnumbered_master_plan_path",
+    "brochure_pdf_path",
+    "logo_path",
+    "project_logo_path",
+  ]) {
+    const val = project[key];
+    if (typeof val === "string" && val) paths.push(val);
+  }
+  const dossier = project["proposal_dossier"];
+  if (dossier && typeof dossier === "object") {
+    for (const val of Object.values(dossier as Record<string, unknown>)) {
+      if (typeof val === "string" && val.startsWith("local://")) paths.push(val);
+    }
+  }
+  return paths;
+}
+
 function isAssetReferenced(data: WorkspaceData, path: string): boolean {
   if (
-    data.projects.some(
-      (p) => p.master_plan_path === path || p.brochure_pdf_path === path || p.logo_path === path,
+    data.projects.some((p) =>
+      collectProjectRecordAssets(p as unknown as Record<string, unknown>).includes(path),
     )
   ) {
     return true;
@@ -903,10 +1323,9 @@ function isAssetReferenced(data: WorkspaceData, path: string): boolean {
   if ((data.projectDocuments ?? []).some((d) => d.file_path === path)) return true;
   if (
     data.offers.some((o) => {
-      const projMaster = o.snapshot.project["master_plan_path"];
-      const projLogo = o.snapshot.project["logo_path"];
+      if (collectProjectRecordAssets(o.snapshot.project).includes(path)) return true;
       const typeFloor = o.snapshot.buildingType?.["floor_plan_path"];
-      if (projMaster === path || projLogo === path || typeFloor === path) return true;
+      if (typeFloor === path) return true;
       return o.snapshot.includedBrochurePages.some((pg) => pg["image_path"] === path);
     })
   ) {
@@ -920,7 +1339,14 @@ function pruneUnreferencedAssets(
   candidatePaths: Array<string | null | undefined>,
 ) {
   for (const path of candidatePaths) {
-    if (!path || !path.startsWith("local://")) continue;
+    if (!path) continue;
+    if (path.startsWith(SUPABASE_PATH_PREFIX)) {
+      if (!isAssetReferenced(data, path)) {
+        void deleteSupabaseStorageAsset(path);
+      }
+      continue;
+    }
+    if (!path.startsWith("local://")) continue;
     if (!isAssetReferenced(data, path)) {
       memoryAssets.delete(path);
       syncLocalStorageAssets();
@@ -1007,7 +1433,7 @@ export function signUpWithEmail(email: string, password: string, name?: string):
       inv.accepted_at === null &&
       inv.expires_at > new Date().toISOString(),
   );
-  const role: AppRole = invite ? invite.role : data.users.length === 0 ? "admin" : "admin";
+  const role: AppRole = invite ? invite.role : data.users.length === 0 ? "admin" : "agent";
   const user: WorkspaceUser = {
     id: crypto.randomUUID(),
     email: cleanEmail,
@@ -1044,6 +1470,94 @@ export function signInAsDemo(role: AppRole = "admin"): WorkspaceUser {
 
 export function signOutWorkspace(): void {
   writeCurrentUserId(null);
+}
+
+export async function hydrateFromSupabase(): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  const remote = await fetchWorkspaceFromSupabase();
+  if (!remote) return false;
+  const current = readData();
+  const merged: WorkspaceData = {
+    ...current,
+    ...(remote.users ? { users: remote.users } : {}),
+    invites: remote.invites ?? current.invites,
+    projects: remote.projects ? migrateProjects(remote.projects) : current.projects,
+    buildings: remote.buildings ?? current.buildings,
+    buildingTypes: remote.buildingTypes ?? current.buildingTypes,
+    units: remote.units ?? current.units,
+    brochurePages: remote.brochurePages
+      ? migrateBrochurePages(remote.brochurePages)
+      : current.brochurePages,
+    projectDocuments: remote.projectDocuments ?? current.projectDocuments ?? [],
+    paymentPlans: remote.paymentPlans ?? current.paymentPlans,
+    offers: remote.offers ?? current.offers,
+    auditLogs: remote.auditLogs ?? current.auditLogs ?? [],
+  };
+  writeData(merged);
+  return true;
+}
+
+export async function signInWorkspaceAsync(
+  email: string,
+  password: string,
+): Promise<WorkspaceUser> {
+  if (!isSupabaseConfigured()) {
+    return signInWithEmail(email, password);
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password || password.length < 8) {
+    throw new Error("Enter a valid email and a password of at least 8 characters.");
+  }
+  const authUser = await signInWithSupabaseAuth(cleanEmail, password);
+  const data = readData();
+  const existingIdx = data.users.findIndex((u) => u.id === authUser.id);
+  const user: WorkspaceUser = {
+    id: authUser.id,
+    email: authUser.email,
+    name: authUser.name,
+    role: authUser.role,
+    created_at:
+      existingIdx >= 0 ? data.users[existingIdx]!.created_at : new Date().toISOString(),
+  };
+  if (existingIdx >= 0) data.users[existingIdx] = user;
+  else data.users.push(user);
+  writeData(data);
+  writeCurrentUserId(user.id);
+  await hydrateFromSupabase().catch(() => false);
+  return user;
+}
+
+export async function signUpWorkspaceAsync(
+  email: string,
+  password: string,
+  name?: string,
+): Promise<WorkspaceUser> {
+  if (!isSupabaseConfigured()) {
+    return signUpWithEmail(email, password, name);
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password || password.length < 8) {
+    throw new Error("Enter a valid email and a password of at least 8 characters.");
+  }
+  const authUser = await signUpWithSupabaseAuth(cleanEmail, password, name);
+  const data = readData();
+  const user: WorkspaceUser = {
+    id: authUser.id,
+    email: authUser.email,
+    name: authUser.name,
+    role: authUser.role,
+    created_at: new Date().toISOString(),
+  };
+  data.users.push(user);
+  writeData(data);
+  writeCurrentUserId(user.id);
+  await hydrateFromSupabase().catch(() => false);
+  return user;
+}
+
+export async function signOutWorkspaceAsync(): Promise<void> {
+  await signOutSupabaseAuth();
+  signOutWorkspace();
 }
 
 // --- Settings & Theme ---
@@ -1158,8 +1672,10 @@ export function createProject(input: {
     currency: (input.currency.trim() || "USD").toUpperCase(),
     status: "setup",
     master_plan_path: null,
+    unnumbered_master_plan_path: null,
     brochure_pdf_path: null,
     logo_path: null,
+    project_logo_path: null,
     brand_color: input.brand_color?.trim() || "#1A3C34",
     developer_email: input.developer_email.trim(),
     developer_phone: input.developer_phone.trim(),
@@ -1168,9 +1684,11 @@ export function createProject(input: {
     created_at: now,
     updated_at: now,
   };
+  project.proposal_dossier = createDefaultProposalDossier(project);
   const data = readData();
   data.projects.unshift(project);
   writeData(data);
+  syncProjectToSupabase(project);
   return project;
 }
 
@@ -1189,11 +1707,11 @@ export function updateProject(
   };
   data.projects[index] = updated;
   writeData(data);
-  pruneUnreferencedAssets(data, [
-    current.master_plan_path,
-    current.logo_path,
-    current.brochure_pdf_path,
-  ]);
+  syncProjectToSupabase(updated);
+  pruneUnreferencedAssets(
+    data,
+    collectProjectRecordAssets(current as unknown as Record<string, unknown>),
+  );
   return updated;
 }
 
@@ -1213,10 +1731,9 @@ export function deleteProject(id: string): void {
   data.paymentPlans = data.paymentPlans.filter((p) => p.project_id !== id);
   data.offers = data.offers.filter((o) => o.project_id !== id);
   writeData(data);
+  deleteProjectFromSupabase(id);
   pruneUnreferencedAssets(data, [
-    targetProject?.master_plan_path,
-    targetProject?.logo_path,
-    targetProject?.brochure_pdf_path,
+    ...collectProjectRecordAssets(targetProject as unknown as Record<string, unknown>),
     ...removedPages.map((p) => p.image_path),
     ...removedTypes.map((t) => t.floor_plan_path),
     ...removedUnits.map((u) => u.floor_plan_path),
@@ -1253,6 +1770,7 @@ export function createBuilding(projectId: string, code: string): Building {
   };
   data.buildings.push(building);
   writeData(data);
+  syncBuildingToSupabase(building);
   return building;
 }
 
@@ -1271,6 +1789,7 @@ export function updateBuilding(
   };
   data.buildings[index] = updated;
   writeData(data);
+  syncBuildingToSupabase(updated);
   return updated;
 }
 
@@ -1281,6 +1800,7 @@ export function deleteBuilding(id: string): void {
   }
   data.buildings = data.buildings.filter((b) => b.id !== id);
   writeData(data);
+  deleteBuildingFromSupabase(id);
 }
 
 export function listBuildingTypes(): BuildingType[] {
@@ -1314,6 +1834,7 @@ export function createBuildingType(input: {
   };
   data.buildingTypes.push(type);
   writeData(data);
+  syncBuildingTypeToSupabase(type);
   return type;
 }
 
@@ -1332,6 +1853,7 @@ export function updateBuildingType(
   };
   data.buildingTypes[index] = updated;
   writeData(data);
+  syncBuildingTypeToSupabase(updated);
   pruneUnreferencedAssets(data, [current.floor_plan_path]);
   return updated;
 }
@@ -1347,6 +1869,7 @@ export function deleteBuildingType(id: string): void {
   );
   data.buildingTypes = data.buildingTypes.filter((t) => t.id !== id);
   writeData(data);
+  deleteBuildingTypeFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.floor_plan_path]);
 }
 
@@ -1363,25 +1886,35 @@ export function replaceBrochurePages(
     page_type: BrochurePage["page_type"];
     slot_key?: StaticSlotKey | null;
     include_in_offer: boolean;
+    use_studio_layout?: boolean;
   }>,
 ): void {
   const data = readData();
   const now = new Date().toISOString();
   const removed = data.brochurePages.filter((p) => p.project_id === projectId);
   data.brochurePages = data.brochurePages.filter((p) => p.project_id !== projectId);
+  const inserted: BrochurePage[] = [];
   for (const row of pages) {
-    data.brochurePages.push({
+    const resolvedSlot = row.slot_key ?? LEGACY_PAGE_TYPE_TO_SLOT[row.page_type] ?? null;
+    const page: BrochurePage = {
       id: crypto.randomUUID(),
       project_id: projectId,
       page_number: row.page_number,
       image_path: row.image_path,
       page_type: row.page_type,
-      slot_key: row.slot_key ?? LEGACY_PAGE_TYPE_TO_SLOT[row.page_type] ?? null,
+      slot_key: resolvedSlot,
       include_in_offer: row.include_in_offer,
+      use_studio_layout:
+        row.use_studio_layout !== undefined
+          ? row.use_studio_layout
+          : resolvedSlot === "branded_apartments",
       created_at: now,
-    });
+    };
+    data.brochurePages.push(page);
+    inserted.push(page);
   }
   writeData(data);
+  syncReplaceBrochurePagesToSupabase(projectId, inserted);
   pruneUnreferencedAssets(
     data,
     removed.map((p) => p.image_path),
@@ -1396,18 +1929,21 @@ export function addBrochurePage(
   const data = readData();
   const projectPages = data.brochurePages.filter((p) => p.project_id === projectId);
   const nextNumber = projectPages.reduce((max, p) => Math.max(max, p.page_number), 0) + 1;
+  const resolvedSlot = slotKey ?? (nextNumber === 1 ? "cover" : "overview");
   const page: BrochurePage = {
     id: crypto.randomUUID(),
     project_id: projectId,
     page_number: nextNumber,
     image_path: imagePath,
     page_type: nextNumber === 1 ? "cover" : "overview",
-    slot_key: slotKey ?? (nextNumber === 1 ? "cover" : "overview"),
+    slot_key: resolvedSlot,
     include_in_offer: true,
+    use_studio_layout: resolvedSlot === "branded_apartments",
     created_at: new Date().toISOString(),
   };
   data.brochurePages.push(page);
   writeData(data);
+  syncBrochurePagesToSupabase([page]);
   return page;
 }
 
@@ -1418,6 +1954,7 @@ export function appendBrochurePages(
     page_type?: BrochurePage["page_type"];
     slot_key?: StaticSlotKey | null;
     include_in_offer?: boolean;
+    use_studio_layout?: boolean;
   }>,
 ): BrochurePage[] {
   const data = readData();
@@ -1426,17 +1963,22 @@ export function appendBrochurePages(
   let nextNumber = existing.reduce((max, p) => Math.max(max, p.page_number), 0) + 1;
   const added: BrochurePage[] = [];
   for (const item of pages) {
+    const resolvedSlot =
+      item.slot_key ??
+      LEGACY_PAGE_TYPE_TO_SLOT[item.page_type ?? ""] ??
+      (nextNumber === 1 ? "cover" : "overview");
     const page: BrochurePage = {
       id: crypto.randomUUID(),
       project_id: projectId,
       page_number: nextNumber,
       image_path: item.image_path,
       page_type: item.page_type ?? (nextNumber === 1 ? "cover" : "overview"),
-      slot_key:
-        item.slot_key ??
-        LEGACY_PAGE_TYPE_TO_SLOT[item.page_type ?? ""] ??
-        (nextNumber === 1 ? "cover" : "overview"),
+      slot_key: resolvedSlot,
       include_in_offer: item.include_in_offer ?? true,
+      use_studio_layout:
+        item.use_studio_layout !== undefined
+          ? item.use_studio_layout
+          : resolvedSlot === "branded_apartments",
       created_at: now,
     };
     data.brochurePages.push(page);
@@ -1444,6 +1986,7 @@ export function appendBrochurePages(
     nextNumber += 1;
   }
   writeData(data);
+  syncBrochurePagesToSupabase(added);
   return added;
 }
 
@@ -1466,6 +2009,7 @@ export function createProjectDocument(
   };
   data.projectDocuments = [doc, ...docs];
   writeData(data);
+  syncProjectDocumentToSupabase(doc);
   return doc;
 }
 
@@ -1475,18 +2019,26 @@ export function deleteProjectDocument(id: string): void {
   const target = docs.find((d) => d.id === id);
   data.projectDocuments = docs.filter((d) => d.id !== id);
   writeData(data);
+  deleteProjectDocumentFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.file_path]);
 }
 
 export function updateBrochurePage(
   id: string,
-  patch: Partial<Pick<BrochurePage, "page_type" | "slot_key" | "include_in_offer" | "page_number">>,
+  patch: Partial<
+    Pick<
+      BrochurePage,
+      "page_type" | "slot_key" | "include_in_offer" | "page_number" | "use_studio_layout"
+    >
+  >,
 ): void {
   const data = readData();
   const index = data.brochurePages.findIndex((p) => p.id === id);
   if (index < 0) return;
-  data.brochurePages[index] = { ...data.brochurePages[index]!, ...patch };
+  const updated = { ...data.brochurePages[index]!, ...patch };
+  data.brochurePages[index] = updated;
   writeData(data);
+  syncBrochurePagesToSupabase([updated]);
 }
 
 export function deleteBrochurePage(id: string): void {
@@ -1503,6 +2055,7 @@ export function deleteBrochurePage(id: string): void {
     }
   }
   writeData(data);
+  deleteBrochurePageFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.image_path]);
 }
 
@@ -1522,6 +2075,7 @@ export function reorderBrochurePage(id: string, direction: "up" | "down"): void 
   current.page_number = adjacent.page_number;
   adjacent.page_number = prevNumber;
   writeData(data);
+  syncBrochurePagesToSupabase([current, adjacent]);
 }
 
 // --- Units ---
@@ -1551,6 +2105,7 @@ export function createUnits(items: Array<Omit<Unit, "id" | "created_at" | "updat
   }
   data.units.push(...created);
   writeData(data);
+  syncUnitsToSupabase(created);
   return created;
 }
 
@@ -1578,6 +2133,7 @@ export function updateUnit(
   };
   data.units[index] = updated;
   writeData(data);
+  syncUnitsToSupabase([updated]);
   pruneUnreferencedAssets(data, [current.floor_plan_path]);
   return updated;
 }
@@ -1587,6 +2143,7 @@ export function deleteUnit(id: string): void {
   const target = data.units.find((u) => u.id === id);
   data.units = data.units.filter((u) => u.id !== id);
   writeData(data);
+  deleteUnitFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.floor_plan_path]);
 }
 
@@ -1599,6 +2156,7 @@ export function bulkUpdateUnits(
   const data = readData();
   const now = new Date().toISOString();
   let updatedCount = 0;
+  const changedUnits: Unit[] = [];
   data.units = data.units.map((unit) => {
     if (!idSet.has(unit.id)) return unit;
     updatedCount += 1;
@@ -1613,14 +2171,17 @@ export function bulkUpdateUnits(
         Math.round(unit.list_price * (1 + options.priceAdjustmentPercent / 100)),
       );
     }
-    return {
+    const nextUnit: Unit = {
       ...unit,
       status: options.status ?? unit.status,
       list_price: nextListPrice,
       updated_at: now,
     };
+    changedUnits.push(nextUnit);
+    return nextUnit;
   });
   writeData(data);
+  syncUnitsToSupabase(changedUnits);
   return updatedCount;
 }
 
@@ -1642,6 +2203,7 @@ export function createPaymentPlan(
   const data = readData();
   data.paymentPlans.unshift(plan);
   writeData(data);
+  syncPaymentPlanToSupabase(plan);
   return plan;
 }
 
@@ -1659,6 +2221,7 @@ export function updatePaymentPlan(
   };
   data.paymentPlans[index] = updated;
   writeData(data);
+  syncPaymentPlanToSupabase(updated);
   return updated;
 }
 
@@ -1676,6 +2239,7 @@ export function duplicatePaymentPlan(id: string): PlanRecord {
   };
   data.paymentPlans.unshift(copy);
   writeData(data);
+  syncPaymentPlanToSupabase(copy);
   return copy;
 }
 
@@ -1683,6 +2247,31 @@ export function deletePaymentPlan(id: string): void {
   const data = readData();
   data.paymentPlans = data.paymentPlans.filter((p) => p.id !== id);
   writeData(data);
+  deletePaymentPlanFromSupabase(id);
+}
+
+// --- Audit Log ---
+function recordAudit(
+  data: WorkspaceData,
+  entry: Omit<AuditLogEntry, "id" | "created_at" | "actor_id" | "actor_email">,
+): void {
+  const userId = readCurrentUserId();
+  const actor = data.users.find((u) => u.id === userId);
+  const logs = Array.isArray(data.auditLogs) ? data.auditLogs : [];
+  const created: AuditLogEntry = {
+    ...entry,
+    id: crypto.randomUUID(),
+    actor_id: actor?.id ?? "system",
+    actor_email: actor?.email ?? "system",
+    created_at: new Date().toISOString(),
+  };
+  logs.unshift(created);
+  data.auditLogs = logs.slice(0, 250);
+  syncAuditLogToSupabase(created);
+}
+
+export function listAuditLogs(): AuditLogEntry[] {
+  return [...(readData().auditLogs ?? [])];
 }
 
 // --- Offers ---
@@ -1691,15 +2280,41 @@ export function listOffers(): OfferRecord[] {
 }
 
 export function createOffer(input: Omit<OfferRecord, "id" | "created_at">): OfferRecord {
+  const data = readData();
+  const project = data.projects.find((p) => p.id === input.project_id);
+  const prefix = (project?.name ?? "OFFER")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .slice(0, 4)
+    .toUpperCase() || "OFR";
+  const year = (input.offer_date || new Date().toISOString().slice(0, 10)).slice(0, 4);
+  const seq = String(data.offers.filter((o) => o.project_id === input.project_id).length + 1).padStart(4, "0");
+  const approvalCheck = evaluateDiscountApproval(
+    input.snapshot.plans.map((p) => ({
+      name: p.plan.name,
+      discountPercent: p.plan.discountPercent,
+    })),
+    10,
+  );
   const offer: OfferRecord = {
     ...input,
+    offer_number: input.offer_number ?? `${prefix}-${year}-${seq}`,
+    revision: input.revision ?? 1,
     status: input.status ?? "sent",
+    approval_status:
+      input.approval_status ?? (approvalCheck.requiresApproval ? "pending_approval" : "approved"),
+    ...(approvalCheck.requiresApproval ? { approval_reason: approvalCheck.reason } : {}),
     id: crypto.randomUUID(),
     created_at: new Date().toISOString(),
   };
-  const data = readData();
   data.offers.unshift(offer);
+  recordAudit(data, {
+    action: "offer.created",
+    entity_type: "offer",
+    entity_id: offer.id,
+    summary: `Created ${offer.offer_number} for ${offer.client_name} (${offer.snapshot.unit.code})${offer.approval_status === "pending_approval" ? " — pending discount approval" : ""}`,
+  });
   writeData(data);
+  syncOfferToSupabase(offer);
   return offer;
 }
 
@@ -1712,7 +2327,42 @@ export function updateOfferStatus(id: string, status: OfferStatus): OfferRecord 
     status,
   };
   data.offers[index] = updated;
+  recordAudit(data, {
+    action: "offer.status_changed",
+    entity_type: "offer",
+    entity_id: updated.id,
+    summary: `Marked offer ${updated.offer_number ?? updated.id.slice(0, 8)} as ${status}`,
+  });
   writeData(data);
+  syncOfferToSupabase(updated);
+  return updated;
+}
+
+export function reviewOfferApproval(
+  id: string,
+  decision: "approved" | "rejected",
+  reason?: string,
+): OfferRecord {
+  const data = readData();
+  const index = data.offers.findIndex((o) => o.id === id);
+  if (index < 0) throw new Error("Offer not found.");
+  const current = data.offers[index]!;
+  const actorId = readCurrentUserId();
+  const updated: OfferRecord = {
+    ...current,
+    approval_status: decision,
+    approved_by: actorId,
+    ...(reason?.trim() ? { approval_reason: reason.trim() } : {}),
+  };
+  data.offers[index] = updated;
+  recordAudit(data, {
+    action: decision === "approved" ? "offer.approved" : "offer.rejected",
+    entity_type: "offer",
+    entity_id: updated.id,
+    summary: `${decision === "approved" ? "Approved" : "Rejected"} offer ${updated.offer_number ?? updated.id.slice(0, 8)} for ${updated.client_name}`,
+  });
+  writeData(data);
+  syncOfferToSupabase(updated);
   return updated;
 }
 
@@ -1721,6 +2371,7 @@ export function deleteOffer(id: string): void {
   const target = data.offers.find((o) => o.id === id);
   data.offers = data.offers.filter((o) => o.id !== id);
   writeData(data);
+  deleteOfferFromSupabase(id);
   if (target) {
     pruneUnreferencedAssets(data, [
       typeof target.snapshot.project["master_plan_path"] === "string"
@@ -1761,6 +2412,9 @@ export async function storeProjectAsset(
   category: string,
   file: File,
 ): Promise<string> {
+  if (isSupabaseConfigured()) {
+    return uploadSupabaseStorageAsset(projectId, category, file);
+  }
   const extension =
     file.name
       .split(".")
@@ -1782,6 +2436,9 @@ export function resolveAssetUrl(path: string | null | undefined): string | null 
   ) {
     return path;
   }
+  if (path.startsWith(SUPABASE_PATH_PREFIX)) {
+    return null;
+  }
   const assets = readAssetMap();
   return assets.get(path) ?? null;
 }
@@ -1789,9 +2446,12 @@ export function resolveAssetUrl(path: string | null | undefined): string | null 
 export async function resolveAssetUrlAsync(
   path: string | null | undefined,
 ): Promise<string | null> {
+  if (!path) return null;
+  if (path.startsWith(SUPABASE_PATH_PREFIX)) {
+    return resolveSupabaseSignedUrl(path);
+  }
   const immediate = resolveAssetUrl(path);
   if (immediate) return immediate;
-  if (!path) return null;
   const stored = await readIndexedDbAsset(path);
   if (stored) {
     memoryAssets.set(path, stored);

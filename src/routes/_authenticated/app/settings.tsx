@@ -32,13 +32,16 @@ import {
   OPENROUTER_MODELS,
   type OpenRouterStatusResponse,
 } from "@/lib/openrouter-models";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import {
   createInvite,
   deleteInvite,
   exportWorkspaceBackupAsync,
   getCurrentUser,
   getWorkspaceSettings,
+  hydrateFromSupabase,
   importWorkspaceSnapshot,
+  listAuditLogs,
   listInvites,
   listTeamMembers,
   removeMember,
@@ -70,12 +73,13 @@ export const Route = createFileRoute("/_authenticated/app/settings")({
     settings: getWorkspaceSettings(),
     members: listTeamMembers(),
     invites: listInvites(),
+    auditLogs: listAuditLogs(),
   }),
   component: SettingsPage,
 });
 
 function SettingsPage() {
-  const { currentUser, settings, members, invites } = Route.useLoaderData();
+  const { currentUser, settings, members, invites, auditLogs } = Route.useLoaderData();
   const router = useRouter();
   const role = useCurrentRole();
   const isAdmin = role === "admin";
@@ -457,6 +461,45 @@ function SettingsPage() {
               </p>
             </div>
           </div>
+          <div className="rounded-lg border border-border/80 bg-muted/25 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-semibold text-foreground">
+                  Supabase backend:{" "}
+                  {isSupabaseConfigured() ? "Connected" : "Awaiting project credentials"}
+                </p>
+                <p className="mt-0.5 text-muted-foreground">
+                  {isSupabaseConfigured()
+                    ? "Availability, brochures, payment plans, and offers sync to your Supabase project."
+                    : "Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to .env and apply supabase/migrations/20261206000000_unit_offer_studio_full.sql."}
+                </p>
+              </div>
+              {isSupabaseConfigured() ? (
+                <Button
+                  className="h-8 text-xs whitespace-nowrap"
+                  onClick={() => {
+                    void hydrateFromSupabase()
+                      .then(() => {
+                        setNotice("Synced workspace data from Supabase.");
+                        void router.invalidate();
+                      })
+                      .catch((cause: unknown) =>
+                        setError(
+                          cause instanceof Error
+                            ? cause.message
+                            : "Could not sync from Supabase.",
+                        ),
+                      );
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Sync from Supabase
+                </Button>
+              ) : null}
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <Button
               className="whitespace-nowrap"
@@ -670,6 +713,39 @@ function SettingsPage() {
         ) : (
           <p className="border-y border-border py-6 text-center text-sm text-muted-foreground">
             No pending or past invitations.
+          </p>
+        )}
+      </section>
+
+      {/* Audit Log */}
+      <section className="space-y-4 rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-6">
+        <div className="border-b border-border/80 pb-4">
+          <h2 className="flex items-center gap-2 text-lg font-semibold">
+            <Shield aria-hidden="true" className="size-4 text-primary" /> Governance &amp; audit trail
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Immutable activity record of offer creation, discount approvals, and status changes.
+          </p>
+        </div>
+        {auditLogs.length ? (
+          <div className="divide-y divide-border/80">
+            {auditLogs.slice(0, 20).map((entry) => (
+              <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs" key={entry.id}>
+                <div>
+                  <p className="font-medium text-foreground">{entry.summary}</p>
+                  <p className="mt-0.5 text-muted-foreground">
+                    {entry.actor_email} · {entry.action}
+                  </p>
+                </div>
+                <span className="text-muted-foreground tabular-nums">
+                  {formatDate(entry.created_at)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="py-4 text-sm text-muted-foreground">
+            New offer creations, approvals, and status transitions will appear here.
           </p>
         )}
       </section>

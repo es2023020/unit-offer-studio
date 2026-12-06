@@ -287,6 +287,8 @@ function UnitsPage() {
     setNotice(
       `Exported ${visibleUnits.length} unit${visibleUnits.length === 1 ? "" : "s"} to CSV.`,
     );
+  }
+
   async function handleExportInventoryPdf() {
     if (!project) return;
     setError("");

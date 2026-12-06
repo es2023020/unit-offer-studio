@@ -78,7 +78,7 @@ export function makePngDataUrl(
 
 // --- Fixtures -------------------------------------------------------------
 
-const LANDSCAPE: Array<[number, number]> = [120, 80];
+const LANDSCAPE: [number, number] = [120, 80];
 
 function makeSnapshot(brochurePages: Array<Record<string, unknown>>): OfferSnapshotInput {
   return {
@@ -302,5 +302,54 @@ describe("buildOfferPdfDocument", () => {
     }));
     const doc = await buildOfferPdfDocument(offer, snapshot, makeAssetUrls(), options);
     expect(doc.getNumberOfPages()).toBeGreaterThan(7);
+  });
+
+  it("generates all 23 two-page spreads with unnumbered Page 6, named hotel brand Page 7, room specs Page 19, and fixed Page 22", async () => {
+    const base = makeSnapshot([
+      {
+        image_path: "assets/page3.png",
+        slot_key: "branded_apartments",
+        page_number: 22,
+        include_in_offer: true,
+        use_studio_layout: true,
+      },
+    ]);
+    const snapshot: OfferSnapshotInput = {
+      ...base,
+      fullProposal: true,
+      project: {
+        ...base.project,
+        unnumbered_master_plan_path: "assets/unnumbered-master.png",
+        project_logo_path: "assets/logo.png",
+        proposal_dossier: {
+          hotline: "19840",
+          website: "www.lagoon-residences.example",
+          tagline: "Waterfront Residences in New Cairo",
+          hotel_brand: "Kempinski Residences",
+          hotel_rooms: 180,
+          entry_points_count: 3,
+          access_roads: ["North Ring Road", "Central Axis"],
+          branded_apartments_title: "Kempinski Branded Apartments",
+          branded_apartments_text: "Managed five-star residences with private concierge.",
+        },
+      },
+      buildingType: {
+        ...base.buildingType,
+        terrace_area: 14,
+        dressing_room: "Walk-in dressing suite",
+        bathrooms: 2,
+        room_dimensions: [
+          { room: "Living & Dining", dimensions: "6.5 × 4.2 m" },
+          { room: "Master Bedroom", dimensions: "4.6 × 3.8 m" },
+        ],
+      },
+    };
+    const assets = {
+      ...makeAssetUrls(),
+      "assets/unnumbered-master.png": makePngDataUrl(160, 100, [50, 100, 80]),
+    };
+    const doc = await buildOfferPdfDocument(offer, snapshot, assets, options);
+    expect(doc.getNumberOfPages()).toBe(23);
+    expect(doc.output("arraybuffer").byteLength).toBeGreaterThan(5000);
   });
 });

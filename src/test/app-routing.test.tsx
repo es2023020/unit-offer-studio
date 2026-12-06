@@ -202,11 +202,18 @@ describe("Workspace store, PDF generation & backup workflow", () => {
     expect(acceptedOffer.status).toBe("accepted");
     expect(listOffers().find((o) => o.id === offer.id)?.status).toBe("accepted");
 
-    // Verify programmatic PDF document generation produces expected 5-page baseline with custom brand color
+    // Verify programmatic PDF document generation produces expected 4-page legacy baseline (1 plan) and 23-page full proposal
     const pdfDoc = await buildOfferPdfDocument(acceptedOffer, snapshot, {});
-    expect(pdfDoc.getNumberOfPages()).toBe(5);
+    expect(pdfDoc.getNumberOfPages()).toBe(4);
     const pdfBuffer = pdfDoc.output("arraybuffer");
     expect(pdfBuffer.byteLength).toBeGreaterThan(2000);
+
+    const fullPdfDoc = await buildOfferPdfDocument(
+      acceptedOffer,
+      { ...snapshot, fullProposal: true },
+      {},
+    );
+    expect(fullPdfDoc.getNumberOfPages()).toBe(23);
 
     // Verify cover overflow pagination when many plans are included
     const manyPlansSnapshot = {
@@ -217,19 +224,32 @@ describe("Workspace store, PDF generation & backup workflow", () => {
       })),
     };
     const overflowPdfDoc = await buildOfferPdfDocument(acceptedOffer, manyPlansSnapshot, {});
-    expect(overflowPdfDoc.getNumberOfPages()).toBeGreaterThan(5);
+    expect(overflowPdfDoc.getNumberOfPages()).toBeGreaterThan(4);
 
-    // Verify Page 1 Advisor Note page-break guard when note is very long
-    const longNoteOffer = {
-      ...acceptedOffer,
-      note: Array.from(
-        { length: 12 },
-        (_, idx) =>
-          `Clause ${idx + 1}: Reserved parking allocation, finishing specification upgrades, and milestone delivery documentation are subject to signed addendum terms.`,
-      ).join("\n"),
+    // Verify Payment Plan pagination when schedule has many installments
+    const longScheduleSnapshot = {
+      ...snapshot,
+      plans: [
+        {
+          ...snapshot.plans[0]!,
+          calculation: {
+            ...snapshot.plans[0]!.calculation,
+            installments: Array.from({ length: 40 }, (_, idx) => ({
+              number: idx + 1,
+              label: `Installment ${idx + 1}`,
+              date: "2027-01-01",
+              percentage: 2.5,
+              amount: 5000,
+              garageAmount: 0,
+              totalAmount: 5000,
+              deliveryMilestone: idx === 39,
+            })),
+          },
+        },
+      ],
     };
-    const longNotePdfDoc = await buildOfferPdfDocument(longNoteOffer, snapshot, {});
-    expect(longNotePdfDoc.getNumberOfPages()).toBeGreaterThan(5);
+    const longSchedulePdfDoc = await buildOfferPdfDocument(acceptedOffer, longScheduleSnapshot, {});
+    expect(longSchedulePdfDoc.getNumberOfPages()).toBeGreaterThan(4);
 
     // Verify full async JSON export / import round-trip preserves settings, offers, and binary assets
     updateWorkspaceSettings({ companyName: "Custom Brokerage" });

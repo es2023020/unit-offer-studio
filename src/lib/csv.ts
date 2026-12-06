@@ -82,6 +82,21 @@ export function objectsToCsvDocument(records: Array<Record<string, unknown>>): C
   return { headers, rows };
 }
 
+async function readFileAsText(file: File): Promise<string> {
+  if (typeof file.text === "function") {
+    return file.text();
+  }
+  if (typeof FileReader !== "undefined") {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(new Error("Could not read spreadsheet file."));
+      reader.readAsText(file);
+    });
+  }
+  return new Response(file).text();
+}
+
 export async function parseSpreadsheetFile(file: File): Promise<CsvDocument> {
   const lowerName = file.name.toLowerCase();
   if (lowerName.endsWith(".xlsx") || file.type.includes("spreadsheetml")) {
@@ -97,7 +112,7 @@ export async function parseSpreadsheetFile(file: File): Promise<CsvDocument> {
     };
   }
   if (lowerName.endsWith(".json") || file.type === "application/json") {
-    const parsed = JSON.parse(await file.text()) as unknown;
+    const parsed = JSON.parse(await readFileAsText(file)) as unknown;
     const list = Array.isArray(parsed)
       ? parsed
       : typeof parsed === "object" &&
@@ -111,5 +126,5 @@ export async function parseSpreadsheetFile(file: File): Promise<CsvDocument> {
     );
     return objectsToCsvDocument(records);
   }
-  return parseCsv(await file.text());
+  return parseCsv(await readFileAsText(file));
 }

@@ -16,6 +16,7 @@ import { Route as AuthenticatedAppIndexRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedAppOffersRouteImport } from './routes/_authenticated/app/offers'
 import { Route as AuthenticatedAppPlansRouteImport } from './routes/_authenticated/app/plans'
 import { Route as AuthenticatedAppProjectsRouteImport } from './routes/_authenticated/app/projects'
+import { Route as AuthenticatedAppSettingsRouteImport } from './routes/_authenticated/app/settings'
 import { Route as AuthenticatedAppUnitsRouteImport } from './routes/_authenticated/app/units'
 
 const IndexRoute = IndexRouteImport.update({
@@ -53,6 +54,12 @@ const AuthenticatedAppProjectsRoute =
     path: '/projects',
     getParentRoute: () => AuthenticatedAppRouteRoute,
   } as any)
+const AuthenticatedAppSettingsRoute =
+  AuthenticatedAppSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => AuthenticatedAppRouteRoute,
+  } as any)
 const AuthenticatedAppUnitsRoute = AuthenticatedAppUnitsRouteImport.update({
   id: '/units',
   path: '/units',
@@ -65,6 +72,7 @@ export interface FileRoutesByFullPath {
   '/app/offers': typeof AuthenticatedAppOffersRoute
   '/app/plans': typeof AuthenticatedAppPlansRoute
   '/app/projects': typeof AuthenticatedAppProjectsRoute
+  '/app/settings': typeof AuthenticatedAppSettingsRoute
   '/app/units': typeof AuthenticatedAppUnitsRoute
   '/app/': typeof AuthenticatedAppIndexRoute
 }
@@ -73,6 +81,7 @@ export interface FileRoutesByTo {
   '/app/offers': typeof AuthenticatedAppOffersRoute
   '/app/plans': typeof AuthenticatedAppPlansRoute
   '/app/projects': typeof AuthenticatedAppProjectsRoute
+  '/app/settings': typeof AuthenticatedAppSettingsRoute
   '/app/units': typeof AuthenticatedAppUnitsRoute
   '/app': typeof AuthenticatedAppIndexRoute
 }
@@ -84,6 +93,7 @@ export interface FileRoutesById {
   '/_authenticated/app/offers': typeof AuthenticatedAppOffersRoute
   '/_authenticated/app/plans': typeof AuthenticatedAppPlansRoute
   '/_authenticated/app/projects': typeof AuthenticatedAppProjectsRoute
+  '/_authenticated/app/settings': typeof AuthenticatedAppSettingsRoute
   '/_authenticated/app/units': typeof AuthenticatedAppUnitsRoute
   '/_authenticated/app/': typeof AuthenticatedAppIndexRoute
 }
@@ -95,11 +105,18 @@ export interface FileRouteTypes {
     | '/app/offers'
     | '/app/plans'
     | '/app/projects'
+    | '/app/settings'
     | '/app/units'
     | '/app/'
   fileRoutesByTo: FileRoutesByTo
   to:
-    '/' | '/app/offers' | '/app/plans' | '/app/projects' | '/app/units' | '/app'
+    | '/'
+    | '/app/offers'
+    | '/app/plans'
+    | '/app/projects'
+    | '/app/settings'
+    | '/app/units'
+    | '/app'
   id:
     | '__root__'
     | '/'
@@ -108,6 +125,7 @@ export interface FileRouteTypes {
     | '/_authenticated/app/offers'
     | '/_authenticated/app/plans'
     | '/_authenticated/app/projects'
+    | '/_authenticated/app/settings'
     | '/_authenticated/app/units'
     | '/_authenticated/app/'
   fileRoutesById: FileRoutesById
@@ -168,6 +186,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAppProjectsRouteImport
       parentRoute: typeof AuthenticatedAppRouteRoute
     }
+    '/_authenticated/app/settings': {
+      id: '/_authenticated/app/settings'
+      path: '/settings'
+      fullPath: '/app/settings'
+      preLoaderRoute: typeof AuthenticatedAppSettingsRouteImport
+      parentRoute: typeof AuthenticatedAppRouteRoute
+    }
     '/_authenticated/app/units': {
       id: '/_authenticated/app/units'
       path: '/units'
@@ -182,6 +207,7 @@ interface AuthenticatedAppRouteRouteChildren {
   AuthenticatedAppOffersRoute: typeof AuthenticatedAppOffersRoute
   AuthenticatedAppPlansRoute: typeof AuthenticatedAppPlansRoute
   AuthenticatedAppProjectsRoute: typeof AuthenticatedAppProjectsRoute
+  AuthenticatedAppSettingsRoute: typeof AuthenticatedAppSettingsRoute
   AuthenticatedAppUnitsRoute: typeof AuthenticatedAppUnitsRoute
   AuthenticatedAppIndexRoute: typeof AuthenticatedAppIndexRoute
 }
@@ -190,6 +216,7 @@ const AuthenticatedAppRouteRouteChildren: AuthenticatedAppRouteRouteChildren = {
   AuthenticatedAppOffersRoute: AuthenticatedAppOffersRoute,
   AuthenticatedAppPlansRoute: AuthenticatedAppPlansRoute,
   AuthenticatedAppProjectsRoute: AuthenticatedAppProjectsRoute,
+  AuthenticatedAppSettingsRoute: AuthenticatedAppSettingsRoute,
   AuthenticatedAppUnitsRoute: AuthenticatedAppUnitsRoute,
   AuthenticatedAppIndexRoute: AuthenticatedAppIndexRoute,
 }

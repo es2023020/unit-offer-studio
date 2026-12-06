@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildPaymentSchedule,
+  calculateOfferFinancialSummary,
   createOfferSnapshot,
+  evaluateDiscountApproval,
   validatePaymentPlan,
   validateUnitForOffer,
   type OfferUnit,
@@ -224,5 +226,31 @@ describe("payment plan rules", () => {
       "2026-09-01",
       "2028-06-30",
     ]);
+  });
+
+  it("computes enterprise taxes, gross total, NPV, and discount approval governance", () => {
+    const calc = buildPaymentSchedule(sampleUnit(), samplePlan());
+    const summary = calculateOfferFinancialSummary(
+      calc,
+      {
+        vatPercent: 5,
+        registrationFeePercent: 2,
+        clubhouseFee: 100,
+        annualDiscountRatePercent: 12,
+      },
+      "2026-01-31",
+    );
+    expect(summary.unitAndGarageTotal).toBe(1101);
+    expect(summary.vatAmount).toBe(55.05);
+    expect(summary.registrationFeeAmount).toBe(22.02);
+    expect(summary.clubhouseFeeAmount).toBe(100);
+    expect(summary.grossTotalWithFees).toBe(1334.07);
+    expect(summary.netPresentValue).toBeLessThan(summary.unitAndGarageTotal);
+    expect(summary.netPresentValue).toBeGreaterThan(1000);
+
+    expect(evaluateDiscountApproval([{ name: "Standard", discountPercent: 5 }], 10).requiresApproval).toBe(false);
+    const flagged = evaluateDiscountApproval([{ name: "Cash", discountPercent: 12 }], 10);
+    expect(flagged.requiresApproval).toBe(true);
+    expect(flagged.reason).toContain("10%");
   });
 });

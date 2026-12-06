@@ -8,6 +8,8 @@ import {
   type OfferRecord,
   type PlanRecord,
   type Project,
+  type ProposalDossier,
+  type RoomDimension,
   type Unit,
 } from "@/lib/app-data";
 import {
@@ -17,7 +19,7 @@ import {
   type PaymentCalculation,
   type PaymentPlan,
 } from "@/lib/offer-engine";
-import { buildOfferPagePlan } from "@/lib/proposal-sequence";
+import { buildOfferPagePlan, type StaticSlotKey } from "@/lib/proposal-sequence";
 
 type LoadedImage = {
   dataUrl: string;
@@ -267,11 +269,19 @@ function drawFullBleedImage(doc: jsPDF, img: LoadedImage, page: PageFormat) {
   doc.addImage(img.dataUrl, img.format, x, y, sized.w, sized.h);
 }
 
+function drawSpreadSpine(doc: jsPDF, page: PageFormat) {
+  const midX = page.w / 2;
+  doc.setDrawColor(232, 236, 233);
+  doc.setLineWidth(0.2);
+  doc.line(midX, 8, midX, page.h - 14);
+}
+
 function drawGeneratedFooter(
   doc: jsPDF,
   page: PageFormat,
   offer: OfferRecord,
   brandColor: RgbTuple,
+  spreadLabel?: string,
 ) {
   const parts = [
     `Prepared exclusively for ${offer.client_name}`,
@@ -289,22 +299,130 @@ function drawGeneratedFooter(
   doc.setFont("helvetica", "bold");
   doc.setTextColor(...brandColor);
   doc.text("UNIT OFFER", 14, page.h - 7.5);
+  if (spreadLabel) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    doc.text(spreadLabel, page.w - 14, page.h - 7.5, { align: "right" });
+  }
 }
 
-function drawSpreadTitle(doc: jsPDF, page: PageFormat, title: string, subtitle: string) {
+function drawSpreadTitle(
+  doc: jsPDF,
+  page: PageFormat,
+  title: string,
+  subtitle: string,
+  eyebrow?: string,
+) {
+  if (eyebrow) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    doc.text(eyebrow.toUpperCase(), 14, 10.5);
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
   doc.setTextColor(...INK);
-  doc.text(title, 14, 16);
+  doc.text(title, 14, eyebrow ? 17 : 16);
   if (subtitle) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
-    doc.text(subtitle, 14, 22);
+    doc.text(subtitle, 14, eyebrow ? 22.5 : 22);
   }
   doc.setDrawColor(...BORDER);
   doc.setLineWidth(0.35);
   doc.line(14, 26, page.w - 14, 26);
+}
+
+function drawImageOrArchitecturalFrame(
+  doc: jsPDF,
+  img: LoadedImage | null | undefined,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  brandColor: RgbTuple,
+  fallbackLabel: string,
+  caption?: string,
+) {
+  const tint = mixWithWhite(brandColor, 0.93);
+  if (img) {
+    doc.setFillColor(...SURFACE);
+    doc.setDrawColor(...BORDER);
+    doc.roundedRect(x, y, w, h, 2, 2, "FD");
+    const sized = fitRect(img.width, img.height, w - 2, h - 2);
+    doc.addImage(
+      img.dataUrl,
+      img.format,
+      x + (w - sized.w) / 2,
+      y + (h - sized.h) / 2,
+      sized.w,
+      sized.h,
+    );
+  } else {
+    doc.setFillColor(...tint);
+    doc.setDrawColor(...BORDER);
+    doc.roundedRect(x, y, w, h, 2, 2, "FD");
+    doc.setDrawColor(...mixWithWhite(brandColor, 0.78));
+    doc.setLineWidth(0.2);
+    for (let gx = x + 12; gx < x + w; gx += 14) {
+      doc.line(gx, y, gx, y + h);
+    }
+    for (let gy = y + 12; gy < y + h; gy += 14) {
+      doc.line(x, gy, x + w, gy);
+    }
+    doc.setFillColor(...brandColor);
+    doc.roundedRect(x + 10, y + h / 2 - 11, w - 20, 22, 1.5, 1.5, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(...WHITE);
+    doc.text(fallbackLabel, x + w / 2, y + h / 2 + 1.2, { align: "center", maxWidth: w - 26 });
+  }
+  if (caption) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED);
+    doc.text(caption, x, y + h + 4.5, { maxWidth: w });
+  }
+}
+
+function drawBulletList(
+  doc: jsPDF,
+  items: string[],
+  x: number,
+  startY: number,
+  maxW: number,
+  brandColor: RgbTuple,
+  maxItems = 5,
+): number {
+  let y = startY;
+  for (const item of items.slice(0, maxItems)) {
+    const clean = item.trim();
+    if (!clean) continue;
+    doc.setFillColor(...brandColor);
+    doc.circle(x + 1.8, y - 1.2, 1.1, "F");
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.8);
+    doc.setTextColor(...INK);
+    const lines = doc.splitTextToSize(clean, maxW - 7) as string[];
+    doc.text(lines, x + 5.5, y);
+    y += Math.max(1, lines.length) * 4.5 + 2.2;
+  }
+  return y;
+}
+
+function readDossier(project: Record<string, unknown>): Partial<ProposalDossier> {
+  const raw = project["proposal_dossier"];
+  if (raw && typeof raw === "object") {
+    return raw as Partial<ProposalDossier>;
+  }
+  return {};
+}
+
+function readStringArray(value: unknown, fallback: string[] = []): string[] {
+  if (!Array.isArray(value)) return fallback;
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 }
 
 function drawSpecCells(
@@ -412,6 +530,972 @@ function drawSummaryCoverPage(
   );
 }
 
+type SpreadAssetSet = {
+  logoImg: LoadedImage | null;
+  projectLogoImg: LoadedImage | null;
+  masterImg: LoadedImage | null;
+  unnumberedMasterImg: LoadedImage | null;
+  floorImg: LoadedImage | null;
+  slotImgs: Record<string, LoadedImage | null>;
+};
+
+function drawStudioStaticSpread(
+  doc: jsPDF,
+  page: PageFormat,
+  slotKey: StaticSlotKey,
+  slotNumber: number,
+  offer: OfferRecord,
+  snapshot: OfferSnapshotInput,
+  assets: SpreadAssetSet,
+  brandColor: RgbTuple,
+  brandMutedText: RgbTuple,
+) {
+  const projectName = readText(snapshot.project, "name") || "Development";
+  const developerName = readText(snapshot.project, "developer_name") || projectName;
+  const location = readText(snapshot.project, "location") || "Prime District";
+  const currency = readText(snapshot.project, "currency") || "USD";
+  const devEmail = readText(snapshot.project, "developer_email");
+  const devPhone = readText(snapshot.project, "developer_phone");
+  const disclaimer = readText(snapshot.project, "disclaimer");
+  const dossier = readDossier(snapshot.project);
+  const hotline = dossier.hotline || devPhone || "19840";
+  const website = dossier.website || "www.developer.example";
+  const hotelBrand = dossier.hotel_brand?.trim() || "Signature Hospitality Partner";
+
+  const midX = page.w / 2;
+  const leftX = 14;
+  const leftW = midX - 22;
+  const rightX = midX + 8;
+  const rightW = page.w - 14 - rightX;
+  const spreadBadge = `Spread ${String(slotNumber).padStart(2, "0")} / 23`;
+
+  const slotImg = (path: string | null | undefined): LoadedImage | null =>
+    path ? (assets.slotImgs[path] ?? null) : null;
+
+  if (slotKey === "cover") {
+    // Left half: Developer logo, hotline, website + client dossier block
+    doc.setFillColor(...SURFACE);
+    doc.rect(0, 0, midX, page.h, "F");
+    // Right half: Brand color panel with project logo & title
+    doc.setFillColor(...brandColor);
+    doc.rect(midX, 0, midX, page.h, "F");
+
+    let devY = 24;
+    if (assets.logoImg) {
+      const sized = fitRect(assets.logoImg.width, assets.logoImg.height, 44, 24);
+      doc.setFillColor(...WHITE);
+      doc.roundedRect(leftX, devY, sized.w + 4, sized.h + 4, 2, 2, "F");
+      doc.addImage(assets.logoImg.dataUrl, assets.logoImg.format, leftX + 2, devY + 2, sized.w, sized.h);
+      devY += sized.h + 12;
+    } else {
+      doc.setFillColor(...brandColor);
+      doc.roundedRect(leftX, devY, 16, 16, 2, 2, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.setTextColor(...WHITE);
+      doc.text(developerName.slice(0, 2).toUpperCase(), leftX + 8, devY + 10.5, {
+        align: "center",
+      });
+      devY += 24;
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(...brandColor);
+    doc.text("DEVELOPER", leftX, devY);
+    doc.setFont("times", "bold");
+    doc.setFontSize(18);
+    doc.setTextColor(...INK);
+    doc.text(developerName, leftX, devY + 7, { maxWidth: leftW });
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...MUTED);
+    doc.text(`Hotline: ${hotline}`, leftX, devY + 20);
+    doc.text(`Website: ${website}`, leftX, devY + 26);
+    if (devEmail) doc.text(`Email: ${devEmail}`, leftX, devY + 32);
+
+    // Client summary box at bottom of left half
+    const cBoxY = page.h - 68;
+    doc.setFillColor(...WHITE);
+    doc.setDrawColor(...BORDER);
+    doc.roundedRect(leftX, cBoxY, leftW, 50, 2, 2, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...brandColor);
+    doc.text("PRIVATE CLIENT PROPOSAL", leftX + 5, cBoxY + 8);
+    doc.setFont("times", "bold");
+    doc.setFontSize(15);
+    doc.setTextColor(...INK);
+    doc.text(offer.client_name, leftX + 5, cBoxY + 16, { maxWidth: leftW - 10 });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...MUTED);
+    doc.text(`Unit ${snapshot.unit.code} · Building ${snapshot.building.code}`, leftX + 5, cBoxY + 24);
+    doc.text(
+      `List Price ${formatCurrency(snapshot.unit.listPrice, currency)} · ${snapshot.unit.area} m²`,
+      leftX + 5,
+      cBoxY + 30,
+    );
+    doc.text(
+      `Ref #${offer.id.slice(0, 8).toUpperCase()} · Valid until ${formatDate(offer.valid_until)}`,
+      leftX + 5,
+      cBoxY + 41,
+    );
+
+    // Right half: Project logo + Project title
+    const pLogo = assets.projectLogoImg ?? assets.logoImg;
+    let rightY = 36;
+    if (pLogo) {
+      const sized = fitRect(pLogo.width, pLogo.height, 48, 28);
+      doc.setFillColor(...WHITE);
+      doc.roundedRect(rightX, rightY, sized.w + 6, sized.h + 6, 2, 2, "F");
+      doc.addImage(pLogo.dataUrl, pLogo.format, rightX + 3, rightY + 3, sized.w, sized.h);
+      rightY += sized.h + 18;
+    } else {
+      doc.setDrawColor(...brandMutedText);
+      doc.roundedRect(rightX, rightY, 22, 22, 2, 2, "D");
+      doc.setFont("times", "bold");
+      doc.setFontSize(14);
+      doc.setTextColor(...WHITE);
+      doc.text(projectName.slice(0, 2).toUpperCase(), rightX + 11, rightY + 14, {
+        align: "center",
+      });
+      rightY += 34;
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...brandMutedText);
+    doc.text("OFFICIAL RESIDENCE DOSSIER", rightX, rightY);
+    doc.setFont("times", "bold");
+    doc.setFontSize(30);
+    doc.setTextColor(...WHITE);
+    const titleLines = doc.splitTextToSize(projectName, rightW) as string[];
+    doc.text(titleLines, rightX, rightY + 12);
+    const afterTitleY = rightY + 12 + titleLines.length * 11;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(11);
+    doc.setTextColor(...brandMutedText);
+    doc.text(location, rightX, afterTitleY + 2, { maxWidth: rightW });
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(...brandMutedText);
+    doc.text(spreadBadge, page.w - 14, page.h - 10, { align: "right" });
+    return;
+  }
+
+  if (slotKey === "tagline") {
+    doc.setFillColor(...brandColor);
+    doc.rect(0, 0, page.w, page.h, "F");
+    doc.setDrawColor(...brandMutedText);
+    doc.setLineWidth(0.3);
+    doc.rect(12, 12, page.w - 24, page.h - 24);
+    const tagline = dossier.tagline || `Crafted Living at ${projectName}`;
+    const sub = dossier.tagline_subtitle || `${projectName} · ${location}`;
+    doc.setFont("times", "bold");
+    doc.setFontSize(28);
+    doc.setTextColor(...WHITE);
+    const lines = doc.splitTextToSize(tagline, page.w - 64) as string[];
+    const startY = page.h / 2 - (lines.length * 11) / 2;
+    doc.text(lines, page.w / 2, startY, { align: "center" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10.5);
+    doc.setTextColor(...brandMutedText);
+    doc.text(sub, page.w / 2, startY + lines.length * 11 + 8, { align: "center" });
+    doc.setFontSize(7.5);
+    doc.text(spreadBadge, page.w - 18, page.h - 16, { align: "right" });
+    return;
+  }
+
+  if (slotKey === "apartments_render") {
+    const img = slotImg(dossier.apartments_render_image_path) ?? assets.masterImg;
+    if (img) {
+      drawFullBleedImage(doc, img, page);
+    } else {
+      drawImageOrArchitecturalFrame(
+        doc,
+        null,
+        14,
+        14,
+        page.w - 28,
+        page.h - 46,
+        brandColor,
+        `${projectName} · Residential Apartments Full-Width Render`,
+      );
+    }
+    doc.setFillColor(...brandColor);
+    doc.rect(14, page.h - 36, page.w - 28, 20, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(...brandMutedText);
+    doc.text("14 · THE HOMES — RESIDENTIAL APARTMENTS", 20, page.h - 28);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    doc.setTextColor(...WHITE);
+    doc.text(
+      dossier.apartments_render_caption ||
+        "Full-width architectural view across the residential apartment clusters.",
+      20,
+      page.h - 21,
+      { maxWidth: page.w - 40 },
+    );
+    drawGeneratedFooter(doc, page, offer, brandColor, spreadBadge);
+    return;
+  }
+
+  // Standard editorial two-page spread frame
+  doc.setFillColor(...WHITE);
+  doc.rect(0, 0, page.w, page.h, "F");
+  drawSpreadSpine(doc, page);
+
+  const frameY = 32;
+  const frameH = page.h - 50;
+
+  switch (slotKey) {
+    case "overview": {
+      drawSpreadTitle(
+        doc,
+        page,
+        dossier.overview_title || `Welcome to ${projectName}`,
+        `${location} · Master-planned community by ${developerName}`,
+        "03 · The Project",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.overview_image_path) ?? assets.unnumberedMasterImg ?? assets.masterImg,
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        `${projectName} · Architectural Illustration`,
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(...brandColor);
+      doc.text("PROJECT OVERVIEW", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK);
+      const ovLines = doc.splitTextToSize(dossier.overview_text || "", rightW) as string[];
+      doc.text(ovLines, rightX, frameY + 14);
+      const listY = frameY + 18 + ovLines.length * 4.8;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("KEY HIGHLIGHTS", rightX, listY);
+      drawBulletList(
+        doc,
+        readStringArray(dossier.overview_highlights),
+        rightX,
+        listY + 7,
+        rightW,
+        brandColor,
+      );
+      break;
+    }
+
+    case "location": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Location & Connectivity",
+        `${projectName} · ${location}`,
+        "04 · Where It Is",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.location_map_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH * 0.56,
+        brandColor,
+        `${location} · Strategic Connectivity Map`,
+      );
+      // Travel times cards below map on left half
+      const lmY = frameY + frameH * 0.56 + 6;
+      const landmarks = Array.isArray(dossier.landmarks) ? dossier.landmarks.slice(0, 4) : [];
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("TRAVEL TIMES TO KEY LANDMARKS", leftX, lmY);
+      landmarks.forEach((lm, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cardW = (leftW - 4) / 2;
+        const cx = leftX + col * (cardW + 4);
+        const cy = lmY + 4 + row * 22;
+        doc.setFillColor(...SURFACE);
+        doc.setDrawColor(...BORDER);
+        doc.roundedRect(cx, cy, cardW, 19, 1.5, 1.5, "FD");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(10);
+        doc.setTextColor(...brandColor);
+        doc.text(lm.travelTime, cx + 4, cy + 7.5);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8);
+        doc.setTextColor(...INK);
+        doc.text(lm.name, cx + 4, cy + 13.5, { maxWidth: cardW - 8 });
+      });
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(...brandColor);
+      doc.text("DISTRICT PROFILE", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK);
+      const locLines = doc.splitTextToSize(dossier.location_text || "", rightW) as string[];
+      doc.text(locLines, rightX, frameY + 14);
+      break;
+    }
+
+    case "facilities": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Facilities & Amenities",
+        "What surrounds you inside the master plan",
+        "05 · Section Opener",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.facilities_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Community Facilities & Lifestyle Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(...brandColor);
+      doc.text("INTEGRATED LIFESTYLE", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.8);
+      doc.setTextColor(...INK);
+      const facLines = doc.splitTextToSize(dossier.facilities_intro || "", rightW) as string[];
+      doc.text(facLines, rightX, frameY + 14);
+      drawBulletList(
+        doc,
+        [
+          "Direct site access & perimeter gates (Spread 06)",
+          `${hotelBrand} & Retail Promenade (Spread 07)`,
+          "Business Park, F&B & Entertainment Zone (Spreads 08–09)",
+          "Private Residential Clubhouse, Pools, Gym & Lounges (Spreads 10–13)",
+        ],
+        rightX,
+        frameY + 22 + facLines.length * 5,
+        rightW,
+        brandColor,
+      );
+      break;
+    }
+
+    case "access": {
+      // NOTE: Page 6 MUST show the master plan WITHOUT building numbers!
+      drawSpreadTitle(
+        doc,
+        page,
+        "Site Access & Entry Points",
+        "Unnumbered master plan next to neighboring developments & road connections",
+        "06 · Access & Mobility",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        assets.unnumberedMasterImg ?? assets.masterImg,
+        leftX,
+        frameY,
+        leftW,
+        frameH - 12,
+        brandColor,
+        "Unnumbered Master Plan (No Building Numbers)",
+        dossier.neighboring_development
+          ? `Neighboring context: ${dossier.neighboring_development}`
+          : undefined,
+      );
+
+      doc.setFillColor(...SURFACE);
+      doc.setDrawColor(...BORDER);
+      doc.roundedRect(rightX, frameY, rightW, 24, 2, 2, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(...brandColor);
+      doc.text("ENTRY POINTS", rightX + 5, frameY + 8);
+      doc.setFont("times", "bold");
+      doc.setFontSize(18);
+      doc.setTextColor(...INK);
+      doc.text(`${dossier.entry_points_count ?? 4} Dedicated Gates`, rightX + 5, frameY + 18);
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("CONNECTED ROADS & ACCESS POINTS", rightX, frameY + 34);
+      const nextY = drawBulletList(
+        doc,
+        readStringArray(dossier.access_roads),
+        rightX,
+        frameY + 41,
+        rightW,
+        brandColor,
+      );
+
+      const discY = Math.max(nextY + 4, page.h - 48);
+      doc.setFillColor(...SURFACE);
+      doc.setDrawColor(...BORDER);
+      doc.roundedRect(rightX, discY, rightW, 28, 1.5, 1.5, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(...MUTED);
+      doc.text("ACCESS & SITE DISCLAIMER", rightX + 4, discY + 6.5);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.8);
+      doc.setTextColor(...MUTED);
+      doc.text(dossier.access_disclaimer || disclaimer, rightX + 4, discY + 12, {
+        maxWidth: rightW - 8,
+      });
+      break;
+    }
+
+    case "hotel_retail": {
+      // NOTE: Explicitly names the hotel brand for each project instead of "world-famous"!
+      drawSpreadTitle(
+        doc,
+        page,
+        `Hotel & Retail · ${hotelBrand}`,
+        `${dossier.hotel_rooms ? `${dossier.hotel_rooms} keys · ` : ""}Hospitality services & curated retail outlets`,
+        "07 · Hospitality & Retail",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.hotel_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH * 0.65,
+        brandColor,
+        `${hotelBrand} · Hotel & Retail Promenade`,
+      );
+      doc.setFillColor(...brandColor);
+      doc.roundedRect(leftX, frameY + frameH * 0.65 + 5, leftW, 24, 1.5, 1.5, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(...brandMutedText);
+      doc.text("NAMED HOTEL PARTNER", leftX + 5, frameY + frameH * 0.65 + 12);
+      doc.setFont("times", "bold");
+      doc.setFontSize(13.5);
+      doc.setTextColor(...WHITE);
+      doc.text(hotelBrand, leftX + 5, frameY + frameH * 0.65 + 21, { maxWidth: leftW - 10 });
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("HOTEL SERVICES & KEYS", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.setTextColor(...INK);
+      doc.text(
+        `${hotelBrand}${dossier.hotel_rooms ? ` (${dossier.hotel_rooms} rooms & suites)` : ""} anchors the hospitality zone with dedicated services for residents:`,
+        rightX,
+        frameY + 13,
+        { maxWidth: rightW },
+      );
+      const afterServices = drawBulletList(
+        doc,
+        readStringArray(dossier.hotel_services),
+        rightX,
+        frameY + 26,
+        rightW,
+        brandColor,
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("RETAIL OUTLETS", rightX, afterServices + 5);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.setTextColor(...INK);
+      doc.text(dossier.retail_outlets || "", rightX, afterServices + 12, { maxWidth: rightW });
+      break;
+    }
+
+    case "business_dining": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Business Park & Dining",
+        "Commercial hub and waterfront food & beverage outlets",
+        "08 · Work & Dining",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.business_dining_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Business Park & Dining Promenade Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("BUSINESS PARK", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.2);
+      doc.setTextColor(...INK);
+      const bpLines = doc.splitTextToSize(dossier.business_park_text || "", rightW) as string[];
+      doc.text(bpLines, rightX, frameY + 13);
+
+      const fbY = frameY + 20 + bpLines.length * 4.8;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("FOOD & BEVERAGE OUTLETS", rightX, fbY);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.2);
+      doc.setTextColor(...INK);
+      doc.text(dossier.fb_outlets || "", rightX, fbY + 7, { maxWidth: rightW });
+      break;
+    }
+
+    case "entertainment": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Entertainment District",
+        "Curated entertainment outlets & leisure pavilion",
+        "09 · Leisure & Culture",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.entertainment_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Entertainment Area & Outlets Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("ENTERTAINMENT AREA", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.2);
+      doc.setTextColor(...INK);
+      const eaLines = doc.splitTextToSize(dossier.entertainment_area_text || "", rightW) as string[];
+      doc.text(eaLines, rightX, frameY + 13);
+
+      const outY = frameY + 20 + eaLines.length * 4.8;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("VENUES & OUTLETS", rightX, outY);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.2);
+      doc.setTextColor(...INK);
+      doc.text(dossier.entertainment_outlets || "", rightX, outY + 7, { maxWidth: rightW });
+      break;
+    }
+
+    case "clubhouse": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Residential Clubhouse",
+        "Dedicated exclusively to the apartment residences zone",
+        "10 · Apartments Clubhouse",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.clubhouse_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Residential Apartments Clubhouse Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("PRIVATE RESIDENT SANCTUARY", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK);
+      doc.text(dossier.clubhouse_text || "", rightX, frameY + 14, { maxWidth: rightW });
+      drawSpecCells(
+        doc,
+        [
+          ["Access", "Residents & Private Guests"],
+          ["Zone", "Apartments Precinct"],
+          ["Wellness", "Pools, Spa & Fitness"],
+          ["Social", "Lounges, Dining & Coworking"],
+        ],
+        rightX,
+        frameY + 62,
+        rightW,
+        2,
+      );
+      break;
+    }
+
+    case "pools_gym": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Pools & Fitness Studio",
+        "Year-round swimming pools, wellness & training facilities",
+        "11 · Clubhouse Wellness",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.pools_gym_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Swimming Pools & Gym Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("AQUATICS & FITNESS", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.4);
+      doc.setTextColor(...INK);
+      const pgLines = doc.splitTextToSize(dossier.pools_gym_text || "", rightW) as string[];
+      doc.text(pgLines, rightX, frameY + 14);
+      drawBulletList(
+        doc,
+        readStringArray(dossier.pools_gym_highlights),
+        rightX,
+        frameY + 22 + pgLines.length * 4.8,
+        rightW,
+        brandColor,
+      );
+      break;
+    }
+
+    case "lounges_coworking": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Lounges & Coworking Spaces",
+        "Private work suites, meeting rooms & quiet resident lounges",
+        "12 · Clubhouse Work & Social",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.lounges_coworking_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Resident Lounges & Coworking Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("WORK & GATHER IN CALM", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK);
+      doc.text(dossier.lounges_coworking_text || "", rightX, frameY + 14, { maxWidth: rightW });
+      drawBulletList(
+        doc,
+        [
+          "Acoustic private call booths & executive boardrooms",
+          "High-speed fiber connectivity across indoor & terrace lounges",
+          "Curated library and evening fireplace reading room",
+        ],
+        rightX,
+        frameY + 52,
+        rightW,
+        brandColor,
+      );
+      break;
+    }
+
+    case "restaurants_cafes": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Clubhouse Restaurants & Cafés",
+        "Private dining venues inside the residential clubhouses",
+        "13 · Clubhouse Culinary",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.restaurants_cafes_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Clubhouse Restaurants & Cafés Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("DINING INSIDE THE CLUBHOUSES", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK);
+      doc.text(dossier.restaurants_cafes_text || "", rightX, frameY + 14, { maxWidth: rightW });
+      break;
+    }
+
+    case "building_render": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Building Architectural Elevation",
+        "Front view of the residential apartment building",
+        "15 · Exterior Elevation",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.building_render_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Front View of Apartment Building",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("FRONT ELEVATION & FACADE", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK);
+      doc.text(dossier.building_render_caption || "", rightX, frameY + 14, { maxWidth: rightW });
+      drawSpecCells(
+        doc,
+        [
+          ["Building", `Building ${snapshot.building.code}`],
+          ["Delivery", snapshot.unit.deliveryPeriod || "Scheduled"],
+          ["Finishing", snapshot.unit.finishing || "Turnkey"],
+          ["Parking", "Underground Resident Bays"],
+        ],
+        rightX,
+        frameY + 56,
+        rightW,
+        2,
+      );
+      break;
+    }
+
+    case "interior_intro": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Interior Architecture",
+        "Calm proportions crafted for everyday living",
+        "16 · The Homes — Interior",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.interior_intro_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Interior Living Space Render",
+      );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("INTERIOR DESIGN PHILOSOPHY", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.8);
+      doc.setTextColor(...INK);
+      doc.text(dossier.interior_intro_text || "", rightX, frameY + 14, { maxWidth: rightW });
+      break;
+    }
+
+    case "interior_features": {
+      drawSpreadTitle(
+        doc,
+        page,
+        "Interior Features & Materiality",
+        "Clean lines · Natural light · Open layout · Natural wooden elements",
+        "17 · Interior Specification",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.interior_features_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH,
+        brandColor,
+        "Interior Finish & Natural Wood Materiality",
+      );
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.2);
+      doc.setTextColor(...INK);
+      const ifLines = doc.splitTextToSize(dossier.interior_features_text || "", rightW) as string[];
+      doc.text(ifLines, rightX, frameY + 6);
+      const features = readStringArray(dossier.interior_features);
+      let fy = frameY + 12 + ifLines.length * 4.8;
+      features.slice(0, 4).forEach((feat) => {
+        doc.setFillColor(...SURFACE);
+        doc.setDrawColor(...BORDER);
+        doc.roundedRect(rightX, fy, rightW, 18, 1.5, 1.5, "FD");
+        doc.setFillColor(...brandColor);
+        doc.rect(rightX, fy, 2.5, 18, "F");
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.6);
+        doc.setTextColor(...INK);
+        doc.text(feat, rightX + 6, fy + 8, { maxWidth: rightW - 10 });
+        fy += 21;
+      });
+      break;
+    }
+
+    case "branded_apartments": {
+      // NOTE: Fixed Page 22 — clean, balanced editorial spread with visual & zero duplicated text!
+      drawSpreadTitle(
+        doc,
+        page,
+        dossier.branded_apartments_title || `${hotelBrand} Branded Apartments`,
+        `Serviced residential living managed with ${hotelBrand}`,
+        "22 · Closing — Branded Residences",
+      );
+      drawImageOrArchitecturalFrame(
+        doc,
+        slotImg(dossier.branded_apartments_image_path) ?? slotImg(dossier.hotel_image_path),
+        leftX,
+        frameY,
+        leftW,
+        frameH * 0.72,
+        brandColor,
+        `${hotelBrand} · Branded Residences Showcase`,
+      );
+      doc.setFillColor(...brandColor);
+      doc.roundedRect(leftX, frameY + frameH * 0.72 + 5, leftW, 20, 1.5, 1.5, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(...brandMutedText);
+      doc.text("HOSPITALITY MANAGEMENT PARTNER", leftX + 5, frameY + frameH * 0.72 + 12);
+      doc.setFont("times", "bold");
+      doc.setFontSize(12);
+      doc.setTextColor(...WHITE);
+      doc.text(hotelBrand, leftX + 5, frameY + frameH * 0.72 + 19);
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("HOTEL-SERVICED RESIDENCE PRIVILEGES", rightX, frameY + 6);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.4);
+      doc.setTextColor(...INK);
+      const baLines = doc.splitTextToSize(dossier.branded_apartments_text || "", rightW) as string[];
+      doc.text(baLines, rightX, frameY + 14);
+      drawBulletList(
+        doc,
+        readStringArray(dossier.branded_apartments_features),
+        rightX,
+        frameY + 22 + baLines.length * 4.8,
+        rightW,
+        brandColor,
+      );
+      break;
+    }
+
+    case "about_developer": {
+      drawSpreadTitle(
+        doc,
+        page,
+        `About ${developerName}`,
+        "Company history, track record & official sales contact",
+        "23 · Closing — About the Developer",
+      );
+      if (assets.logoImg) {
+        const sized = fitRect(assets.logoImg.width, assets.logoImg.height, 42, 20);
+        doc.addImage(assets.logoImg.dataUrl, assets.logoImg.format, leftX, frameY, sized.w, sized.h);
+      }
+      const histY = assets.logoImg ? frameY + 26 : frameY + 4;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("COMPANY HISTORY & DELIVERY PHILOSOPHY", leftX, histY);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.4);
+      doc.setTextColor(...INK);
+      const histLines = doc.splitTextToSize(dossier.developer_history || "", leftW) as string[];
+      doc.text(histLines, leftX, histY + 7);
+
+      const contactY = page.h - 52;
+      doc.setFillColor(...SURFACE);
+      doc.setDrawColor(...BORDER);
+      doc.roundedRect(leftX, contactY, leftW, 34, 1.5, 1.5, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(...brandColor);
+      doc.text("SALES DESK & ADVISOR", leftX + 4, contactY + 7);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...INK);
+      doc.text(
+        `Hotline: ${hotline}  ·  ${website}`,
+        leftX + 4,
+        contactY + 14,
+        { maxWidth: leftW - 8 },
+      );
+      doc.text(
+        `Advisor: ${offer.agent_name || "Sales Representative"} (${offer.agent_contact || devEmail})`,
+        leftX + 4,
+        contactY + 21,
+        { maxWidth: leftW - 8 },
+      );
+      doc.setFontSize(7.4);
+      doc.setTextColor(...MUTED);
+      doc.text(disclaimer, leftX + 4, contactY + 28, { maxWidth: leftW - 8 });
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...brandColor);
+      doc.text("PROVEN TRACK RECORD", rightX, frameY + 4);
+      const track = Array.isArray(dossier.developer_track_record)
+        ? dossier.developer_track_record.slice(0, 4)
+        : [];
+      track.forEach((item, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cardW = (rightW - 5) / 2;
+        const cx = rightX + col * (cardW + 5);
+        const cy = frameY + 10 + row * 34;
+        doc.setFillColor(...SURFACE);
+        doc.setDrawColor(...BORDER);
+        doc.roundedRect(cx, cy, cardW, 29, 2, 2, "FD");
+        doc.setFont("times", "bold");
+        doc.setFontSize(20);
+        doc.setTextColor(...brandColor);
+        doc.text(item.metric, cx + 5, cy + 13);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.2);
+        doc.setTextColor(...INK);
+        doc.text(item.label, cx + 5, cy + 20.5, { maxWidth: cardW - 10 });
+      });
+      break;
+    }
+  }
+
+  drawGeneratedFooter(doc, page, offer, brandColor, spreadBadge);
+}
+
 function drawUnitMasterPlanPage(
   doc: jsPDF,
   page: PageFormat,
@@ -420,15 +1504,18 @@ function drawUnitMasterPlanPage(
   brandColor: RgbTuple,
 ) {
   const projectName = readText(snapshot.project, "name") || "Property Offer";
+  const currency = readText(snapshot.project, "currency") || "USD";
+  drawSpreadSpine(doc, page);
   drawSpreadTitle(
     doc,
     page,
-    "Your Unit on the Master Plan",
+    "Your Unit on the Numbered Master Plan",
     `${projectName} · Building ${snapshot.building.code} · Unit ${snapshot.unit.code}`,
+    "18 · Per-Unit Location Callout",
   );
 
-  const imageW = page.w * 0.62;
-  const imageH = page.h - 46;
+  const imageW = page.w / 2 - 22;
+  const imageH = page.h - 48;
   const imageX = 14;
   const imageY = 32;
 
@@ -447,51 +1534,54 @@ function drawUnitMasterPlanPage(
       };
     }
   } else {
-    doc.setFillColor(...SURFACE);
-    doc.setDrawColor(...BORDER);
-    doc.rect(imageX, imageY, imageW, imageH * 0.6, "FD");
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    doc.setTextColor(...MUTED);
-    doc.text("Master site plan image not attached.", imageX + imageW / 2, imageY + imageH * 0.3, {
-      align: "center",
-    });
+    drawImageOrArchitecturalFrame(
+      doc,
+      null,
+      imageX,
+      imageY,
+      imageW,
+      imageH,
+      brandColor,
+      "Numbered Master Plan (Building Pins)",
+    );
   }
 
   // Unit callout panel on the right half.
-  const panelX = page.w * 0.68;
+  const panelX = page.w / 2 + 8;
   const panelW = page.w - 14 - panelX;
-  const panelY = 40;
+  const panelY = 36;
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
-  doc.roundedRect(panelX, panelY, panelW, 86, 2, 2, "FD");
+  doc.roundedRect(panelX, panelY, panelW, 114, 2, 2, "FD");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(...brandColor);
-  doc.text("UNIT CALLOUT", panelX + 5, panelY + 8);
+  doc.text("UNIT CALLOUT", panelX + 6, panelY + 9);
   doc.setFont("times", "bold");
   doc.setFontSize(22);
   doc.setTextColor(...INK);
-  doc.text(snapshot.unit.code, panelX + 5, panelY + 19);
+  doc.text(snapshot.unit.code, panelX + 6, panelY + 20);
   drawSpecCells(
     doc,
     [
+      ["Building", `Building ${snapshot.building.code}`],
       ["Floor", snapshot.unit.floor || "—"],
       ["Door Number", snapshot.unit.unitNumber || "—"],
       ["Total Area", `${snapshot.unit.area} m²`],
       ["Bedrooms", String(snapshot.unit.bedrooms)],
       ["Finishing", snapshot.unit.finishing || "—"],
       ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
+      ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
     ],
-    panelX + 5,
-    panelY + 30,
-    panelW - 10,
+    panelX + 6,
+    panelY + 32,
+    panelW - 12,
     2,
   );
 
   if (pinPoint) {
     const anchorX = panelX;
-    const anchorY = panelY + 12;
+    const anchorY = panelY + 13;
     doc.setDrawColor(...brandColor);
     doc.setLineWidth(0.6);
     doc.line(pinPoint.x, pinPoint.y, anchorX, anchorY);
@@ -514,15 +1604,17 @@ function drawFloorPlanPage(
   brandColor: RgbTuple,
 ) {
   const buildingTypeName = readText(snapshot.buildingType, "name") || "Architectural unit layout";
+  drawSpreadSpine(doc, page);
   drawSpreadTitle(
     doc,
     page,
-    "Floor Plan",
+    "Architectural Floor Plan & Dimensions",
     `${buildingTypeName} · Unit ${snapshot.unit.code} · ${snapshot.unit.area} m²`,
+    "19 · Per-Unit Floor Plan",
   );
 
-  const imageW = page.w * 0.62;
-  const imageH = page.h - 46;
+  const imageW = page.w / 2 - 22;
+  const imageH = page.h - 48;
   if (floorImg) {
     const sized = fitRect(floorImg.width, floorImg.height, imageW, imageH);
     const drawX = 14 + (imageW - sized.w) / 2;
@@ -531,29 +1623,86 @@ function drawFloorPlanPage(
     doc.rect(drawX - 0.5, drawY - 0.5, sized.w + 1, sized.h + 1);
     doc.addImage(floorImg.dataUrl, floorImg.format, drawX, drawY, sized.w, sized.h);
   } else {
-    doc.setFillColor(...SURFACE);
-    doc.setDrawColor(...BORDER);
-    doc.rect(14, 36, imageW, imageH * 0.6, "FD");
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10);
-    doc.setTextColor(...MUTED);
-    doc.text(
-      "No floor plan drawing was attached for this building type.",
-      14 + imageW / 2,
-      36 + imageH * 0.3,
-      { align: "center" },
+    drawImageOrArchitecturalFrame(
+      doc,
+      null,
+      14,
+      32,
+      imageW,
+      imageH,
+      brandColor,
+      "Architectural Floor Plan Drawing",
     );
   }
 
-  // Spec table on the right half, from the building-type specifications.
-  const panelX = page.w * 0.68;
+  // Right half: Terrace, Dressing Room, Bathrooms + Room Dimensions + Spec table
+  const panelX = page.w / 2 + 8;
   const panelW = page.w - 14 - panelX;
-  let ty = 38;
+  let ty = 34;
+
+  const rawUnit = snapshot.unit as unknown as Record<string, unknown>;
+  const terraceVal = rawUnit["terrace_area"] ?? snapshot.buildingType?.["terrace_area"];
+  const dressingVal =
+    (typeof rawUnit["dressing_room"] === "string" && rawUnit["dressing_room"]) ||
+    readText(snapshot.buildingType, "dressing_room") ||
+    "Master dressing suite";
+  const bathroomsVal = rawUnit["bathrooms"] ?? snapshot.buildingType?.["bathrooms"];
+
+  doc.setFillColor(...SURFACE);
+  doc.setDrawColor(...BORDER);
+  doc.roundedRect(panelX, ty, panelW, 18, 1.5, 1.5, "FD");
+  const highlights: Array<[string, string]> = [
+    ["Terrace", typeof terraceVal === "number" ? `${terraceVal} m²` : "Included"],
+    ["Dressing Room", dressingVal],
+    ["Bathrooms", typeof bathroomsVal === "number" ? String(bathroomsVal) : `${Math.max(1, snapshot.unit.bedrooms)} bath`],
+  ];
+  const hColW = panelW / 3;
+  highlights.forEach(([lbl, val], i) => {
+    const hx = panelX + 3 + i * hColW;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(...MUTED);
+    doc.text(lbl, hx, ty + 6);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.2);
+    doc.setTextColor(...INK);
+    doc.text(val, hx, ty + 12.5, { maxWidth: hColW - 4 });
+  });
+  ty += 23;
+
+  // Room dimensions table
+  const rawRooms =
+    (Array.isArray(rawUnit["room_dimensions"]) ? rawUnit["room_dimensions"] : null) ??
+    (Array.isArray(snapshot.buildingType?.["room_dimensions"])
+      ? snapshot.buildingType?.["room_dimensions"]
+      : null);
+  const rooms = (Array.isArray(rawRooms) ? rawRooms : []) as RoomDimension[];
+  if (rooms.length > 0) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...brandColor);
+    doc.text("ROOM DIMENSIONS", panelX, ty);
+    ty += 4;
+    rooms.slice(0, 6).forEach((room) => {
+      doc.setFillColor(...WHITE);
+      doc.setDrawColor(...BORDER);
+      doc.rect(panelX, ty, panelW, 6.2, "FD");
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(...INK);
+      doc.text(room.room, panelX + 2.5, ty + 4.3, { maxWidth: panelW * 0.58 });
+      doc.setFont("helvetica", "bold");
+      doc.text(room.dimensions, panelX + panelW - 2.5, ty + 4.3, { align: "right" });
+      ty += 6.2;
+    });
+    ty += 6;
+  }
+
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setTextColor(...brandColor);
-  doc.text("SPECIFICATIONS", panelX, ty);
-  ty += 5;
+  doc.text("TYPICAL SPECIFICATIONS", panelX, ty);
+  ty += 4;
 
   const specs = Array.isArray(snapshot.buildingType?.["specifications"])
     ? (snapshot.buildingType["specifications"] as Array<Record<string, unknown>>)
@@ -571,46 +1720,114 @@ function drawFloorPlanPage(
     ]);
   }
 
-  const colX = [panelX, panelX + panelW * 0.4, panelX + panelW * 0.72];
+  const colX = [panelX, panelX + panelW * 0.44, panelX + panelW * 0.74];
   doc.setFillColor(...brandColor);
-  doc.rect(panelX, ty, panelW, 7, "F");
+  doc.rect(panelX, ty, panelW, 6.5, "F");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
+  doc.setFontSize(7.8);
   doc.setTextColor(...WHITE);
-  doc.text("Floor", colX[0]! + 2, ty + 4.8);
-  doc.text("Area", colX[1]! + 2, ty + 4.8);
-  doc.text("Beds", colX[2]! + 2, ty + 4.8);
-  ty += 7;
-  rows.slice(0, 12).forEach((row) => {
+  doc.text("Floor", colX[0]! + 2, ty + 4.5);
+  doc.text("Area", colX[1]! + 2, ty + 4.5);
+  doc.text("Beds", colX[2]! + 2, ty + 4.5);
+  ty += 6.5;
+  rows.slice(0, 6).forEach((row) => {
     doc.setFillColor(...WHITE);
     doc.setDrawColor(...BORDER);
-    doc.rect(panelX, ty, panelW, 7, "FD");
+    doc.rect(panelX, ty, panelW, 6.5, "FD");
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.5);
+    doc.setFontSize(8);
     doc.setTextColor(...INK);
-    doc.text(row[0], colX[0]! + 2, ty + 4.8, { maxWidth: panelW * 0.38 });
-    doc.text(row[1], colX[1]! + 2, ty + 4.8);
-    doc.text(row[2], colX[2]! + 2, ty + 4.8);
-    ty += 7;
+    doc.text(row[0], colX[0]! + 2, ty + 4.5, { maxWidth: panelW * 0.4 });
+    doc.text(row[1], colX[1]! + 2, ty + 4.5);
+    doc.text(row[2], colX[2]! + 2, ty + 4.5);
+    ty += 6.5;
   });
 
-  ty += 8;
+  ty += 7;
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
+  doc.setFontSize(8.5);
   doc.setTextColor(...brandColor);
-  doc.text("THIS UNIT", panelX, ty);
-  ty += 6;
+  doc.text("UNIT DELIVERY & FINISHING", panelX, ty);
+  ty += 5;
   drawSpecCells(
     doc,
     [
-      ["Unit", snapshot.unit.code],
+      ["Unit Code", snapshot.unit.code],
       ["Finishing", snapshot.unit.finishing || "—"],
       ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
     ],
     panelX,
     ty,
     panelW,
-    1,
+    3,
+  );
+}
+
+function drawPaymentComparisonFallbackSpread(
+  doc: jsPDF,
+  page: PageFormat,
+  snapshot: OfferSnapshotInput,
+  brandColor: RgbTuple,
+) {
+  const currency = readText(snapshot.project, "currency") || "USD";
+  drawSpreadSpine(doc, page);
+  drawSpreadTitle(
+    doc,
+    page,
+    "Payment Plan B · Standard List Comparison",
+    `Unit ${snapshot.unit.code} · Alternative full-settlement reference`,
+    "21 · Per-Offer Payment Summary",
+  );
+  const leftX = 14;
+  const leftW = page.w / 2 - 22;
+  const rightX = page.w / 2 + 8;
+  const rightW = page.w - 14 - rightX;
+
+  doc.setFillColor(...SURFACE);
+  doc.setDrawColor(...BORDER);
+  doc.roundedRect(leftX, 34, leftW, 68, 2, 2, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...brandColor);
+  doc.text("SELECTED SCHEDULE SUMMARY", leftX + 6, 44);
+  const firstPlan = snapshot.plans[0];
+  if (firstPlan) {
+    drawSpecCells(
+      doc,
+      [
+        ["Plan Name", firstPlan.plan.name],
+        ["Discount", `${firstPlan.plan.discountPercent}%`],
+        ["Unit Price", formatCurrency(firstPlan.calculation.planPrice, currency)],
+        ["Garage", formatCurrency(firstPlan.calculation.garagePrice, currency)],
+        ["Maintenance", formatCurrency(firstPlan.calculation.maintenanceAmount, currency)],
+        ["Installments", String(firstPlan.calculation.installments.length)],
+      ],
+      leftX + 6,
+      54,
+      leftW - 12,
+      2,
+    );
+  }
+
+  doc.setFillColor(...SURFACE);
+  doc.setDrawColor(...BORDER);
+  doc.roundedRect(rightX, 34, rightW, 68, 2, 2, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...brandColor);
+  doc.text("STANDARD LIST REFERENCE", rightX + 6, 44);
+  drawSpecCells(
+    doc,
+    [
+      ["Standard List Price", formatCurrency(snapshot.unit.listPrice, currency)],
+      ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
+      ["Combined List + Garage", formatCurrency(snapshot.unit.listPrice + snapshot.unit.garagePrice, currency)],
+      ["Maintenance Base", `${snapshot.unit.maintenancePercent}%`],
+    ],
+    rightX + 6,
+    54,
+    rightW - 12,
+    2,
   );
 }
 
@@ -631,11 +1848,13 @@ function drawPaymentPlanSpread(
       : label === "B"
         ? "Shorter payment schedule"
         : "Additional payment schedule";
+  const eyebrow = label === "A" ? "20 · Per-Offer Payment Plan A" : label === "B" ? "21 · Per-Offer Payment Plan B" : "Per-Offer Payment Plan";
   drawSpreadTitle(
     doc,
     page,
     `Payment Plan ${label} · ${plan.name}`,
     `${subtitle} · Unit ${snapshot.unit.code}`,
+    eyebrow,
   );
 
   let y = 32;
@@ -694,6 +1913,7 @@ function drawPaymentPlanSpread(
         page,
         `Payment Plan ${label} · ${plan.name} (continued)`,
         `Unit ${snapshot.unit.code}`,
+        eyebrow,
       );
       y = drawTableHeader(32);
     }
@@ -769,31 +1989,74 @@ export async function buildOfferPdfDocument(
     ((src: string | undefined, opts: { preserveLossless?: boolean; preserveAlpha?: boolean }) =>
       loadImageAsset(src, opts));
 
-  const currency = readText(snapshot.project, "currency") || "USD";
-  void currency;
   const brandColor = parseHexColor(readText(snapshot.project, "brand_color")) ?? DEFAULT_BRAND;
   const brandMutedText = mixWithWhite(brandColor, 0.72);
   const deliveryTint = mixWithWhite(brandColor, 0.91);
 
   const masterPath = readText(snapshot.project, "master_plan_path");
+  const unnumberedMasterPath =
+    readText(snapshot.project, "unnumbered_master_plan_path") || masterPath;
   const logoPath = readText(snapshot.project, "logo_path");
+  const projectLogoPath = readText(snapshot.project, "project_logo_path");
   const unitFloorPath = (snapshot.unit as unknown as Record<string, unknown>)["floor_plan_path"];
   const floorPath =
     readText(snapshot.buildingType, "floor_plan_path") ||
     (typeof unitFloorPath === "string" ? unitFloorPath : "");
 
+  const dossier = readDossier(snapshot.project);
+  const dossierImagePaths = [
+    ...new Set(
+      Object.values(dossier).filter(
+        (v): v is string => typeof v === "string" && v.length > 0 && (v.startsWith("/") || v.startsWith("local://") || v.startsWith("data:") || v.startsWith("http")),
+      ),
+    ),
+  ];
+
   const brochurePaths = snapshot.includedBrochurePages.map((p) => readText(p, "image_path"));
-  const [logoImg, masterImg, floorImg, ...brochureImgs] = await Promise.all([
+  const [
+    logoImg,
+    projectLogoImg,
+    masterImg,
+    unnumberedMasterImg,
+    floorImg,
+    slotImgList,
+    ...brochureImgs
+  ] = await Promise.all([
     loadImage(logoPath ? assetUrls[logoPath] : undefined, {
       preserveLossless: true,
       preserveAlpha: true,
     }),
+    loadImage(projectLogoPath ? assetUrls[projectLogoPath] : undefined, {
+      preserveLossless: true,
+      preserveAlpha: true,
+    }),
     loadImage(masterPath ? assetUrls[masterPath] : undefined, {}),
+    loadImage(unnumberedMasterPath ? assetUrls[unnumberedMasterPath] : undefined, {}),
     loadImage(floorPath ? assetUrls[floorPath] : undefined, { preserveLossless: true }),
+    Promise.all(
+      dossierImagePaths.map((p) => loadImage(assetUrls[p] ?? (p.startsWith("/") ? p : undefined), {})),
+    ),
     ...brochurePaths.map((path) => loadImage(path ? assetUrls[path] : undefined, {})),
   ]);
 
-  const pagePlan = buildOfferPagePlan(snapshot.includedBrochurePages, snapshot.plans);
+  const slotImgs: Record<string, LoadedImage | null> = {};
+  dossierImagePaths.forEach((p, idx) => {
+    slotImgs[p] = slotImgList[idx] ?? null;
+  });
+
+  const spreadAssets: SpreadAssetSet = {
+    logoImg,
+    projectLogoImg,
+    masterImg,
+    unnumberedMasterImg,
+    floorImg,
+    slotImgs,
+  };
+
+  const fullProposal = Boolean(snapshot.fullProposal);
+  const pagePlan = buildOfferPagePlan(snapshot.includedBrochurePages, snapshot.plans, {
+    fullProposal,
+  });
   const page = resolvePageFormat(brochureImgs);
   const orientation = page.w >= page.h ? "landscape" : "portrait";
 
@@ -811,13 +2074,13 @@ export async function buildOfferPdfDocument(
 
   for (const entry of pagePlan) {
     openPage();
+    const spreadLabel = fullProposal ? `Spread ${String(entry.slot).padStart(2, "0")} / 23` : undefined;
     switch (entry.kind) {
       case "brochure": {
         const img = brochureImgs[entry.pageIndex];
         if (img) {
           drawFullBleedImage(doc, img, page);
         } else {
-          // Slot had no loadable image: leave a clean branded placeholder.
           doc.setFillColor(...SURFACE);
           doc.rect(0, 0, page.w, page.h, "F");
           doc.setFont("helvetica", "normal");
@@ -829,16 +2092,29 @@ export async function buildOfferPdfDocument(
         }
         break;
       }
+      case "studio_spread":
+        drawStudioStaticSpread(
+          doc,
+          page,
+          entry.slotKey,
+          entry.slot,
+          offer,
+          snapshot,
+          spreadAssets,
+          brandColor,
+          brandMutedText,
+        );
+        break;
       case "summary_cover":
         drawSummaryCoverPage(doc, page, offer, snapshot, logoImg, brandColor, brandMutedText);
         break;
       case "unit_master_plan":
         drawUnitMasterPlanPage(doc, page, snapshot, masterImg, brandColor);
-        drawGeneratedFooter(doc, page, offer, brandColor);
+        drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
         break;
       case "floor_plan":
         drawFloorPlanPage(doc, page, snapshot, floorImg, brandColor);
-        drawGeneratedFooter(doc, page, offer, brandColor);
+        drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
         break;
       case "payment_plan": {
         const schedule = snapshot.plans[entry.planIndex];
@@ -853,10 +2129,14 @@ export async function buildOfferPdfDocument(
             brandColor,
             deliveryTint,
           );
-          drawGeneratedFooter(doc, page, offer, brandColor);
+          drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
         }
         break;
       }
+      case "payment_plan_comparison":
+        drawPaymentComparisonFallbackSpread(doc, page, snapshot, brandColor);
+        drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
+        break;
     }
   }
 
