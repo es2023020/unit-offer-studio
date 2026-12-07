@@ -6,6 +6,7 @@ import {
 import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
 import {
   deleteSupabaseStorageAsset,
+  getSupabaseClient,
   isSupabaseConfigured,
   resolveSupabaseSignedUrl,
   signInWithSupabaseAuth,
@@ -1501,6 +1502,14 @@ export function applyServerWorkspace(data: WorkspaceData): void {
 
 export async function hydrateFromSupabase(): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
+  if (workspaceSourceMode() === "server") {
+    // Server rows need a signed-in user to be worth anything: without a session
+    // every table reads as empty under row level security, and an empty
+    // workspace is worse than the browser's copy. Keep the local copy instead.
+    const client = getSupabaseClient();
+    const session = client ? await client.auth.getSession() : null;
+    if (!session?.data.session) return false;
+  }
   const remote = await fetchWorkspaceFromSupabase();
   if (!remote) return false;
   const current = readData();
