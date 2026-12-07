@@ -1947,13 +1947,29 @@ function drawUnitMasterPlanPage(
   }
 }
 
+/**
+ * A floor-plan page that breaks carries the spread's own number and says it is continued,
+ * so it does not read as a page with no spread at all.
+ */
+function floorPlanContinuationLabel(spreadLabel: string | undefined): string | undefined {
+  if (!spreadLabel) return undefined;
+  const spread = spreadLabel.replace(/\s*\/\s*\d+\s*$/, "");
+  return `${spread} · Floor plan, continued`;
+}
+
 function drawFloorPlanPage(
   doc: jsPDF,
   page: PageFormat,
   snapshot: OfferSnapshotInput,
   floorImg: LoadedImage | null,
   brandColor: RgbTuple,
-) {
+  spreadLabel?: string,
+): number {
+  // The page a break leaves behind is the spread's own first page, so it carries the plain
+  // number; only the pages after it say "continued".
+  let planContinuations = 0;
+  const breakFooterLabel = () =>
+    planContinuations === 0 ? spreadLabel : floorPlanContinuationLabel(spreadLabel);
   const buildingTypeName = readText(snapshot.buildingType, "name") || "Architectural unit layout";
   drawSpreadSpine(doc, page);
   drawSpreadTitle(
@@ -2062,8 +2078,15 @@ function drawFloorPlanPage(
       const valueLines = doc.splitTextToSize(String(room.dimensions ?? ""), valueW) as string[];
       const rowH = Math.max(6.2, Math.max(labelLines.length, valueLines.length) * 3.6 + 2.6);
       if (ty + rowH > contentBottom(page)) {
-        drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
+        drawGeneratedFooter(
+          doc,
+          page,
+          currentOfferRef.offer,
+          brandColor,
+          breakFooterLabel(),
+        );
         openOfferPage(doc, page);
+        planContinuations += 1;
         drawSpreadTitle(
           doc,
           page,
@@ -2123,8 +2146,15 @@ function drawFloorPlanPage(
   ty += 6.5;
   for (const row of rows) {
     if (ty + 6.5 > contentBottom(page)) {
-      drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
+      drawGeneratedFooter(
+        doc,
+        page,
+        currentOfferRef.offer,
+        brandColor,
+        breakFooterLabel(),
+      );
       openOfferPage(doc, page);
+      planContinuations += 1;
       drawSpreadTitle(
         doc,
         page,
@@ -2147,39 +2177,10 @@ function drawFloorPlanPage(
     ty += 6.5;
   }
 
-  ty += 7;
-  // The block is measured before it is drawn: heading, then the cell grid's own rows.
-  const deliveryBlockH = 5 + 17;
-  if (ty + deliveryBlockH > contentBottom(page)) {
-    drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
-    openOfferPage(doc, page);
-    drawSpreadTitle(
-      doc,
-      page,
-      "Architectural Floor Plan & Dimensions (continued)",
-      `Unit ${snapshot.unit.code} · Delivery`,
-      "19 · PER-UNIT FLOOR PLAN",
-    );
-    ty = 32;
-  }
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...brandColor);
-  doc.text("UNIT DELIVERY & FINISHING", panelX, ty);
-  ty += 5;
-  drawSpecCells(
-    doc,
-    [
-      ["Unit Code", snapshot.unit.code],
-      ["Finishing", snapshot.unit.finishing || ""],
-      ["Delivery", snapshot.unit.deliveryPeriod || ""],
-    ],
-    panelX,
-    ty,
-    panelW,
-    3,
-  );
-  guardWithin(page, ty + 17, "the unit delivery block");
+  // No closing block here. Finishing and delivery are already cells in the callout and the
+  // unit code is the page header, so the block only ever existed to spill onto a nearly
+  // empty page of its own and make the reader turn it.
+  return planContinuations;
 }
 
 function drawPaymentComparisonFallbackSpread(
@@ -2364,9 +2365,10 @@ export function continuationLabel(
   spreadLabel: string | undefined,
   position: number,
   total: number,
+  section = "Payment schedule",
 ): string {
   const spread = spreadLabel ? spreadLabel.replace(/\s*\/\s*\d+\s*$/, "") : "";
-  const continuation = `Payment schedule, continued ${position} of ${total}`;
+  const continuation = `${section}, continued ${position} of ${total}`;
   return spread ? `${spread} · ${continuation}` : continuation;
 }
 
@@ -2919,8 +2921,21 @@ export async function buildOfferPdfDocument(
         drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
         break;
       case "floor_plan":
-        drawFloorPlanPage(doc, page, snapshot, floorImg, brandColor);
-        drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
+        const planContinuations = drawFloorPlanPage(
+          doc,
+          page,
+          snapshot,
+          floorImg,
+          brandColor,
+          spreadLabel,
+        );
+        drawGeneratedFooter(
+          doc,
+          page,
+          offer,
+          brandColor,
+          planContinuations > 0 ? floorPlanContinuationLabel(spreadLabel) : spreadLabel,
+        );
         break;
       case "payment_plan": {
         const schedule = snapshot.plans[entry.planIndex];
