@@ -34,6 +34,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
+import { ALL_PROJECTS, isAllProjects, unitsInScope } from "@/lib/unit-scope";
 import { objectsToCsvDocument, parseSpreadsheetFile, parseSpreadsheetWorkbook } from "@/lib/csv";
 import {
   deleteRow,
@@ -186,18 +187,29 @@ function UnitsPage() {
     }
   }, [searchParams.projectId]);
 
-  const project = projects.find((item) => item.id === projectId) ?? projects[0] ?? null;
+  // "All projects" is a scope of its own, not an empty selection: it is the only
+  // place in the product where a developer can see the size of their portfolio.
+  const showingAllProjects = isAllProjects(projectId);
+  const project = showingAllProjects
+    ? null
+    : (projects.find((item) => item.id === projectId) ?? projects[0] ?? null);
   const projectUnits = useMemo(
-    () => units.filter((unit) => unit.project_id === project?.id),
-    [units, project?.id],
+    () => (showingAllProjects ? units : unitsInScope(units, project?.id ?? "")),
+    [units, project?.id, showingAllProjects],
   );
   const projectBuildings = useMemo(
-    () => buildings.filter((building) => building.project_id === project?.id),
-    [buildings, project?.id],
+    () =>
+      showingAllProjects
+        ? buildings
+        : buildings.filter((building) => building.project_id === project?.id),
+    [buildings, project?.id, showingAllProjects],
   );
   const projectBuildingTypes = useMemo(
-    () => buildingTypes.filter((item) => item.project_id === project?.id),
-    [buildingTypes, project?.id],
+    () =>
+      showingAllProjects
+        ? buildingTypes
+        : buildingTypes.filter((item) => item.project_id === project?.id),
+    [buildingTypes, project?.id, showingAllProjects],
   );
 
   const missingRequired = useMemo(
@@ -271,6 +283,17 @@ function UnitsPage() {
       setSortDir("asc");
     }
   }
+
+  // A company-wide total is only honest in one currency. When the projects in
+  // scope disagree, the number is labelled rather than silently mixed.
+  const scopeCurrencies = useMemo(() => {
+    const set = new Set<string>();
+    if (showingAllProjects) for (const item of projects) set.add(item.currency);
+    else if (project) set.add(project.currency);
+    return [...set];
+  }, [projects, project, showingAllProjects]);
+  const summaryCurrency = scopeCurrencies[0] ?? "EGP";
+  const summaryMixedCurrencies = scopeCurrencies.length > 1;
 
   const availableUnits = projectUnits.filter((u) => u.status === "available");
   const reservedCount = projectUnits.filter((u) => u.status === "reserved").length;
@@ -925,19 +948,27 @@ function UnitsPage() {
         onClearNotice={() => setNotice("")}
       />
 
-      {project ? (
+      {project || showingAllProjects ? (
         <section
           aria-label="Project unit summary"
           className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
         >
           <SummaryCell
-            detail={project.name}
+            detail={
+              showingAllProjects
+                ? `All ${projects.length} project${projects.length === 1 ? "" : "s"}`
+                : (project?.name ?? "")
+            }
             icon={<Warehouse aria-hidden="true" className="size-4" />}
             label="Total units"
             value={projectUnits.length.toLocaleString()}
           />
           <SummaryCell
-            detail={formatCurrency(availableValue, project.currency)}
+            detail={
+              summaryMixedCurrencies
+                ? `${formatCurrency(availableValue, summaryCurrency)} · mixed currencies`
+                : formatCurrency(availableValue, summaryCurrency)
+            }
             icon={<CheckCircle2 aria-hidden="true" className="size-4" />}
             label="Available"
             value={availableUnits.length.toLocaleString()}
@@ -965,12 +996,15 @@ function UnitsPage() {
             setEditingUnit(null);
             setSelectedIds([]);
           }}
-          value={project?.id ?? ""}
+          value={showingAllProjects ? ALL_PROJECTS : (project?.id ?? "")}
         >
           <SelectTrigger aria-label="Choose project" className="w-full sm:w-64">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
+            <SelectItem value={ALL_PROJECTS}>
+              All projects ({units.length.toLocaleString()} units)
+            </SelectItem>
             {projects.map((item) => (
               <SelectItem key={item.id} value={item.id}>
                 {item.name}
