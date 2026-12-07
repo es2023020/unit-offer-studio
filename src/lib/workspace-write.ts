@@ -84,9 +84,26 @@ export async function persistRow<T extends Record<string, unknown>>(table: strin
   return Array.isArray(rows) ? (rows[0] as T) : rows;
 }
 
-export async function persistRows<T extends Record<string, unknown>>(table: string, rows: T[]): Promise<T[]> {
+/**
+ * Rows are sent in batches. A real availability sheet is thousands of units, and
+ * one request carrying all of them is both slow and large enough to be refused;
+ * a batch keeps every request small enough to succeed and still reports the
+ * first failure instead of pretending the rest saved.
+ */
+const BATCH_SIZE = 200;
+
+export async function persistRows<T extends Record<string, unknown>>(
+  table: string,
+  rows: T[],
+): Promise<T[]> {
   if (!rows.length) return [];
-  return request<T[]>("/api/workspace/write", "POST", { table, rows });
+  const saved: T[] = [];
+  for (let index = 0; index < rows.length; index += BATCH_SIZE) {
+    const batch = rows.slice(index, index + BATCH_SIZE);
+    const written = await request<T[]>("/api/workspace/write", "POST", { table, rows: batch });
+    if (Array.isArray(written)) saved.push(...written);
+  }
+  return saved;
 }
 
 export async function updateRow<T extends Record<string, unknown>>(
