@@ -15,6 +15,13 @@
 -- Shape kept deliberately small: one company per account, two roles (admin,
 -- agent), no per-project permissions, no cross-company sharing.
 --
+-- Known gap: the storage policies at the end of this file are created but never
+-- exercised. supabase/tests/tenancy_isolation.sql covers table access only, so
+-- nothing here proves that a member of one company cannot read another
+-- company's files in the unit-offer-assets bucket. Treat the bucket as
+-- unverified until a test uploads an object under one company and tries to read
+-- it as the other.
+--
 -- Editing rules on offers: while an offer is held for approval its author keeps
 -- editing the client, unit, pricing and notes, so a typo never has to wait for
 -- an admin. What a non-admin cannot change, on any offer, is the approval
