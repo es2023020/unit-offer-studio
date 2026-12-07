@@ -144,8 +144,11 @@ function OffersPage() {
   const [clientName, setClientName] = useState("");
   const [clientEmail, setClientEmail] = useState("");
   const [clientPhone, setClientPhone] = useState("");
-  const [agentName, setAgentName] = useState(currentUser?.name ?? "");
-  const [agentContact, setAgentContact] = useState(currentUser?.email ?? "");
+  // The advisor is who the client calls. Prefilling it with the signed-in account
+  // put the admin's own name on a client's document as their sales contact, which
+  // is exactly what a real export printed.
+  const [agentName, setAgentName] = useState("");
+  const [agentContact, setAgentContact] = useState("");
   const [offerNote, setOfferNote] = useState("");
   const [offerDate, setOfferDate] = useState(todayIsoDate());
   const [validUntil, setValidUntil] = useState(
