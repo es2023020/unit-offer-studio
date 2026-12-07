@@ -183,6 +183,65 @@ async function deleteAccount(cfg: SupabaseConfig, userId: string): Promise<void>
   }).catch(() => undefined);
 }
 
+type Invitation = { id: string };
+
+/**
+ * Provision one account, the way a real sign-up works: write an invitation for
+ * the address and company, then create the account. The sign-up trigger consumes
+ * the invitation and writes the membership with the invitation's own company and
+ * role, so the company is never taken from a request body. Everything this
+ * creates is removed again if a later step fails.
+ */
+async function provisionAccount(
+  cfg: SupabaseConfig,
+  input: {
+    companyId: string;
+    email: string;
+    password: string;
+    name: string;
+    role: "admin" | "agent";
+    invitedBy: string | null;
+  },
+): Promise<{ userId?: string; error?: string }> {
+  const invitation = await serviceRest(cfg, "project_invites", "POST", {
+    company_id: input.companyId,
+    email: input.email,
+    role: input.role,
+    invited_by: input.invitedBy,
+    expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  });
+  const invitationRow = Array.isArray(invitation.data)
+    ? (invitation.data[0] as Invitation | undefined)
+    : undefined;
+  if (!invitation.ok || !invitationRow?.id) {
+    return { error: messageFrom(invitation.data, "The invitation could not be written.") };
+  }
+
+  const created = await createAccount(cfg, input.email, input.password, input.name);
+  if (!created.id) {
+    await serviceRest(cfg, `project_invites?id=eq.${invitationRow.id}`, "DELETE");
+    return { error: created.error ?? "That account could not be created." };
+  }
+
+  // The trigger writes the membership; if it did not, do not leave an account
+  // that cannot sign in to anything.
+  const membership = await serviceRest(
+    cfg,
+    `memberships?user_id=eq.${encodeURIComponent(created.id)}&select=company_id,role&limit=1`,
+    "GET",
+  );
+  const row = Array.isArray(membership.data)
+    ? (membership.data[0] as { company_id?: string; role?: string } | undefined)
+    : undefined;
+  if (!membership.ok || !row?.company_id) {
+    await deleteAccount(cfg, created.id);
+    await serviceRest(cfg, `project_invites?id=eq.${invitationRow.id}`, "DELETE");
+    return { error: "The account was created but no membership was written. Nothing was kept." };
+  }
+
+  return { userId: created.id };
+}
+
 /** The operator's route: a company and its first admin, once. */
 async function handleFirstAdmin(request: Request, cfg: SupabaseConfig): Promise<Response> {
   const expected = (process.env["PROVISION_SECRET"] ?? "").trim();
@@ -246,46 +305,40 @@ async function handleFirstAdmin(request: Request, cfg: SupabaseConfig): Promise<
     );
   }
 
-  const account = await createAccount(cfg, email, password, name || email.split("@")[0]!);
-  if (!account.id) {
-    return jsonResponse(
-      { error: "account_failed", message: account.error ?? "That account could not be created." },
-      400,
-    );
-  }
-
   const company = await serviceRest(cfg, "companies", "POST", { name: companyName });
   const companyRow = Array.isArray(company.data)
     ? (company.data[0] as { id?: string } | undefined)
     : undefined;
   if (!company.ok || !companyRow?.id) {
-    await deleteAccount(cfg, account.id);
-    return jsonResponse(
-      { error: "company_failed", message: messageFrom(company.data, "The company could not be created.") },
-      400,
-    );
-  }
-
-  const membership = await serviceRest(cfg, "memberships", "POST", {
-    user_id: account.id,
-    company_id: companyRow.id,
-    role: "admin",
-    email,
-    name: name || email.split("@")[0],
-  });
-  if (!membership.ok) {
-    await deleteAccount(cfg, account.id);
-    await serviceRest(cfg, `companies?id=eq.${companyRow.id}`, "DELETE");
     return jsonResponse(
       {
-        error: "membership_failed",
-        message: messageFrom(membership.data, "The admin membership could not be created."),
+        error: "company_failed",
+        message: messageFrom(company.data, "The company could not be created."),
       },
       400,
     );
   }
 
-  return jsonResponse({ company_id: companyRow.id, user_id: account.id, email, role: "admin" });
+  const account = await provisionAccount(cfg, {
+    companyId: companyRow.id,
+    email,
+    password,
+    name: name || email.split("@")[0]!,
+    role: "admin",
+    invitedBy: null,
+  });
+  if (!account.userId) {
+    await serviceRest(cfg, `companies?id=eq.${companyRow.id}`, "DELETE");
+    return jsonResponse(
+      {
+        error: "account_failed",
+        message: account.error ?? "The admin account could not be created.",
+      },
+      400,
+    );
+  }
+
+  return jsonResponse({ company_id: companyRow.id, user_id: account.userId, email, role: "admin" });
 }
 
 /** A signed-in admin creates an agent in their own company. */
@@ -307,32 +360,21 @@ async function handleCreateAgent(
   if (!EMAIL_PATTERN.test(email)) return badRequest("A real email address is needed.");
   if (password.length < 8) return badRequest("The password must be at least 8 characters.");
 
-  const account = await createAccount(cfg, email, password, name || email.split("@")[0]!);
-  if (!account.id) {
+  const account = await provisionAccount(cfg, {
+    companyId: caller.companyId,
+    email,
+    password,
+    name: name || email.split("@")[0]!,
+    role: "agent",
+    invitedBy: caller.id,
+  });
+  if (!account.userId) {
     return jsonResponse(
       { error: "account_failed", message: account.error ?? "That account could not be created." },
       400,
     );
   }
-
-  const membership = await serviceRest(cfg, "memberships", "POST", {
-    user_id: account.id,
-    company_id: caller.companyId,
-    role: "agent",
-    email,
-    name: name || email.split("@")[0],
-  });
-  if (!membership.ok) {
-    await deleteAccount(cfg, account.id);
-    return jsonResponse(
-      {
-        error: "membership_failed",
-        message: messageFrom(membership.data, "The account was created but not added to your team."),
-      },
-      400,
-    );
-  }
-  return jsonResponse({ user_id: account.id, email, role: "agent" });
+  return jsonResponse({ user_id: account.userId, email, role: "agent" });
 }
 
 /** The target must be a member of the caller's own company. */

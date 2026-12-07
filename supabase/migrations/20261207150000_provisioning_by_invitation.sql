@@ -1,12 +1,16 @@
--- Server-side provisioning creates accounts without an invitation.
+-- Provisioning goes through invitations, not through a role check.
 --
--- The sign-up trigger refuses any account that has no invitation. That is the
--- right gate for the public sign-up endpoint, but it also fired for accounts an
--- administrator provisions from the server with the service role, which is now
--- the only way an account is created. This narrows the gate: the service role
--- may create an account and the caller then writes the membership itself (from
--- the provisioning admin's own membership); everyone else still needs an
--- invitation.
+-- An earlier attempt let the sign-up trigger recognise the service role and skip
+-- the invitation. That branch could never fire: GoTrue creates the account over
+-- its own connection as supabase_auth_admin, so the request's role claim is unset
+-- and the role is never 'service_role'. A dead branch that looks like a security
+-- control is worse than no branch, so it is removed here and the refusal is
+-- restored exactly as it was for everyone.
+--
+-- Provisioning now does what a real customer's sign-up already proved works:
+-- write an invitation for the address and company, then create the account. The
+-- trigger consumes the invitation and writes the membership with the
+-- invitation's company and role, so the company still never comes from a request.
 --
 -- Safe to re-run: CREATE OR REPLACE only.
 
@@ -19,11 +23,6 @@ as $$
 declare
   invite public.project_invites;
   existing_company uuid;
-  caller_role text := coalesce(
-    current_setting('request.jwt.claim.role', true),
-    current_setting('role', true),
-    ''
-  );
 begin
   perform pg_advisory_xact_lock(74412402);
 
@@ -37,11 +36,6 @@ begin
   for update;
 
   if invite.id is null then
-    -- Provisioned from the server: no membership is granted here. The route
-    -- that created the account writes the membership in the same request.
-    if caller_role = 'service_role' then
-      return NEW;
-    end if;
     raise exception 'This email does not have an active invitation.';
   end if;
 
