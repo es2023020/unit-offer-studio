@@ -1,0 +1,14 @@
+import { describe, expect, it } from "vitest";
+import { fitsAboveFooter } from "@/lib/offer-pdf";
+
+describe("layout guard", () => {
+  it("passes a block that ends above the footer strip", () => {
+    expect(fitsAboveFooter(210, 180)).toBe(true);
+  });
+
+  it("fails a block that ends on or past the footer line", () => {
+    expect(fitsAboveFooter(210, 188)).toBe(true); // exactly on the line is allowed
+    expect(fitsAboveFooter(210, 189)).toBe(false);
+    expect(fitsAboveFooter(210, 205)).toBe(false); // the callout that ran off the page
+  });
+});

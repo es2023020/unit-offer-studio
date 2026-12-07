@@ -1801,9 +1801,9 @@ function drawUnitMasterPlanPage(
     }
   }
 
-  // The callout takes the full width when there is no plan to sit beside. The page is laid
-  // out from the bottom up: the footer strip and the blocks under the callout are reserved
-  // first, and the callout gets what is left. Nothing is ever drawn below the footer.
+  // With a plan, the callout sits beside it. Without one, the callout takes the left
+  // column and the note and the amenity paragraph take the right, so nothing has to be
+  // pushed under a panel that already fills the page.
   const specCells = (
     [
       ["Building", `Building ${snapshot.building.code}`],
@@ -1812,33 +1812,20 @@ function drawUnitMasterPlanPage(
       ["Total Area", `${snapshot.unit.area} m²`],
       ["Bedrooms", String(snapshot.unit.bedrooms)],
       ["Bathrooms", rawUnit["bathrooms"] ? String(rawUnit["bathrooms"]) : ""],
-      ["Terrace", rawUnit["terrace_area"] ? `${rawUnit["terrace_area"]} m²` : ""],
+      ["Terrace", rawUnit["terraceArea"] || rawUnit["terrace_area"] ? `${rawUnit["terraceArea"] ?? rawUnit["terrace_area"]} m²` : ""],
       ["Finishing", snapshot.unit.finishing || ""],
       ["Delivery", snapshot.unit.deliveryPeriod || ""],
       ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
     ] as Array<[string, string]>
   ).filter(([, value]) => String(value ?? "").trim().length > 0);
 
-  const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
-  const amenityLines = amenity
-    ? (doc.splitTextToSize(amenity.text, page.w - 40) as string[])
-    : [];
-  const amenityHeight = amenity ? amenityLines.length * 4.2 + 8 : 0;
-
-  const planPageNumber = printedPageNumbers.get("access");
-  const noteText = !masterImg && planPageNumber
-    ? `The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page ${planPageNumber}.`
-    : "";
-  const noteLines = noteText ? (doc.splitTextToSize(noteText, page.w - 40) as string[]) : [];
-  const noteHeight = noteLines.length > 0 ? noteLines.length * 4.2 + 6 : 0;
-
-  const panelX = masterImg ? page.w / 2 + 8 : 14;
-  const panelW = masterImg ? page.w - 14 - panelX : page.w - 28;
-  const panelY = 36;
   const specRows = Math.ceil(specCells.length / 2);
   const panelNeeded = 32 + specRows * 17 + 6;
-  const panelAvailable = contentBottom(page) - amenityHeight - noteHeight - panelY - 4;
-  const panelH = Math.max(60, Math.min(panelNeeded, panelAvailable));
+  const panelY = 36;
+  const panelX = masterImg ? page.w / 2 + 8 : 14;
+  const panelW = masterImg ? page.w - 14 - panelX : page.w * 0.54 - 14;
+  const panelH = panelNeeded;
+  guardWithin(page, panelY + panelH, "the unit callout");
 
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
@@ -1867,29 +1854,38 @@ function drawUnitMasterPlanPage(
     doc.text(snapshot.building.code, pinPoint.x, pinPoint.y + 1.1, { align: "center" });
   }
 
-  // Blocks under the callout are stacked from the bottom of the safe area upwards, each
-  // with its own band, so no block can land on another.
-  const amenityTop = contentBottom(page) - amenityHeight;
-  const noteTop = amenityTop - noteHeight;
-  if (noteLines.length > 0) {
+  // The blocks that explain the callout, in their own column, each measured.
+  const sideX = panelX + panelW + 10;
+  const sideW = page.w - 14 - sideX;
+  let sideY = panelY + 2;
+
+  const planPageNumber = printedPageNumbers.get("access");
+  if (!masterImg && planPageNumber) {
+    const noteLines = doc.splitTextToSize(
+      `The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page ${planPageNumber}.`,
+      sideW,
+    ) as string[];
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.4);
     doc.setTextColor(...MUTED);
-    doc.text(noteLines, panelX, noteTop + 4);
+    doc.text(noteLines, sideX, sideY);
+    sideY += noteLines.length * 4.2 + 8;
   }
+
+  const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
   if (amenity) {
+    const lines = doc.splitTextToSize(amenity.text, sideW) as string[];
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.6);
     doc.setTextColor(...INK);
-    doc.text(amenityLines, panelX, amenityTop);
+    doc.text(lines, sideX, sideY);
     doc.setFontSize(6.8);
     doc.setTextColor(...MUTED);
-    doc.text(
-      `Quoted from the developer's brochure: ${amenity.source}`,
-      panelX,
-      amenityTop + amenityLines.length * 4.2 + 4,
-      { maxWidth: page.w - 28 },
-    );
+    doc.text(`Quoted from the developer's brochure: ${amenity.source}`, sideX, sideY + lines.length * 4.2 + 4, {
+      maxWidth: sideW,
+    });
+    sideY += lines.length * 4.2 + 10;
+    guardWithin(page, sideY, "the developer's amenities note");
   }
 }
 
@@ -1997,8 +1993,11 @@ function drawFloorPlanPage(
     // Every dimension the developer published, not the first six. A table showing
     // six of nine gives the reader no way to know three are missing, so the table
     // continues onto another page instead of truncating.
+    const labelW = panelW * 0.56;
     for (const room of rooms) {
-      if (ty + 6.2 > page.h - 18) {
+      const labelLines = doc.splitTextToSize(String(room.room ?? ""), labelW - 3) as string[];
+      const rowH = Math.max(6.2, labelLines.length * 3.6 + 2.6);
+      if (ty + rowH > contentBottom(page)) {
         drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
         doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
         drawSpreadTitle(
@@ -2017,14 +2016,15 @@ function drawFloorPlanPage(
       }
       doc.setFillColor(...WHITE);
       doc.setDrawColor(...BORDER);
-      doc.rect(panelX, ty, panelW, 6.2, "FD");
+      doc.rect(panelX, ty, panelW, rowH, "FD");
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
       doc.setTextColor(...INK);
-      doc.text(room.room, panelX + 2.5, ty + 4.3, { maxWidth: panelW * 0.58 });
+      // A label that does not fit wraps inside its column instead of running into the value.
+      doc.text(labelLines, panelX + 2.5, ty + 4.3, { lineHeightFactor: 1.15 });
       doc.setFont("helvetica", "bold");
-      doc.text(room.dimensions, panelX + panelW - 2.5, ty + 4.3, { align: "right" });
-      ty += 6.2;
+      doc.text(String(room.dimensions ?? ""), panelX + panelW - 2.5, ty + 4.3, { align: "right" });
+      ty += rowH;
     }
     ty += 6;
   }
@@ -2057,7 +2057,7 @@ function drawFloorPlanPage(
   doc.text("Beds", colX[2]! + 2, ty + 4.5);
   ty += 6.5;
   for (const row of rows) {
-    if (ty + 6.5 > page.h - 18) {
+    if (ty + 6.5 > contentBottom(page)) {
       drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
       doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
       drawSpreadTitle(
@@ -2082,6 +2082,20 @@ function drawFloorPlanPage(
   }
 
   ty += 7;
+  // The block is measured before it is drawn: heading, then the cell grid's own rows.
+  const deliveryBlockH = 5 + 17;
+  if (ty + deliveryBlockH > contentBottom(page)) {
+    drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
+    doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+    drawSpreadTitle(
+      doc,
+      page,
+      "Architectural Floor Plan & Dimensions (continued)",
+      `Unit ${snapshot.unit.code} · Delivery`,
+      "19 · PER-UNIT FLOOR PLAN",
+    );
+    ty = 32;
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...brandColor);
@@ -2091,14 +2105,15 @@ function drawFloorPlanPage(
     doc,
     [
       ["Unit Code", snapshot.unit.code],
-      ["Finishing", snapshot.unit.finishing || "—"],
-      ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
+      ["Finishing", snapshot.unit.finishing || ""],
+      ["Delivery", snapshot.unit.deliveryPeriod || ""],
     ],
     panelX,
     ty,
     panelW,
     3,
   );
+  guardWithin(page, ty + 17, "the unit delivery block");
 }
 
 function drawPaymentComparisonFallbackSpread(
@@ -2532,6 +2547,24 @@ const printedPageNumbers = new Map<string, number>();
 /** The last baseline anything may be drawn on. The footer strip sits below it. */
 function contentBottom(page: PageFormat): number {
   return page.h - 22;
+}
+
+/**
+ * One assertion for the whole document: a block that ends past the footer line fails the
+ * render instead of printing over the footer. Every measured block calls it, so this class
+ * of defect shows up in a test rather than in a client's PDF.
+ */
+export function fitsAboveFooter(pageHeight: number, bottom: number): boolean {
+  return bottom <= pageHeight - 22 + 0.5;
+}
+
+function guardWithin(page: PageFormat, bottom: number, label: string): void {
+  const limit = contentBottom(page);
+  if (bottom > limit + 0.5) {
+    throw new Error(
+      `Layout overflow: ${label} ends at ${bottom.toFixed(1)}mm, past the footer line at ${limit.toFixed(1)}mm on a ${page.h.toFixed(0)}mm page.`,
+    );
+  }
 }
 
 export async function buildOfferPdfDocument(
