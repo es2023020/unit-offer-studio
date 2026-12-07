@@ -59,9 +59,25 @@ export async function accessToken(): Promise<string | null> {
   return data.session?.access_token ?? null;
 }
 
-/** True when a real signed-in session exists, which is when writes must persist. */
+// A verified session is good for a minute: every write asks, and a network round trip per
+// keystroke-sized action would be slower than the thing it protects.
+let verified: { token: string; until: number } | null = null;
+
+/**
+ * True when Supabase itself confirms this session, which is when writes must persist.
+ * Reading the local session only proves the browser once held one; a revoked or expired
+ * token would still look signed in, so the answer comes from the server.
+ */
 export async function hasServerSession(): Promise<boolean> {
-  return (await accessToken()) !== null;
+  const client = getSupabaseClient();
+  if (!client) return false;
+  const token = await accessToken();
+  if (!token) return false;
+  if (verified && verified.token === token && verified.until > Date.now()) return true;
+  const { data, error } = await client.auth.getUser();
+  const ok = !error && Boolean(data.user?.id);
+  verified = ok ? { token, until: Date.now() + 60_000 } : null;
+  return ok;
 }
 
 async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown): Promise<T> {
