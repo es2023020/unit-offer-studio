@@ -436,7 +436,7 @@ export function describeEmptyProposalExport(snapshot: OfferSnapshotInput): strin
   const hasBrochureImage = pagePlan.some(
     (entry) =>
       entry.kind === "brochure" &&
-      Boolean(readText(snapshot.includedBrochurePages[entry.pageIndex], "image_path")),
+      Boolean(readText(snapshot.includedBrochurePages[entry.pageIndex] ?? null, "image_path")),
   );
 
   const dossier = readDossier(snapshot.project);

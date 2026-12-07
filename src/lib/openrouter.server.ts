@@ -170,6 +170,8 @@ function systemPromptFor(task: OpenRouterTask, language: string): string {
       return [
         `You are a senior real-estate sales advisor writing an executive proposal cover note in ${language}.`,
         "Use ONLY the exact unit, project, and payment figures provided in the JSON context. Do not invent discounts, amenities, or dates not present in the context.",
+        "Sign off with the advisor's real name and contact details from agentName and agentContact in the JSON context. Never leave a placeholder such as [Your Name], and never invent a different name.",
+        "Write every area with the square-metre symbol, for example 84 m², never 'sqm' or 'square meters'.",
         "Keep it crisp, warm, and professional (2 short paragraphs, under 120 words, plain text with no markdown formatting).",
       ].join("\n");
     case "draft_client_message":

@@ -154,8 +154,7 @@ function OffersPage() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [aiNoteError, setAiNoteError] = useState("");
-  const [rejectingApprovalId, setRejectingApprovalId] = useState<string | null>(null);
-  const [rejectReason, setRejectReason] = useState("");
+  const [exportBlocked, setExportBlocked] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -510,10 +509,26 @@ function OffersPage() {
     await router.invalidate();
   }
 
+  async function decideApproval(
+    offerId: string,
+    decision: "approved" | "rejected",
+    reason?: string,
+  ) {
+    const updated = reviewOfferApproval(offerId, decision, reason);
+    if (preview?.id === updated.id) setPreview(updated);
+    setNotice(
+      decision === "approved"
+        ? `Offer for ${updated.client_name} approved.`
+        : `Offer for ${updated.client_name} rejected.`,
+    );
+    void router.invalidate();
+  }
+
   async function handleDownloadPdf() {
     if (!preview || !previewSnapshot) return;
     setError("");
     setNotice("");
+    setExportBlocked(false);
     setPdfBusy(true);
     try {
       const filename = await downloadOfferPdf(
@@ -523,7 +538,9 @@ function OffersPage() {
       );
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not generate the PDF offer.");
+      const message = cause instanceof Error ? cause.message : "Could not generate the PDF offer.";
+      setError(message);
+      setExportBlocked(message.startsWith(EXPORT_BLOCK_PREFIX));
     } finally {
       setPdfBusy(false);
     }
@@ -532,6 +549,7 @@ function OffersPage() {
   async function handleQuickOfferPdf(offerRecord: OfferRecord) {
     setError("");
     setNotice("");
+    setExportBlocked(false);
     setOfferPdfBusyId(offerRecord.id);
     try {
       const paths = collectAssetPaths(offerRecord.snapshot);
@@ -548,7 +566,9 @@ function OffersPage() {
       );
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not generate the PDF offer.");
+      const message = cause instanceof Error ? cause.message : "Could not generate the PDF offer.";
+      setError(message);
+      setExportBlocked(message.startsWith(EXPORT_BLOCK_PREFIX));
     } finally {
       setOfferPdfBusyId(null);
     }
@@ -574,6 +594,8 @@ function OffersPage() {
           location: project.location,
           currency: project.currency,
           clientName: clientName.trim() || "Valued Client",
+          agentName: agentName.trim() || "Senior Real-Estate Sales Advisor",
+          agentContact: agentContact.trim(),
           unitCode: selectedUnit.code,
           area: selectedUnit.area,
           bedrooms: selectedUnit.bedrooms,
@@ -674,11 +696,21 @@ function OffersPage() {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               className="rounded-lg whitespace-nowrap"
-              disabled={pdfBusy}
+              disabled={pdfBusy || preview.approval_status === "pending_approval"}
               onClick={() => void handleDownloadPdf()}
+              title={
+                preview.approval_status === "pending_approval"
+                  ? "Locked until a manager approves the discount."
+                  : undefined
+              }
               type="button"
             >
-              <Download aria-hidden="true" /> {pdfBusy ? "Generating PDF…" : "Download PDF"}
+              <Download aria-hidden="true" />{" "}
+              {pdfBusy
+                ? "Generating PDF…"
+                : preview.approval_status === "pending_approval"
+                  ? "PDF locked until approved"
+                  : "Download PDF"}
             </Button>
             <Button
               className="rounded-lg whitespace-nowrap"
@@ -699,6 +731,19 @@ function OffersPage() {
         onClearNotice={() => setNotice("")}
       />
 
+      {exportBlocked && project ? (
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
+          <p className="text-xs text-muted-foreground">
+            The brochure pages and the 23-page spread images for {project.name} live in Projects.
+          </p>
+          <Button asChild className="h-8 text-xs whitespace-nowrap" size="sm" variant="outline">
+            <Link search={{ projectId: project.id }} to="/app/projects">
+              Open {project.name} in Projects
+            </Link>
+          </Button>
+        </div>
+      ) : null}
+
       {previewSnapshot && preview ? (
         <OfferDocument
           aiLanguage={aiLanguage}
@@ -708,12 +753,9 @@ function OffersPage() {
           isAdmin={isAdmin}
           offer={preview}
           onAiLanguageChange={setAiLanguage}
-          onApproveDecision={(decision) => {
-            const updated = reviewOfferApproval(preview.id, decision);
-            setPreview(updated);
-            setNotice(`Offer ${decision}.`);
-            void router.invalidate();
-          }}
+          onApproveDecision={(decision, reason) =>
+            void decideApproval(preview.id, decision, reason)
+          }
           onClose={() => {
             setPreview(null);
             setAiMessagePreview("");
@@ -1082,76 +1124,12 @@ function OffersPage() {
                         {offer.approval_reason || "Discount above the standard policy"}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Button
-                        onClick={() => {
-                          setRejectingApprovalId(offer.id);
-                          setRejectReason("");
-                        }}
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                      >
-                        Reject
-                      </Button>
-                      <Button
-                        onClick={() => {
-                          const updated = reviewOfferApproval(offer.id, "approved");
-                          if (preview?.id === updated.id) setPreview(updated);
-                          setNotice(`Offer for ${updated.client_name} approved.`);
-                          setRejectingApprovalId(null);
-                          void router.invalidate();
-                        }}
-                        size="sm"
-                        type="button"
-                      >
-                        Approve
-                      </Button>
-                    </div>
-                    {rejectingApprovalId === offer.id ? (
-                      <div className="basis-full rounded-lg border border-border/70 bg-background/70 p-3">
-                        <Label className="text-xs" htmlFor={`reject-reason-${offer.id}`}>
-                          Why is this being rejected? The agent sees this.
-                        </Label>
-                        <Textarea
-                          className="mt-1.5 min-h-16 text-sm"
-                          id={`reject-reason-${offer.id}`}
-                          onChange={(event) => setRejectReason(event.target.value)}
-                          placeholder="e.g. 8% is too far above the standard 3% discount cap"
-                          value={rejectReason}
-                        />
-                        <div className="mt-2 flex items-center justify-end gap-2">
-                          <Button
-                            onClick={() => setRejectingApprovalId(null)}
-                            size="sm"
-                            type="button"
-                            variant="ghost"
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            disabled={!rejectReason.trim()}
-                            onClick={() => {
-                              const updated = reviewOfferApproval(
-                                offer.id,
-                                "rejected",
-                                rejectReason.trim(),
-                              );
-                              if (preview?.id === updated.id) setPreview(updated);
-                              setNotice(`Offer for ${updated.client_name} rejected.`);
-                              setRejectingApprovalId(null);
-                              setRejectReason("");
-                              void router.invalidate();
-                            }}
-                            size="sm"
-                            type="button"
-                            variant="destructive"
-                          >
-                            Confirm rejection
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
+                    <ApprovalDecisionControls
+                      offer={offer}
+                      onDecision={(decision, reason) =>
+                        void decideApproval(offer.id, decision, reason)
+                      }
+                    />
                   </div>
                 ))}
               </div>
@@ -1189,7 +1167,7 @@ function OffersPage() {
                 {filteredOffers.map((offer) => {
                   const currency = readText(offer.snapshot.project, "currency") || "USD";
                   const confirming = confirmDeleteId === offer.id;
-                  const status: OfferStatus = offer.status ?? "sent";
+                  const held = offerIsHeldForApproval(offer);
                   return (
                     <div
                       className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-3 last:pb-0"
@@ -1200,9 +1178,9 @@ function OffersPage() {
                           <p className="truncate font-medium">{offer.client_name}</p>
                           <span className="inline-flex shrink-0 items-center gap-1.5 text-xs capitalize text-muted-foreground">
                             <span
-                              className={`size-1.5 rounded-full ${offerStatusDotClass(status)}`}
+                              className={`size-1.5 rounded-full ${offerStatusDotClassFor(offer)}`}
                             />
-                            {status}
+                            {offerStatusLabel(offer)}
                           </span>
                         </div>
                         <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
@@ -1225,16 +1203,21 @@ function OffersPage() {
                           Open
                         </Button>
                         <Button
-                          aria-label={`Download PDF for ${offer.client_name}`}
+                          aria-label={
+                            held
+                              ? `PDF locked for ${offer.client_name} until the discount is approved`
+                              : `Download PDF for ${offer.client_name}`
+                          }
                           className="h-8 rounded-md px-2.5 text-xs whitespace-nowrap"
-                          disabled={offerPdfBusyId === offer.id}
+                          disabled={offerPdfBusyId === offer.id || held}
                           onClick={() => void handleQuickOfferPdf(offer)}
                           size="sm"
+                          title={held ? "Locked until a manager approves the discount." : undefined}
                           type="button"
                           variant="outline"
                         >
                           <Download aria-hidden="true" className="size-3.5" />
-                          {offerPdfBusyId === offer.id ? "…" : "PDF"}
+                          {offerPdfBusyId === offer.id ? "…" : held ? "Locked" : "PDF"}
                         </Button>
                         {isAdmin ? (
                           confirming ? (
@@ -1323,7 +1306,7 @@ function OfferDocument({
   aiMessageBusy: boolean;
   aiMessagePreview: string;
   onAiLanguageChange: (language: string) => void;
-  onApproveDecision: (decision: "approved" | "rejected") => void;
+  onApproveDecision: (decision: "approved" | "rejected", reason?: string) => void;
   onClose: () => void;
   onCopyAiMessage: () => void;
   onDownloadPdf: () => void;
@@ -1347,6 +1330,7 @@ function OfferDocument({
     readText(snapshot.project, "unnumbered_master_plan_path") || masterPath;
   const floorPath = readText(snapshot.buildingType, "floor_plan_path");
   const currentStatus: OfferStatus = offer.status ?? "sent";
+  const heldForApproval = offer.approval_status === "pending_approval";
   const dossierRaw = snapshot.project["proposal_dossier"];
   const dossier = (dossierRaw && typeof dossierRaw === "object"
     ? dossierRaw
@@ -1410,23 +1394,33 @@ function OfferDocument({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select
-            onValueChange={(value) => onStatusChange(value as OfferStatus)}
-            value={currentStatus}
-          >
-            <SelectTrigger aria-label="Offer status" className="h-8 w-32 text-xs capitalize">
-              <span className="flex items-center gap-2">
-                <span className={`size-2 rounded-full ${offerStatusDotClass(currentStatus)}`} />
-                <SelectValue />
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="draft">Draft</SelectItem>
-              <SelectItem value="sent">Sent</SelectItem>
-              <SelectItem value="accepted">Accepted</SelectItem>
-              <SelectItem value="expired">Expired</SelectItem>
-            </SelectContent>
-          </Select>
+          {heldForApproval ? (
+            <span
+              className="inline-flex h-8 items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 text-xs font-medium text-amber-900"
+              title="Held for discount approval. This offer cannot be marked sent until a manager approves it."
+            >
+              <span aria-hidden="true" className="size-2 rounded-full bg-amber-500" />
+              Pending approval
+            </span>
+          ) : (
+            <Select
+              onValueChange={(value) => onStatusChange(value as OfferStatus)}
+              value={currentStatus}
+            >
+              <SelectTrigger aria-label="Offer status" className="h-8 w-32 text-xs capitalize">
+                <span className="flex items-center gap-2">
+                  <span className={`size-2 rounded-full ${offerStatusDotClass(currentStatus)}`} />
+                  <SelectValue />
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="draft">Draft</SelectItem>
+                <SelectItem value="sent">Sent</SelectItem>
+                <SelectItem value="accepted">Accepted</SelectItem>
+                <SelectItem value="expired">Expired</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
           <Button
             className="whitespace-nowrap"
             onClick={onRevise}
@@ -1456,8 +1450,19 @@ function OfferDocument({
           >
             <Copy aria-hidden="true" className="size-3.5" /> Copy summary
           </Button>
-          <Button disabled={pdfBusy} onClick={onDownloadPdf} size="sm" type="button">
-            <Download aria-hidden="true" /> {pdfBusy ? "Generating PDF…" : "Download PDF"}
+          <Button
+            disabled={pdfBusy || heldForApproval}
+            onClick={onDownloadPdf}
+            size="sm"
+            title={heldForApproval ? "Locked until a manager approves the discount." : undefined}
+            type="button"
+          >
+            <Download aria-hidden="true" />{" "}
+            {pdfBusy
+              ? "Generating PDF…"
+              : heldForApproval
+                ? "PDF locked until approved"
+                : "Download PDF"}
           </Button>
           <Button onClick={() => window.print()} size="sm" type="button" variant="outline">
             <Printer aria-hidden="true" /> Print
@@ -1474,25 +1479,7 @@ function OfferDocument({
             </p>
           </div>
           {isAdmin ? (
-            <div className="flex items-center gap-2">
-              <Button
-                className="h-8 text-xs"
-                onClick={() => onApproveDecision("rejected")}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                Reject
-              </Button>
-              <Button
-                className="h-8 text-xs"
-                onClick={() => onApproveDecision("approved")}
-                size="sm"
-                type="button"
-              >
-                Approve discount
-              </Button>
-            </div>
+            <ApprovalDecisionControls offer={offer} onDecision={onApproveDecision} />
           ) : null}
         </div>
       ) : null}
@@ -2375,6 +2362,95 @@ function UnitDatum({ label, value }: { label: string; value: string }) {
     <div>
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 font-medium tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+const EXPORT_BLOCK_PREFIX = "Cannot export this offer yet";
+
+function offerIsHeldForApproval(offer: OfferRecord): boolean {
+  return offer.approval_status === "pending_approval";
+}
+
+function offerStatusLabel(offer: OfferRecord): string {
+  if (offerIsHeldForApproval(offer)) return "Pending approval";
+  return offer.status ?? "sent";
+}
+
+function offerStatusDotClassFor(offer: OfferRecord): string {
+  if (offerIsHeldForApproval(offer)) return "bg-amber-500";
+  return offerStatusDotClass(offer.status ?? "sent");
+}
+
+/**
+ * One control for both places a manager can decide on a discount exception: the
+ * Approvals waiting queue and the offer preview. They previously drifted, and
+ * the preview rejected without asking why.
+ */
+function ApprovalDecisionControls({
+  offer,
+  onDecision,
+}: {
+  offer: OfferRecord;
+  onDecision: (decision: "approved" | "rejected", reason?: string) => void;
+}) {
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
+  if (!offerIsHeldForApproval(offer)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        className="h-8 text-xs"
+        onClick={() => {
+          setRejecting(true);
+          setReason("");
+        }}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        Reject
+      </Button>
+      <Button
+        className="h-8 text-xs"
+        onClick={() => onDecision("approved")}
+        size="sm"
+        type="button"
+      >
+        Approve discount
+      </Button>
+      {rejecting ? (
+        <div className="basis-full rounded-lg border border-border/70 bg-background/70 p-3">
+          <Label className="text-xs" htmlFor={`reject-reason-${offer.id}`}>
+            Why is this being rejected? The agent sees this.
+          </Label>
+          <Textarea
+            className="mt-1.5 min-h-16 text-sm"
+            id={`reject-reason-${offer.id}`}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="e.g. 8% is too far above the standard 3% discount cap"
+            value={reason}
+          />
+          <div className="mt-2 flex items-center justify-end gap-2">
+            <Button onClick={() => setRejecting(false)} size="sm" type="button" variant="ghost">
+              Cancel
+            </Button>
+            <Button
+              disabled={!reason.trim()}
+              onClick={() => {
+                onDecision("rejected", reason.trim());
+                setRejecting(false);
+                setReason("");
+              }}
+              size="sm"
+              type="button"
+              variant="destructive"
+            >
+              Confirm rejection
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
