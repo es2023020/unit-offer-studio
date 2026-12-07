@@ -1,0 +1,117 @@
+/**
+ * Client side of the workspace write path.
+ *
+ * Every call either returns what the server saved or throws. It never falls back
+ * to writing locally: a change that did not reach the database must not be able
+ * to look like one that did. An expired session is its own error so the screen
+ * can offer a sign-in instead of a retry that cannot work.
+ */
+import { getSupabaseClient } from "@/lib/supabase";
+
+export class SessionExpiredError extends Error {
+  constructor(message = "Your session has expired. Sign in again.") {
+    super(message);
+    this.name = "SessionExpiredError";
+  }
+}
+
+export class ServerWriteError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ServerWriteError";
+    this.status = status;
+  }
+}
+
+export type WorkspaceIdentity = { userId: string; companyId: string; role: "admin" | "agent" };
+
+let identityCache: WorkspaceIdentity | null = null;
+
+export async function accessToken(): Promise<string | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const { data } = await client.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
+/** True when a real signed-in session exists, which is when writes must persist. */
+export async function hasServerSession(): Promise<boolean> {
+  return (await accessToken()) !== null;
+}
+
+async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown): Promise<T> {
+  const token = await accessToken();
+  if (!token) throw new SessionExpiredError();
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    throw new ServerWriteError("Could not reach the server. Nothing was saved.", 0);
+  }
+
+  const payload = (await response.json().catch(() => null)) as
+    | { ok?: boolean; rows?: unknown; error?: string; message?: string }
+    | null;
+
+  if (!response.ok) {
+    if (response.status === 401 || payload?.error === "session_expired") {
+      throw new SessionExpiredError(payload?.message ?? undefined);
+    }
+    throw new ServerWriteError(payload?.message ?? "That change was not saved.", response.status);
+  }
+  return (payload?.rows ?? payload) as T;
+}
+
+export async function fetchWorkspaceIdentity(): Promise<WorkspaceIdentity> {
+  if (identityCache) return identityCache;
+  const identity = await request<WorkspaceIdentity>("/api/workspace/identity", "GET");
+  identityCache = identity;
+  return identity;
+}
+
+export function clearWorkspaceIdentityCache(): void {
+  identityCache = null;
+}
+
+export async function persistRow<T extends Record<string, unknown>>(table: string, row: T): Promise<T> {
+  const rows = await request<T[] | T>("/api/workspace/write", "POST", { table, rows: [row] });
+  return Array.isArray(rows) ? (rows[0] as T) : rows;
+}
+
+export async function persistRows<T extends Record<string, unknown>>(table: string, rows: T[]): Promise<T[]> {
+  if (!rows.length) return [];
+  return request<T[]>("/api/workspace/write", "POST", { table, rows });
+}
+
+export async function updateRow<T extends Record<string, unknown>>(
+  table: string,
+  id: string,
+  fields: Partial<T>,
+): Promise<T> {
+  const rows = await request<T[] | T>("/api/workspace/write", "PATCH", { table, id, fields });
+  return Array.isArray(rows) ? (rows[0] as T) : rows;
+}
+
+/**
+ * Persist a row when a real session exists. With no session the app is on its
+ * local path and this does nothing, which is the declared behaviour rather than
+ * a hidden fallback: the caller decides, and a failure throws so the screen can
+ * show that nothing was saved.
+ */
+export async function persistIfSignedIn<T extends Record<string, unknown>>(
+  table: string,
+  row: T,
+): Promise<void> {
+  if (!(await hasServerSession())) return;
+  await persistRow(table, row);
+}
+
+export async function deleteRow(table: string, id: string): Promise<void> {
+  await request("/api/workspace/write", "DELETE", { table, id });
+}

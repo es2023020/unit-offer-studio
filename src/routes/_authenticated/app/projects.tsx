@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { persistIfSignedIn } from "@/lib/workspace-write";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -293,6 +294,7 @@ function ProjectsPage() {
         disclaimer: String(form.get("disclaimer") ?? ""),
         brand_color: String(form.get("brand_color") ?? "#1A3C34"),
       });
+      await persistIfSignedIn("projects", created as unknown as Record<string, unknown>);
       setSelectedId(created.id);
       setFormOpen(false);
       setNotice("Project created.");

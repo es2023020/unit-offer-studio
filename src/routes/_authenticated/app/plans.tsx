@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { persistIfSignedIn } from "@/lib/workspace-write";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -299,10 +300,14 @@ function PlansPage() {
         updatePaymentPlan(editingPlanId, payload);
         setNotice(`Updated payment plan “${payload.name}”.`);
       } else {
-        createPaymentPlan({
+        const createdPlan = createPaymentPlan({
           project_id: project.id,
           ...payload,
         });
+        await persistIfSignedIn(
+          "payment_plans",
+          createdPlan as unknown as Record<string, unknown>,
+        );
         setNotice(`Saved payment plan “${payload.name}”.`);
       }
       setFormOpen(false);

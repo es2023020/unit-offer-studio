@@ -4,6 +4,8 @@ import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { readBackendStatus } from "./lib/backend-status.server";
 import { handleOpenRouterRequest } from "./lib/openrouter.server";
+import { handleOffersWrite } from "./lib/offers-write.server";
+import { handleWorkspaceWrite } from "./lib/workspace-write.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -55,6 +57,12 @@ export default {
       const url = new URL(request.url);
       if (url.pathname.startsWith("/api/openrouter/")) {
         return await handleOpenRouterRequest(request);
+      }
+      if (url.pathname.startsWith("/api/workspace/")) {
+        return await handleWorkspaceWrite(request);
+      }
+      if (url.pathname === "/api/offers" || url.pathname === "/api/offers/approve") {
+        return await handleOffersWrite(request);
       }
       if (url.pathname === "/api/backend-status") {
         const status = await readBackendStatus();
