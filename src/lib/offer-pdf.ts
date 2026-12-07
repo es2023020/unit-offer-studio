@@ -600,7 +600,7 @@ function drawSummaryCoverPage(
       ["Unit Code", snapshot.unit.code],
       ["Floor / Door", `${snapshot.unit.floor || "—"} / ${snapshot.unit.unitNumber || "—"}`],
       ["Area / Layout", `${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bd`],
-      ["Finishing", snapshot.unit.finishing || "Per specification"],
+      ["Finishing", snapshot.unit.finishing || "—"],
       ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
       ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
     ],
@@ -1366,7 +1366,7 @@ function drawStudioStaticSpread(
         [
           ["Building", `Building ${snapshot.building.code}`],
           ["Delivery", snapshot.unit.deliveryPeriod || "Scheduled"],
-          ["Finishing", snapshot.unit.finishing || "Turnkey"],
+          ["Finishing", snapshot.unit.finishing || "—"],
           ["Parking", "Underground Resident Bays"],
         ],
         rightX,
@@ -1753,7 +1753,9 @@ function drawFloorPlanPage(
   const highlights: Array<[string, string]> = [
     ["Terrace", typeof terraceVal === "number" ? `${terraceVal} m²` : describeFeature(terraceVal)],
     ["Dressing Room", dressingVal],
-    ["Bathrooms", typeof bathroomsVal === "number" ? String(bathroomsVal) : `${Math.max(1, snapshot.unit.bedrooms)} bath`],
+    // A blank field prints blank. The count used to be taken from the bedroom count,
+    // which put "3 bath" on a unit whose plan shows two bathrooms and a guest toilet.
+    ["Bathrooms", typeof bathroomsVal === "number" ? String(bathroomsVal) : describeFeature(bathroomsVal)],
   ];
   const hColW = panelW / 3;
   highlights.forEach(([lbl, val], i) => {

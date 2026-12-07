@@ -60,3 +60,13 @@ describe("a cell that holds a boolean", () => {
     expect(describeFeature(3)).toBe("3");
   });
 });
+
+describe("no cap on published rows", () => {
+  it("keeps every specification row instead of the first six", () => {
+    const specs = Array.from({ length: 9 }, (_, i) => ({ floor: `0${i + 1}`, area: 100 + i }));
+    const rows = specificationRows(specs, { floor: "02", area: 118, bedrooms: 3 });
+    // The unit row first, then the type rows, with the unit's own floor dropped.
+    expect(rows.length).toBe(9);
+    expect(rows.length).toBeGreaterThan(6);
+  });
+});

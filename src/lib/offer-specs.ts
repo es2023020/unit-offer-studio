@@ -36,7 +36,6 @@ export type SpecRow = [floor: string, area: string, beds: string];
 export function specificationRows(
   specs: Array<Record<string, unknown>>,
   unit: { floor?: string | null; area?: number | null; bedrooms?: number | null },
-  limit = 6,
 ): SpecRow[] {
   const rows: SpecRow[] = [];
   const unitArea = typeof unit.area === "number" && unit.area > 0 ? unit.area : null;
@@ -57,5 +56,6 @@ export function specificationRows(
       spec["bedrooms"] !== undefined && spec["bedrooms"] !== null ? String(spec["bedrooms"]) : "—",
     ]);
   }
-  return rows.slice(0, limit);
+  // No cap: the page breaks to a continuation instead of dropping published rows.
+  return rows;
 }
