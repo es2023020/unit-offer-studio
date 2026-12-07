@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   ensureWorkspaceHydrated,
+  refreshWorkspace,
   getCurrentUser,
   getWorkspaceSettings,
   hydrateFromSupabase,
@@ -85,9 +86,26 @@ function AppShell() {
     };
     sync();
     if (isSupabaseConfigured()) {
-      void hydrateFromSupabase().catch(() => false);
+      // The loader has already hydrated; this is the single-flight no-op that
+      // covers a mount without a loader run.
+      void ensureWorkspaceHydrated();
     }
     return subscribeWorkspace(sync);
+  }, []);
+
+  // Freshness without a loop. Hydration itself never invalidates the router, so
+  // another person's change reaches this screen on a route change or when the
+  // window comes back into focus, throttled inside refreshWorkspace.
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    void refreshWorkspace();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const onFocus = () => void refreshWorkspace();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   async function signOut() {

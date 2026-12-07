@@ -1050,7 +1050,7 @@ function migrateProjects(projects: Project[] | undefined): Project[] {
 let memoryData: WorkspaceData | null = null;
 let memoryUserId: string | null = null;
 const memoryAssets = new Map<string, string>();
-const listeners = new Set<() => void>();
+const listeners = new Set<(kind: WorkspaceChangeKind) => void>();
 
 function canUseStorage(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
@@ -1384,17 +1384,38 @@ function pruneUnreferencedAssets(
   }
 }
 
-function emitChange(): void {
+/**
+ * What caused a store change.
+ *
+ * "hydration" means the change came from the database itself. That distinction is
+ * load bearing: the root subscriber invalidates the router on every change, and
+ * the router's loader hydrates, so a hydration-driven change that invalidated the
+ * router would hydrate again, forever. It was 33 batches in ten seconds on the
+ * live build and the sign-in button never left "Please wait".
+ */
+export type WorkspaceChangeKind = "hydration" | "user";
+
+function emitChange(kind: WorkspaceChangeKind = "user"): void {
   for (const listener of listeners) {
     try {
-      listener();
+      listener(kind);
     } catch {
       // ignore listener errors
     }
   }
 }
 
-export function subscribeWorkspace(listener: () => void): () => void {
+/**
+ * Whether a change should make the router re-run its loaders. Hydration must
+ * never ask for itself again; a person's edit must still refresh the page data.
+ */
+export function changeShouldRefreshRoute(kind: WorkspaceChangeKind): boolean {
+  return kind !== "hydration";
+}
+
+export function subscribeWorkspace(
+  listener: (kind: WorkspaceChangeKind) => void,
+): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -1499,6 +1520,7 @@ export function signInAsDemo(role: AppRole = "admin"): WorkspaceUser {
 
 export function signOutWorkspace(): void {
   writeCurrentUserId(null);
+  resetHydrationState();
 }
 
 /**
@@ -1508,7 +1530,7 @@ export function signOutWorkspace(): void {
  */
 export function applyServerWorkspace(data: WorkspaceData): void {
   setServerWorkspacePayload(data);
-  emitChange();
+  emitChange("hydration");
 }
 
 /**
@@ -1519,9 +1541,67 @@ export function applyServerWorkspace(data: WorkspaceData): void {
  * plan or brochure looked missing even though the database had it. The route
  * loader awaits this, so the page is built from the database.
  */
+let hydrationInFlight: Promise<boolean> | null = null;
+let hydratedThisSession = false;
+
+/**
+ * Hydration happens once per session, and concurrent callers share one attempt.
+ *
+ * Two things made this necessary: the loader and an effect both hydrated on every
+ * mount, and every hydration emitted a change that invalidated the router, which
+ * ran the loader again. Single-flight plus a settled marker means the expected
+ * number of hydration batches for a sign-in is exactly one.
+ */
 export async function ensureWorkspaceHydrated(): Promise<void> {
   if (!isSupabaseConfigured()) return;
-  await hydrateFromSupabase().catch(() => false);
+  if (hydrationInFlight) {
+    await hydrationInFlight;
+    return;
+  }
+  if (hydratedThisSession) return;
+  hydrationInFlight = hydrateFromSupabase()
+    .then((ok) => {
+      if (ok) hydratedThisSession = true;
+      return ok;
+    })
+    .catch(() => false)
+    .finally(() => {
+      hydrationInFlight = null;
+    });
+  await hydrationInFlight;
+}
+
+/**
+ * Forget that this session was hydrated. Called on sign-in and sign-out so the
+ * next session reads its own company's data, and by tests.
+ */
+let lastRefreshAt = 0;
+
+/**
+ * Ask the database again, on purpose.
+ *
+ * Hydration is once per session so the loader cannot loop, which would otherwise
+ * leave the screen showing whatever the first hydration saw. This is the way back
+ * to fresh data: called on window focus and on a route change, and throttled so a
+ * user clicking around does not refetch on every navigation.
+ */
+export async function refreshWorkspace(minIntervalMs = 30_000): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  const now = Date.now();
+  if (now - lastRefreshAt < minIntervalMs) return;
+  lastRefreshAt = now;
+  hydratedThisSession = false;
+  await ensureWorkspaceHydrated();
+}
+
+export function resetHydrationState(): void {
+  lastRefreshAt = 0;
+  hydratedThisSession = false;
+  hydrationInFlight = null;
+}
+
+export function isWorkspaceHydrated(): boolean {
+  return hydratedThisSession;
 }
 
 export async function hydrateFromSupabase(): Promise<boolean> {
@@ -1616,7 +1696,11 @@ export async function signInWorkspaceAsync(
   else data.users.push(user);
   writeData(data);
   writeCurrentUserId(user.id);
-  await hydrateFromSupabase().catch(() => false);
+  // A new session hydrates once through the single-flight path, not directly:
+  // calling hydrateFromSupabase here as well is how a sign-in ended up hydrating
+  // twice and looping the loader.
+  resetHydrationState();
+  await ensureWorkspaceHydrated();
   return user;
 }
 

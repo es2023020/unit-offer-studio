@@ -11,7 +11,11 @@ import {
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
-import { getWorkspaceSettings, subscribeWorkspace } from "@/lib/workspace-store";
+import {
+  changeShouldRefreshRoute,
+  getWorkspaceSettings,
+  subscribeWorkspace,
+} from "@/lib/workspace-store";
 
 function NotFoundComponent() {
   return (
@@ -128,8 +132,12 @@ function RootComponent() {
     };
     syncTheme();
 
-    return subscribeWorkspace(() => {
+    return subscribeWorkspace((kind) => {
       syncTheme();
+      // Hydration writes to the store itself, and the router's loader hydrates.
+      // Invalidating on that change is a loop: hydrate -> change -> invalidate ->
+      // loader -> hydrate. Only a person's edit refreshes the route.
+      if (!changeShouldRefreshRoute(kind)) return;
       void router.invalidate();
       void queryClient.invalidateQueries();
     });
