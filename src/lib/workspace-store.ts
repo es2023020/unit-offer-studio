@@ -1565,7 +1565,16 @@ export async function signInWorkspaceAsync(
   if (!cleanEmail || !password || password.length < 8) {
     throw new Error("Enter a valid email and a password of at least 8 characters.");
   }
-  const authUser = await signInWithSupabaseAuth(cleanEmail, password);
+  let authUser: Awaited<ReturnType<typeof signInWithSupabaseAuth>>;
+  try {
+    authUser = await signInWithSupabaseAuth(cleanEmail, password);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "";
+    if (/email not confirmed|email not verified/i.test(message)) {
+      throw new EmailConfirmationRequiredError(cleanEmail);
+    }
+    throw cause;
+  }
   const data = readData();
   const existingIdx = data.users.findIndex((u) => u.id === authUser.id);
   const user: WorkspaceUser = {
@@ -1584,6 +1593,20 @@ export async function signInWorkspaceAsync(
   return user;
 }
 
+/**
+ * Signing up is not signing in when the project requires email confirmation.
+ * This is a state the screen has to explain, not a failure, so it is its own
+ * type and the page can tell the user to open the link rather than retry.
+ */
+export class EmailConfirmationRequiredError extends Error {
+  readonly email: string;
+  constructor(email: string) {
+    super(`We sent a confirmation link to ${email}. Open it, then sign in.`);
+    this.name = "EmailConfirmationRequiredError";
+    this.email = email;
+  }
+}
+
 export async function signUpWorkspaceAsync(
   email: string,
   password: string,
@@ -1597,6 +1620,11 @@ export async function signUpWorkspaceAsync(
     throw new Error("Enter a valid email and a password of at least 8 characters.");
   }
   const authUser = await signUpWithSupabaseAuth(cleanEmail, password, name);
+  if (authUser.needsEmailConfirmation) {
+    // Nothing is written locally and nobody is signed in: the account exists but
+    // cannot be used until the link is clicked.
+    throw new EmailConfirmationRequiredError(cleanEmail);
+  }
   const data = readData();
   const user: WorkspaceUser = {
     id: authUser.id,

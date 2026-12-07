@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   getCurrentUser,
+  EmailConfirmationRequiredError,
   signInAsDemo,
   signInWorkspaceAsync,
   signUpWorkspaceAsync,
@@ -38,6 +39,7 @@ function SignInPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (getCurrentUser()) {
@@ -48,6 +50,7 @@ function SignInPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    setNotice("");
     setBusy(true);
 
     try {
@@ -58,7 +61,14 @@ function SignInPage() {
       }
       await navigate({ to: "/app" });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "We could not complete that request.");
+      if (cause instanceof EmailConfirmationRequiredError) {
+        // Not a failure: the account exists and needs its link clicked. Say so
+        // and put the form back on sign in, ready for when they come back.
+        setNotice(cause.message);
+        setMode("signin");
+      } else {
+        setError(cause instanceof Error ? cause.message : "We could not complete that request.");
+      }
     } finally {
       setBusy(false);
     }
@@ -277,6 +287,15 @@ function SignInPage() {
                 value={password}
               />
             </div>
+            {notice ? (
+              <p
+                className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-foreground"
+                data-testid="auth-notice"
+                role="status"
+              >
+                {notice}
+              </p>
+            ) : null}
             {error ? (
               <p
                 className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"

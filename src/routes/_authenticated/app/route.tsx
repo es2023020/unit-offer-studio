@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Outlet, createFileRoute, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Building2,
@@ -19,6 +19,8 @@ import {
   getCurrentUser,
   getWorkspaceSettings,
   hydrateFromSupabase,
+  listProjects,
+  resetWorkspaceDemo,
   signOutWorkspaceAsync,
   subscribeWorkspace,
   updateWorkspaceSettings,
@@ -58,10 +60,12 @@ const navigation: Array<{ to: AppPath; label: string; icon: typeof LayoutDashboa
 function AppShell() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [user, setUser] = useState<WorkspaceUser | null>(() => getCurrentUser());
   const [theme, setTheme] = useState<"light" | "dark">(() => getWorkspaceSettings().theme);
   const [companyName, setCompanyName] = useState(() => getWorkspaceSettings().companyName);
+  const [emptyWorkspace, setEmptyWorkspace] = useState(() => listProjects().length === 0);
 
   useEffect(() => {
     const sync = () => {
@@ -69,6 +73,7 @@ function AppShell() {
       const settings = getWorkspaceSettings();
       setTheme(settings.theme);
       setCompanyName(settings.companyName);
+      setEmptyWorkspace(listProjects().length === 0);
     };
     sync();
     if (isSupabaseConfigured()) {
@@ -222,6 +227,31 @@ function AppShell() {
           className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 md:px-8 md:py-9"
           id="main-content"
         >
+          {emptyWorkspace ? (
+            <div
+              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-muted/40 px-4 py-3"
+              data-testid="empty-workspace-notice"
+            >
+              <p className="text-sm text-muted-foreground">
+                This workspace is new and has no projects yet. Load the sample project to explore
+                the studio, or ask an administrator to set your company up.
+              </p>
+              {user?.role === "admin" ? (
+                <Button
+                  className="h-8 whitespace-nowrap text-xs"
+                  onClick={() => {
+                    resetWorkspaceDemo();
+                    void router.invalidate();
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Load sample data
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
           <Outlet />
         </main>
       </div>

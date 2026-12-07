@@ -134,6 +134,7 @@ export async function signUpWithSupabaseAuth(
   email: string;
   name: string;
   role: "admin" | "agent";
+  needsEmailConfirmation: boolean;
 }> {
   const client = getSupabaseClient();
   if (!client) throw new Error("Supabase is not configured.");
@@ -145,17 +146,24 @@ export async function signUpWithSupabaseAuth(
   if (error || !data.user) {
     throw new Error(error?.message ?? "Could not create Supabase account.");
   }
-  const identity = await loadWorkspaceIdentity(
-    client,
-    data.user.id,
-    data.user.email || email,
-    name?.trim() || (email.split("@")[0] ?? "Team Member"),
-  );
+  // No session means the project requires the confirmation link to be clicked
+  // before the account can sign in. Saying so here is the difference between a
+  // user waiting for an email and a user believing the app is broken.
+  const needsEmailConfirmation = !data.session;
+  const identity = needsEmailConfirmation
+    ? null
+    : await loadWorkspaceIdentity(
+        client,
+        data.user.id,
+        data.user.email || email,
+        name?.trim() || (email.split("@")[0] ?? "Team Member"),
+      );
   return {
     id: data.user.id,
     email: identity?.email ?? data.user.email ?? email,
     name: identity?.name ?? name?.trim() ?? (email.split("@")[0] ?? "Team Member"),
     role: identity?.role ?? "agent",
+    needsEmailConfirmation,
   };
 }
 
