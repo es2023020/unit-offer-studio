@@ -221,12 +221,22 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     if (!rows?.length) {
       return jsonResponse({ error: "bad_request", message: "Nothing to save." }, 400);
     }
-    const prepared = rows.map((row) => ({
+    const prepared: Array<Record<string, unknown>> = rows.map((row) => ({
       ...cleanRow(row, false),
       company_id: caller.companyId,
       ...("created_by" in row ? { created_by: caller.id } : {}),
     }));
-    return rest(cfg, caller, table, "POST", prepared);
+    // Every row in one insert must carry the same keys: PostgREST refuses a batch
+    // whose objects differ ("All object keys must match"), which lost the second
+    // half of a 1,393-unit import. A missing value is null, not an absent key.
+    const keys = new Set<string>();
+    for (const row of prepared) for (const key of Object.keys(row)) keys.add(key);
+    const uniform = prepared.map((row) => {
+      const filled: Record<string, unknown> = {};
+      for (const key of keys) filled[key] = key in row ? row[key] : null;
+      return filled;
+    });
+    return rest(cfg, caller, table, "POST", uniform);
   }
 
   if (request.method === "PATCH") {
@@ -239,6 +249,38 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
   }
 
   if (request.method === "DELETE") {
+    // A whole batch by id: undoing an import that failed halfway must not take
+    // one request per row.
+    const ids = Array.isArray(body?.["ids"])
+      ? (body["ids"] as unknown[]).filter((id): id is string => typeof id === "string")
+      : [];
+    if (ids.length) {
+      if (ids.length > 500) {
+        return jsonResponse(
+          { error: "bad_request", message: "Too many rows to delete at once." },
+          400,
+        );
+      }
+      const list = ids.map((id) => encodeURIComponent(id)).join(",");
+      return rest(cfg, caller, `${table}?id=in.(${list})`, "DELETE");
+    }
+    // Delete everything matching a column, for a replace: brochure page numbers
+    // are unique per project, so re-uploading over the old set conflicts.
+    const filter = (body?.["filter"] ?? null) as Record<string, unknown> | null;
+    if (filter && typeof filter === "object") {
+      const allowed = ["project_id"];
+      const parts = Object.entries(filter).filter(
+        (entry): entry is [string, string] =>
+          allowed.includes(entry[0]) && typeof entry[1] === "string",
+      );
+      if (!parts.length) {
+        return jsonResponse({ error: "bad_request", message: "Nothing to delete." }, 400);
+      }
+      const query = parts
+        .map(([column, value]) => `${column}=eq.${encodeURIComponent(value)}`)
+        .join("&");
+      return rest(cfg, caller, `${table}?${query}`, "DELETE");
+    }
     const id = typeof body?.["id"] === "string" ? (body["id"] as string) : "";
     if (!id) {
       return jsonResponse({ error: "bad_request", message: "Nothing to delete." }, 400);

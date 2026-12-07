@@ -112,6 +112,11 @@ export async function updateRow<T extends Record<string, unknown>>(
   fields: Partial<T>,
 ): Promise<T> {
   const rows = await request<T[] | T>("/api/workspace/write", "PATCH", { table, id, fields });
+  if (Array.isArray(rows) && !rows.length) {
+    // The server accepted the request and changed nothing: the row is not there
+    // or the caller may not touch it. That must not look like a save.
+    throw new ServerWriteError("That change was not saved: the row could not be updated.", 409);
+  }
   return Array.isArray(rows) ? (rows[0] as T) : rows;
 }
 
@@ -131,6 +136,25 @@ export async function persistIfSignedIn<T extends Record<string, unknown>>(
 
 export async function deleteRow(table: string, id: string): Promise<void> {
   await request("/api/workspace/write", "DELETE", { table, id });
+}
+
+/** Delete every row of a table matching one column value. */
+export async function deleteWhere(
+  table: string,
+  filter: Record<string, string>,
+): Promise<void> {
+  await request("/api/workspace/write", "DELETE", { table, filter });
+}
+
+/**
+ * Delete many rows in one request. Used to undo a batch write that failed, so a
+ * half-finished import leaves nothing behind.
+ */
+export async function deleteRows(table: string, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  for (let index = 0; index < ids.length; index += 400) {
+    await request("/api/workspace/write", "DELETE", { table, ids: ids.slice(index, index + 400) });
+  }
 }
 
 /**

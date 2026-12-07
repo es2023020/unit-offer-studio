@@ -21,7 +21,13 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { hasServerSession, persistIfSignedIn, persistRows, updateRow } from "@/lib/workspace-write";
+import {
+  deleteWhere,
+  hasServerSession,
+  persistIfSignedIn,
+  persistRows,
+  updateRow,
+} from "@/lib/workspace-write";
 import {
   saveBuildingDelete,
   saveBuildingTypePatch,
@@ -132,6 +138,7 @@ function ProjectsPage() {
 
   const [selectedId, setSelectedId] = useState(searchParams.projectId ?? "");
   const [masterPlanUrl, setMasterPlanUrl] = useState<string | null>(null);
+  const [masterPlanPreviewFailed, setMasterPlanPreviewFailed] = useState(false);
   const [unnumberedPlanUrl, setUnnumberedPlanUrl] = useState<string | null>(null);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [projectLogoUrl, setProjectLogoUrl] = useState<string | null>(null);
@@ -195,6 +202,7 @@ function ProjectsPage() {
   useEffect(() => {
     let active = true;
     setMasterPlanUrl(null);
+    setMasterPlanPreviewFailed(false);
     if (activeProject?.master_plan_path) {
       const path = activeProject.master_plan_path;
       // A plan uploaded a second ago can come back with no signed URL yet; one
@@ -211,6 +219,7 @@ function ProjectsPage() {
             return;
           }
           setMasterPlanUrl(null);
+          setMasterPlanPreviewFailed(true);
         });
       };
       void signedAssetUrl(path).catch((cause: unknown) => {
@@ -614,10 +623,19 @@ function ProjectsPage() {
   async function persistBrochurePages(projectId: string) {
     if (!(await hasServerSession())) return;
     const rows = listBrochurePages().filter((page) => page.project_id === projectId);
-    await persistRows(
+    // Replace on the server rather than insert over the old set: page numbers are
+    // unique per project, so a second upload conflicted and the pages were lost.
+    await deleteWhere("brochure_pages", { project_id: projectId });
+    if (!rows.length) return;
+    const saved = await persistRows(
       "brochure_pages",
       rows as unknown as Array<Record<string, unknown>>,
     );
+    if (saved.length !== rows.length) {
+      throw new Error(
+        `Only ${saved.length} of ${rows.length} brochure pages were saved. Reload the project and try again.`,
+      );
+    }
   }
 
   async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
@@ -1240,7 +1258,7 @@ function ProjectsPage() {
                       type="button"
                       variant="ghost"
                     >
-                      <Trash2 aria-hidden="true" className="size-3.5" /> Delete
+                      <Trash2 aria-hidden="true" className="size-3.5" /> Delete project
                     </Button>
                   ) : (
                     <div className="flex items-center gap-2">
@@ -1251,7 +1269,7 @@ function ProjectsPage() {
                         type="button"
                         variant="destructive"
                       >
-                        Confirm delete
+                        Delete project permanently
                       </Button>
                       <Button
                         className="whitespace-nowrap"
@@ -1801,14 +1819,17 @@ function ProjectsPage() {
                     ) : null}
                   </div>
                 ) : activeProject?.master_plan_path ? (
-                  // The plan is saved; the preview is still being signed. Saying
-                  // "No master plan uploaded" here reads as a failed upload.
+                  // The plan is saved; the preview is still being signed, or the
+                  // signed link was refused. Saying "No master plan uploaded" here
+                  // reads as a failed upload, so name the real state.
                   <div className="grid aspect-[4/3] place-items-center p-6 text-center">
                     <div>
                       <MapPin aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
-                      <p className="mt-3 text-sm font-medium">Master plan uploaded</p>
+                      <p className="mt-3 text-sm font-medium">Master plan saved</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Preparing the preview. It appears here in a moment.
+                        {masterPlanPreviewFailed
+                          ? "The file is stored, but its preview could not be opened. Re-upload it if this stays."
+                          : "Preparing the preview. It appears here in a moment."}
                       </p>
                     </div>
                   </div>

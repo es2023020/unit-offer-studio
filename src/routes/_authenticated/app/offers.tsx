@@ -853,6 +853,7 @@ function OffersPage() {
         <div className="grid gap-8 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
           <form
             className="space-y-7 rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)] sm:p-7"
+            noValidate
             onSubmit={(event) => void handleCreateOffer(event)}
           >
             <div className="flex items-start justify-between gap-4 border-b border-border/80 pb-5">

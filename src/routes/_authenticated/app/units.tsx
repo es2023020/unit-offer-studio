@@ -36,6 +36,7 @@ import { useCurrentRole } from "@/hooks/use-current-role";
 import { objectsToCsvDocument, parseSpreadsheetFile, parseSpreadsheetWorkbook } from "@/lib/csv";
 import {
   deleteRow,
+  deleteRows,
   hasServerSession,
   persistRows,
   updateRow,
@@ -616,7 +617,9 @@ function UnitsPage() {
           name,
           developer_name: "",
           location: "",
-          currency: project?.currency ?? "USD",
+          // The sheet decides, and an Egyptian developer sheet means EGP. USD was
+          // never a real default for these files.
+          currency: plan.currency,
           developer_email: "",
           developer_phone: "",
           disclaimer: "",
@@ -658,14 +661,35 @@ function UnitsPage() {
       // The database is the record: nothing here counts as imported until it is
       // written there, and a failure is shown rather than reported as success.
       if (await hasServerSession()) {
-        if (inserted.length) {
-          await persistRows("units", inserted as unknown as Array<Record<string, unknown>>);
-        }
-        for (const change of plan.changed) {
-          await updateRow("units", change.unitId, change.patch as Record<string, unknown>);
-        }
-        for (const unit of removed) {
-          await deleteRow("units", unit.id);
+        const writtenIds: string[] = [];
+        try {
+          if (inserted.length) {
+            const saved = await persistRows(
+              "units",
+              inserted as unknown as Array<Record<string, unknown>>,
+            );
+            writtenIds.push(...saved.map((row) => String(row["id"] ?? "")).filter(Boolean));
+          }
+          for (const change of plan.changed) {
+            await updateRow("units", change.unitId, change.patch as Record<string, unknown>);
+          }
+          for (const unit of removed) {
+            await deleteRow("units", unit.id);
+          }
+        } catch (cause) {
+          // A batch that failed halfway leaves the rows it already wrote behind.
+          // Undo them here so a failed import leaves nothing to clean up by hand.
+          for (const unit of inserted) deleteUnit(unit.id);
+          if (writtenIds.length) {
+            try {
+              await deleteRows("units", writtenIds);
+            } catch {
+              throw new Error(
+                `The import failed and ${writtenIds.length} units it had already written could not be removed. Check the units list before importing again.`,
+              );
+            }
+          }
+          throw cause;
         }
       }
 

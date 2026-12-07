@@ -113,7 +113,18 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
     "sqft",
     "ft2",
   ],
-  bedrooms: ["bedrooms", "bedroom", "beds", "br", "rooms"],
+  bedrooms: [
+    "bedrooms",
+    "bedroom",
+    "beds",
+    "br",
+    "rooms",
+    "numberofrooms",
+    "noofrooms",
+    "bedroomscount",
+    "roomscount",
+    "numberofbedrooms",
+  ],
   finishing: ["finishing", "finish", "finishtype"],
   delivery_period: ["deliveryperiod", "delivery", "handover", "handoverdate"],
   status: ["status", "availability", "state", "salestatus", "statuscode"],
@@ -240,6 +251,45 @@ export function suggestMapping(headers: string[]): ImportMapping {
     }
   }
 
+  // A price is never the answer for a non-price field: "Finishing price" is not
+  // the finishing type, and mapping it there wrote blanks into every unit.
+  const isPriceLike = (header: string) => /price|cost|amount|total|value/.test(header);
+
+  // Area: a sheet usually carries several area columns and the land plot is the
+  // one that is empty for apartments. The gross or sellable area is what a unit
+  // is sold on, so those are tried before the aliases run.
+  if (!mapping.area) {
+    const preferred = [
+      "unitgrossarea",
+      "grossarea",
+      "sellableunitarea",
+      "sellablearea",
+      "saleablearea",
+      "bua",
+      "builduparea",
+      "builtuparea",
+      "builtarea",
+      "unitarea",
+      "netarea",
+      "totalarea",
+      "aream",
+      "area",
+      "sqm",
+      "size",
+      "space",
+    ];
+    for (const candidate of preferred) {
+      const index = normalized.findIndex(
+        (header, position) => !taken.has(position) && header === candidate,
+      );
+      if (index >= 0) {
+        mapping.area = headers[index] ?? "";
+        taken.add(index);
+        break;
+      }
+    }
+  }
+
   // Exact alias matches first, so "Unit Code" is never beaten by "Unit Type".
   for (const field of IMPORT_FIELDS) {
     // A field the block/parcel pass already answered stays answered: "Building
@@ -247,7 +297,10 @@ export function suggestMapping(headers: string[]): ImportMapping {
     if (mapping[field.key]) continue;
     const index = normalized.findIndex(
       (header, position) =>
-        !taken.has(position) && Boolean(header) && HEADER_ALIASES[field.key].includes(header),
+        !taken.has(position) &&
+        Boolean(header) &&
+        HEADER_ALIASES[field.key].includes(header) &&
+        (field.key === "list_price" || field.key === "garage_price" || !isPriceLike(header)),
     );
     if (index >= 0) {
       mapping[field.key] = headers[index] ?? "";
@@ -267,6 +320,7 @@ export function suggestMapping(headers: string[]): ImportMapping {
     let best = { index: -1, length: 0 };
     normalized.forEach((header, position) => {
       if (taken.has(position) || !header) return;
+      if (field.key !== "list_price" && field.key !== "garage_price" && isPriceLike(header)) return;
       for (const alias of aliases) {
         if (!header.includes(alias)) continue;
         // A column that starts with the alias is the one meant: "Built Area
@@ -326,7 +380,17 @@ const MAINTENANCE_ALIASES: Record<string, Unit["maintenance_base"]> = {
 };
 
 function numberFrom(value: string): number {
-  const cleaned = (value ?? "").replace(/[^0-9.\-]/g, "");
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return Number.NaN;
+  // Excel writes large prices in exponent form ("5.7697E7"). Stripping the
+  // characters it does not recognise turns that into 5.76977, which is how a
+  // 57,697,000 unit price imported as 5.77.
+  const plain = trimmed.replace(/[,\s]/g, "");
+  if (/^-?\d+(\.\d+)?[eE][+-]?\d+$/.test(plain)) {
+    const value = Number(plain);
+    return Number.isFinite(value) ? value : Number.NaN;
+  }
+  const cleaned = plain.replace(/[^0-9.\-]/g, "");
   if (!cleaned) return Number.NaN;
   return Number(cleaned);
 }
@@ -411,6 +475,8 @@ export type ImportPlan = {
   buildingsToCreate: PendingBuilding[];
   /** Floor-plan types the sheet names that do not exist yet. */
   buildingTypesToCreate: Array<{ key: string; project: string; name: string }>;
+  /** Currency the sheet names, or EGP: this is an Egyptian market app. */
+  currency: string;
   /** How the building was decided, in one line for the preview. */
   buildingStrategy: "column" | "project";
   buildingStrategyNote: string;
@@ -466,6 +532,14 @@ export function buildImportPlan(input: {
 }): ImportPlan {
   const { rows, headers, mapping, projectId, buildings, buildingTypes, existingUnits } = input;
   const projects = input.projects ?? [];
+  const currencyHeader = headers.find((header) => normalizeHeader(header) === "currency") ?? "";
+  const currencyFromSheet = currencyHeader
+    ? (rows.find((row) => (row[headers.indexOf(currencyHeader)] ?? "").trim())?.[
+        headers.indexOf(currencyHeader)
+      ] ?? "").trim()
+    : "";
+  const currency = (currencyFromSheet || "EGP").toUpperCase();
+
   const projectsToCreate: string[] = [];
   const buildingsToCreate: PendingBuilding[] = [];
   const buildingTypesToCreate: Array<{ key: string; project: string; name: string }> = [];
@@ -814,6 +888,7 @@ export function buildImportPlan(input: {
     buildingTypesToCreate,
     buildingStrategy,
     buildingStrategyNote,
+    currency,
     added,
     changed,
     unchanged,
