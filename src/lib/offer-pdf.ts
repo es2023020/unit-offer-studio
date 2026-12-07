@@ -394,6 +394,12 @@ let drawPlaceholderFrames = true;
  * column; a spread with no image is a text page, so the copy takes the full width. The
  * layout comes from whether the image exists, never from which spread it is.
  */
+/** A subtitle that names where the project is without saying its name twice. */
+function subtitleLine(location: string, projectName: string): string {
+  if (!location) return projectName;
+  return location.toLowerCase().includes(projectName.toLowerCase()) ? location : `${location} · ${projectName}`;
+}
+
 function copyColumn(page: PageFormat, hasImage: boolean): { x: number; w: number } {
   if (!hasImage) return { x: 14, w: page.w - 28 };
   const x = page.w / 2 + 8;
@@ -586,7 +592,9 @@ function drawSpecCells(
   columns: number,
 ) {
   const colW = width / columns;
-  items.forEach(([label, val], idx) => {
+  // A cell with no value is not a row: the label is not printed over a blank.
+  const cells = items.filter(([, val]) => String(val ?? "").trim().length > 0);
+  cells.forEach(([label, val], idx) => {
     const col = idx % columns;
     const row = Math.floor(idx / columns);
     const cellX = x + col * colW;
@@ -771,8 +779,8 @@ function drawStudioStaticSpread(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
-    doc.text(`Hotline: ${hotline}`, leftX, devY + 20);
-    doc.text(`Website: ${website}`, leftX, devY + 26);
+    if (hotline) doc.text(`Hotline: ${hotline}`, leftX, devY + 20);
+    if (website) doc.text(`Website: ${website}`, leftX, devY + 26);
     if (devEmail) doc.text(`Email: ${devEmail}`, leftX, devY + 32);
 
     // Client summary box at bottom of left half
@@ -1051,19 +1059,18 @@ function drawStudioStaticSpread(
       doc.setTextColor(...INK);
       const facLines = doc.splitTextToSize(dossier.facilities_intro || "", rightW) as string[];
       doc.text(facLines, rightX, frameY + 14);
-      drawBulletList(
-        doc,
-        [
-          "Direct site access & perimeter gates (Spread 06)",
-          `${hotelBrand} & Retail Promenade (Spread 07)`,
-          "Business Park, F&B & Entertainment Zone (Spreads 08–09)",
-          "Private Residential Clubhouse, Pools, Gym & Lounges (Spreads 10–13)",
-        ],
-        rightX,
-        frameY + 22 + facLines.length * 5,
-        rightW,
-        brandColor,
-      );
+      // No invented list of what the development contains: the page prints the developer's
+      // own paragraph or nothing, and never a spread number.
+      if (readStringArray((dossier as unknown as Record<string, unknown>)["facilities_highlights"]).length > 0) {
+        drawBulletList(
+          doc,
+          readStringArray((dossier as unknown as Record<string, unknown>)["facilities_highlights"]),
+          rightX,
+          frameY + 22 + facLines.length * 5,
+          rightW,
+          brandColor,
+        );
+      }
       break;
     }
 
@@ -1159,7 +1166,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         `Hotel & Retail · ${hotelBrand}`,
-        `${dossier.hotel_rooms ? `${dossier.hotel_rooms} keys · ` : ""}Hospitality services & curated retail outlets`,
+        dossier.hotel_rooms ? `${dossier.hotel_rooms} keys` : subtitleLine(location, projectName),
         "07 · Hospitality & Retail",
       );
       drawImageOrArchitecturalFrame(
@@ -1220,7 +1227,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         "Business Park & Dining",
-        "Commercial hub and waterfront food & beverage outlets",
+        subtitleLine(location, projectName),
         "08 · Work & Dining",
       );
       const bdImg = slotImg(dossier.business_dining_image_path);
@@ -1270,7 +1277,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         "Entertainment District",
-        "Curated entertainment outlets & leisure pavilion",
+        subtitleLine(location, projectName),
         "09 · Leisure & Culture",
       );
       const entImg = slotImg(dossier.entertainment_image_path);
@@ -1319,7 +1326,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         "Residential Clubhouse",
-        "Dedicated exclusively to the apartment residences zone",
+        subtitleLine(location, projectName),
         "10 · Apartments Clubhouse",
       );
       drawImageOrArchitecturalFrame(
@@ -1406,7 +1413,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         "Lounges & Coworking Spaces",
-        "Private work suites, meeting rooms & quiet resident lounges",
+        subtitleLine(location, projectName),
         "12 · Clubhouse Work & Social",
       );
       drawImageOrArchitecturalFrame(
@@ -1427,18 +1434,16 @@ function drawStudioStaticSpread(
       doc.setFontSize(9.5);
       doc.setTextColor(...INK);
       doc.text(dossier.lounges_coworking_text || "", rightX, frameY + 14, { maxWidth: rightW });
-      drawBulletList(
-        doc,
-        [
-          "Acoustic private call booths & executive boardrooms",
-          "High-speed fiber connectivity across indoor & terrace lounges",
-          "Curated library and evening fireplace reading room",
-        ],
-        rightX,
-        frameY + 52,
-        rightW,
-        brandColor,
-      );
+      if (readStringArray((dossier as unknown as Record<string, unknown>)["lounges_coworking_highlights"]).length > 0) {
+        drawBulletList(
+          doc,
+          readStringArray((dossier as unknown as Record<string, unknown>)["lounges_coworking_highlights"]),
+          rightX,
+          frameY + 52,
+          rightW,
+          brandColor,
+        );
+      }
       break;
     }
 
@@ -1447,7 +1452,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         "Clubhouse Restaurants & Cafés",
-        "Private dining venues inside the residential clubhouses",
+        subtitleLine(location, projectName),
         "13 · Clubhouse Culinary",
       );
       drawImageOrArchitecturalFrame(
@@ -1518,7 +1523,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         "Interior Architecture",
-        "Calm proportions crafted for everyday living",
+        subtitleLine(location, projectName),
         "16 · The Homes — Interior",
       );
       drawImageOrArchitecturalFrame(
@@ -1547,7 +1552,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         "Interior Features & Materiality",
-        "Clean lines · Natural light · Open layout · Natural wooden elements",
+        subtitleLine(location, projectName),
         "17 · Interior Specification",
       );
       drawImageOrArchitecturalFrame(
@@ -1813,7 +1818,7 @@ function drawUnitMasterPlanPage(
     [
       ["Building", `Building ${snapshot.building.code}`],
       ["Floor", snapshot.unit.floor || "—"],
-      ["Door Number", snapshot.unit.unitNumber || "—"],
+      ["Door Number", snapshot.unit.unitNumber || ""],
       ["Total Area", `${snapshot.unit.area} m²`],
       ["Bedrooms", String(snapshot.unit.bedrooms)],
       ["Finishing", snapshot.unit.finishing || "—"],
@@ -2377,7 +2382,7 @@ function drawPaymentPlanSpread(
         page,
         `Payment Plan ${label} · ${plan.name} (continued)`,
         `Unit ${snapshot.unit.code}`,
-        eyebrow,
+        `${eyebrow} · continued`,
       );
       y = drawTableHeader(32);
     }
