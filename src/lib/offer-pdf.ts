@@ -1,7 +1,9 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
 import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
 import { priceBreakdown } from "@/lib/price-breakdown";
+import { slotHasSourcedContent } from "@/lib/proposal-sourced";
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
+import { stripTemplateCopy } from "@/lib/dossier-sources";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
@@ -190,6 +192,13 @@ export type OfferPdfOptions = {
     src: string | undefined,
     options: { preserveLossless?: boolean; preserveAlpha?: boolean },
   ) => Promise<LoadedImage | null>;
+  /**
+   * "client" (the default for an export) drops every spread with nothing sourced to
+   * print and lets the sequence flex. "draft" keeps them, so the operator can see
+   * what is missing and fill it. An obvious blank in a draft is honest; a blank in a
+   * client's copy is not.
+   */
+  mode?: "client" | "draft";
 };
 
 /**
@@ -425,7 +434,9 @@ function readDossier(project: Record<string, unknown>): Partial<ProposalDossier>
     // A dossier saved before the template was blanked still holds the old invented
     // copy, and blanking the template cannot reach stored rows. The known
     // inventions are removed here, so no deploy can resurrect them.
-    return stripInventedCopy(raw as Record<string, unknown>) as Partial<ProposalDossier>;
+    const invented = stripInventedCopy(raw as Record<string, unknown>);
+    // Copy the project was seeded with is not the operator's, so it does not print.
+    return stripTemplateCopy(invented, project as never) as Partial<ProposalDossier>;
   }
   return {};
 }
@@ -868,15 +879,12 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text("KEY HIGHLIGHTS", rightX, listY);
-      drawBulletList(
-        doc,
-        readStringArray(dossier.overview_highlights),
-        rightX,
-        listY + 7,
-        rightW,
-        brandColor,
-      );
+      // A heading with nothing under it is worse than no heading.
+      const highlights = readStringArray(dossier.overview_highlights);
+      if (highlights.length > 0) {
+        doc.text("KEY HIGHLIGHTS", rightX, listY);
+        drawBulletList(doc, highlights, rightX, listY + 7, rightW, brandColor);
+      }
       break;
     }
 
@@ -2393,7 +2401,24 @@ export async function buildOfferPdfDocument(
     }
   };
 
+  const mode = options.mode ?? "client";
+  const projectRecord = snapshot.project as unknown as Record<string, unknown>;
+  let droppedSpreads = 0;
+
   for (const entry of pagePlan) {
+    if (mode === "client" && entry.kind === "studio_spread") {
+      const sourced = slotHasSourcedContent(entry.slotKey, dossier as unknown as Record<string, unknown>, {
+        projectLogoPath: readText(projectRecord, "project_logo_path") || null,
+        masterPlanPath:
+          readText(projectRecord, "master_plan_path") ||
+          readText(projectRecord, "unnumbered_master_plan_path") ||
+          null,
+      });
+      if (!sourced) {
+        droppedSpreads += 1;
+        continue;
+      }
+    }
     openPage();
     const spreadLabel = fullProposal ? `Spread ${String(entry.slot).padStart(2, "0")} / 23` : undefined;
     switch (entry.kind) {
@@ -2461,7 +2486,13 @@ export async function buildOfferPdfDocument(
     }
   }
 
+  // How many spreads came out, so the operator is told rather than left to count.
+  (doc as unknown as { droppedSpreads?: number }).droppedSpreads = droppedSpreads;
   return doc;
+}
+
+export function droppedSpreadCount(doc: jsPDF): number {
+  return (doc as unknown as { droppedSpreads?: number }).droppedSpreads ?? 0;
 }
 
 export async function downloadOfferPdf(

@@ -400,7 +400,7 @@ function addMonthsIso(startDate: string, months: number): string {
     .slice(0, 10);
 }
 
-export function createDefaultProposalDossier(project: {
+export function templateDossierContent(project: {
   name: string;
   developer_name?: string;
   location?: string;
@@ -416,8 +416,7 @@ export function createDefaultProposalDossier(project: {
   // The template below is a shape, not content: every string it carries is a
   // claim the admin has not made yet, so it is blanked and the document states the
   // gap. Only the project's own record supplies a value.
-  return withOnlyEnteredFacts(
-    {
+  return {
     hotline: project.developer_phone || "19840",
     website: "www.northline-developments.example",
     tagline: `Elevated Waterfront Living in ${locationName}`,
@@ -524,10 +523,23 @@ export function createDefaultProposalDossier(project: {
       { metric: "98%", label: "On-schedule handover record" },
     ],
     developer_image_path: null,
-    } as ProposalDossier,
-    { hotline: project.developer_phone?.trim() || "" },
-  );
+  } as ProposalDossier;
+}
 
+export function createDefaultProposalDossier(project: {
+  name: string;
+  developer_name?: string;
+  location?: string;
+  developer_phone?: string;
+  developer_email?: string;
+  disclaimer?: string;
+}): ProposalDossier {
+  // A new project starts empty. The template below is a shape, not content: it is
+  // kept only so the build can recognise the copy that older projects were seeded
+  // with, and never printed.
+  return withOnlyEnteredFacts(templateDossierContent(project), {
+    hotline: project.developer_phone?.trim() || "",
+  });
 }
 
 function mergeProposalDossier(

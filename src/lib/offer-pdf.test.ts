@@ -260,7 +260,12 @@ describe("loadDataUrlImage", () => {
 });
 
 describe("buildOfferPdfDocument", () => {
-  const options = { imageLoader: (src: string | undefined) => loadDataUrlImage(src) };
+  // These assert the full 23-spread sequence, which is the operator's draft. A client
+  // copy drops the spreads with nothing sourced to print.
+  const options = {
+    imageLoader: (src: string | undefined) => loadDataUrlImage(src),
+    mode: "draft" as const,
+  };
 
   it("assembles brochure pages and generated pages in sequence order", async () => {
     const snapshot = makeSnapshot(brochurePages());

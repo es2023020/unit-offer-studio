@@ -208,10 +208,13 @@ describe("Workspace store, PDF generation & backup workflow", () => {
     const pdfBuffer = pdfDoc.output("arraybuffer");
     expect(pdfBuffer.byteLength).toBeGreaterThan(2000);
 
+    // The 23-spread sequence is the operator's draft; a client copy drops the spreads
+    // with nothing sourced to print, so it is shorter and never blank.
     const fullPdfDoc = await buildOfferPdfDocument(
       acceptedOffer,
       { ...snapshot, fullProposal: true },
       {},
+      { mode: "draft" },
     );
     expect(fullPdfDoc.getNumberOfPages()).toBe(23);
 
