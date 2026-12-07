@@ -19,6 +19,11 @@ import {
   todayIsoDate,
   type OfferStatus,
 } from "@/lib/app-data";
+import {
+  offerPipelineStatus,
+  offerStatusDotClassFor,
+  offerStatusLabel,
+} from "@/lib/offer-status";
 import { listOffers, listPaymentPlans, listProjects, listUnits } from "@/lib/workspace-store";
 
 export const Route = createFileRoute("/_authenticated/app/")({
@@ -58,9 +63,9 @@ export const Route = createFileRoute("/_authenticated/app/")({
     const offerValue = (offer: (typeof allOffers)[number]) =>
       offer.snapshot.unit.listPrice + offer.snapshot.unit.garagePrice;
     const pipelineValue = allOffers.reduce((sum, offer) => sum + offerValue(offer), 0);
-    const statusOrder = ["draft", "sent", "accepted", "expired"] as const;
+    const statusOrder = ["pending_approval", "draft", "sent", "accepted", "expired"] as const;
     const pipeline = statusOrder.map((status) => {
-      const items = allOffers.filter((offer) => (offer.status ?? "sent") === status);
+      const items = allOffers.filter((offer) => offerPipelineStatus(offer) === status);
       return {
         status,
         count: items.length,
@@ -323,7 +328,7 @@ function DashboardPage() {
               {pipeline.map((stage) => (
                 <span className="inline-flex items-center gap-2" key={stage.status}>
                   <span className={`size-2 rounded-full ${pipelineDotClass(stage.status)}`} />
-                  <span className="capitalize">{stage.status}</span> ({stage.count})
+                  <span className="capitalize">{stage.status.replace(/_/g, " ")}</span> ({stage.count})
                 </span>
               ))}
             </div>
@@ -428,18 +433,8 @@ function DashboardPage() {
                       <div className="flex items-center gap-2">
                         <p className="truncate font-medium">{offer.client_name}</p>
                         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs capitalize text-muted-foreground">
-                          <span
-                            className={`size-1.5 rounded-full ${
-                              status === "accepted"
-                                ? "bg-emerald-500"
-                                : status === "sent"
-                                  ? "bg-sky-500"
-                                  : status === "draft"
-                                    ? "bg-amber-500"
-                                    : "bg-rose-500"
-                            }`}
-                          />
-                          {status}
+                          <span className={`size-1.5 rounded-full ${offerStatusDotClassFor(offer)}`} />
+                          {offerStatusLabel(offer)}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -574,8 +569,10 @@ function DashboardPage() {
   );
 }
 
-function pipelineDotClass(status: OfferStatus): string {
+function pipelineDotClass(status: OfferStatus | "pending_approval"): string {
   switch (status) {
+    case "pending_approval":
+      return "bg-amber-500";
     case "accepted":
       return "bg-emerald-500";
     case "expired":
@@ -587,8 +584,10 @@ function pipelineDotClass(status: OfferStatus): string {
   }
 }
 
-function pipelineBarClass(status: OfferStatus): string {
+function pipelineBarClass(status: OfferStatus | "pending_approval"): string {
   switch (status) {
+    case "pending_approval":
+      return "bg-amber-500 transition-all";
     case "accepted":
       return "bg-emerald-500 transition-all";
     case "expired":

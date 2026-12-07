@@ -56,6 +56,12 @@ import { downloadOfferPdf } from "@/lib/offer-pdf";
 import { fetchOpenRouterStatus, runOpenRouterTask } from "@/lib/openrouter-client";
 import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
 import {
+  offerIsHeldForApproval,
+  offerStatusDotClass,
+  offerStatusDotClassFor,
+  offerStatusLabel,
+} from "@/lib/offer-status";
+import {
   buildOfferPagePlan,
   PROPOSAL_SLOTS,
   type StaticSlotKey,
@@ -2304,13 +2310,6 @@ function buildingTypeFor(
   return resolved;
 }
 
-function offerStatusDotClass(status: OfferStatus): string {
-  if (status === "accepted") return "bg-emerald-500";
-  if (status === "sent") return "bg-sky-500";
-  if (status === "draft") return "bg-amber-500";
-  return "bg-rose-500";
-}
-
 function readText(record: Record<string, unknown> | null, key: string): string {
   const value = record?.[key];
   return typeof value === "string" ? value : "";
@@ -2367,20 +2366,6 @@ function UnitDatum({ label, value }: { label: string; value: string }) {
 }
 
 const EXPORT_BLOCK_PREFIX = "Cannot export this offer yet";
-
-function offerIsHeldForApproval(offer: OfferRecord): boolean {
-  return offer.approval_status === "pending_approval";
-}
-
-function offerStatusLabel(offer: OfferRecord): string {
-  if (offerIsHeldForApproval(offer)) return "Pending approval";
-  return offer.status ?? "sent";
-}
-
-function offerStatusDotClassFor(offer: OfferRecord): string {
-  if (offerIsHeldForApproval(offer)) return "bg-amber-500";
-  return offerStatusDotClass(offer.status ?? "sent");
-}
 
 /**
  * One control for both places a manager can decide on a discount exception: the
