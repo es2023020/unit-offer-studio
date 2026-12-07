@@ -309,8 +309,8 @@ export async function handleProjectDelete(request: Request): Promise<Response> {
       const deletedPrefix = `${caller.companyId}/${projectId}/`;
       const orphans = companyObjects.filter((path) => {
         if (path.startsWith(deletedPrefix)) return false;
-        const segment = path.slice(caller.companyId.length + 1).split("/")[0];
-        return Boolean(segment) && !live.has(segment);
+        const segment = path.slice(caller.companyId.length + 1).split("/")[0] ?? "";
+        return segment !== "" && !live.has(segment);
       });
       orphansRemoved = await deleteObjects(cfg, orphans);
     }

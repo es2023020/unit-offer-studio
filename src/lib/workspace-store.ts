@@ -174,6 +174,11 @@ export type Project = {
   developer_email: string;
   developer_phone: string;
   disclaimer: string;
+  /**
+   * The admin has said this project's offers are ready to leave the building:
+   * the disclaimer and the master-plan pin are required from then on.
+   */
+  ready_to_send?: boolean;
   proposal_dossier?: ProposalDossier;
   created_by: string;
   created_at: string;

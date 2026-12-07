@@ -48,6 +48,7 @@ import {
 import {
   buildPaymentSchedule,
   createOfferSnapshot,
+  offerSetupIssues,
   validatePaymentPlan,
   validateUnitForOffer,
   type OfferSnapshotInput,
@@ -205,6 +206,20 @@ function OffersPage() {
     [plans, project?.id],
   );
   const selectedUnit = projectUnits.find((unit) => unit.id === unitId) ?? projectUnits[0] ?? null;
+  const selectedBuilding = buildings.find((item) => item.id === selectedUnit?.building_id) ?? null;
+  const setupIssues = project
+    ? offerSetupIssues({
+        disclaimer: project.disclaimer,
+        masterPlanPath: project.master_plan_path,
+        building: selectedBuilding
+          ? {
+              code: selectedBuilding.code,
+              master_plan_x: selectedBuilding.master_plan_x,
+              master_plan_y: selectedBuilding.master_plan_y,
+            }
+          : null,
+      })
+    : [];
 
   // An offer must never outlive the price it quotes, so its validity starts from the
   // unit's own price validity (30 days when the unit has none) and cannot run past it.
@@ -315,10 +330,6 @@ function OffersPage() {
       setError("Choose at least one payment plan.");
       return;
     }
-    if (!project.disclaimer.trim()) {
-      setError("Add the project’s legal disclaimer before creating an offer.");
-      return;
-    }
     if (!offerDate || validUntil < offerDate) {
       setError("The offer expiry date must be on or after the offer date.");
       return;
@@ -337,6 +348,23 @@ function OffersPage() {
     const building = buildings.find((item) => item.id === selectedUnit.building_id);
     if (!building) {
       setError("This unit’s building record is missing.");
+      return;
+    }
+    const issues = offerSetupIssues({
+      disclaimer: project.disclaimer,
+      masterPlanPath: project.master_plan_path,
+      building: {
+        code: building.code,
+        master_plan_x: building.master_plan_x,
+        master_plan_y: building.master_plan_y,
+      },
+    });
+    // Warnings, not gates, unless the admin has said this project is ready to
+    // send: then an unfinished disclaimer or a missing pin has to be fixed first.
+    if (project.ready_to_send && issues.length) {
+      setError(
+        `${issues.join(" ")} ${project.name} is marked ready to send, so these have to be done first.`,
+      );
       return;
     }
 
@@ -394,6 +422,7 @@ function OffersPage() {
       const buildingType = buildingTypeFor(selectedUnit, building, buildingTypes);
       const snapshot = createOfferSnapshot({
         fullProposal: true,
+        setupWarnings: issues,
         project,
         unit: toOfferUnit(selectedUnit),
         building: {
@@ -432,6 +461,11 @@ function OffersPage() {
         )) as unknown as typeof created;
       }
       setPreview(saved);
+      setNotice(
+        issues.length
+          ? `Offer created. Note for this project: ${issues.join(" ")}`
+          : "Offer created.",
+      );
       setClientName("");
       setClientEmail("");
       setClientPhone("");
@@ -1121,10 +1155,25 @@ function OffersPage() {
               </div>
             </div>
 
-            {project && !project.disclaimer.trim() ? (
-              <p className="text-sm text-destructive">
-                Add a legal disclaimer to {project.name} in Projects before creating an offer.
-              </p>
+            {project && setupIssues.length ? (
+              <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">
+                <p className="text-sm font-medium text-amber-900">
+                  {project.ready_to_send
+                    ? `${project.name} is marked ready to send, so these have to be done first:`
+                    : "This offer can be created now, and will be missing:"}
+                </p>
+                <ul className="mt-1 list-disc pl-5 text-sm text-amber-900">
+                  {setupIssues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+                {project.ready_to_send ? null : (
+                  <p className="mt-1 text-xs text-amber-800">
+                    Fix them in Projects when you can, or mark the project ready to send to make
+                    them required.
+                  </p>
+                )}
+              </div>
             ) : null}
 
             <div className="flex justify-end border-t border-border/80 pt-5">
@@ -1423,6 +1472,11 @@ function OfferDocument({
                 </span>
               ) : null}
             </p>
+            {snapshot.setupWarnings?.length ? (
+              <p className="mt-1 rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-xs text-amber-900">
+                Created before the project was finished: {snapshot.setupWarnings.join(" ")}
+              </p>
+            ) : null}
             <p className="text-xs text-muted-foreground tabular-nums">
               {snapshot.unit.code} · Valid through {formatDate(offer.valid_until)}
               {offer.approval_status === "pending_approval"

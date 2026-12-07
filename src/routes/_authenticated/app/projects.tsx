@@ -337,6 +337,7 @@ function ProjectsPage() {
         developer_phone: String(form.get("developer_phone") ?? "").trim(),
         disclaimer: String(form.get("disclaimer") ?? "").trim(),
         brand_color: String(form.get("brand_color") ?? "#1A3C34").trim() || "#1A3C34",
+        ready_to_send: form.get("ready_to_send") === "true",
       });
       setEditOpen(false);
       setNotice("Project details updated.");
@@ -2809,6 +2810,23 @@ function ProjectForm({
           placeholder="Prices, availability, and terms are subject to confirmation…"
         />
       </Field>
+      {initial ? (
+        <Field className="sm:col-span-2" label="Ready to send">
+          <label className="flex items-start gap-2 text-sm text-muted-foreground">
+            <input
+              className="mt-0.5 size-4"
+              defaultChecked={initial.ready_to_send ?? false}
+              name="ready_to_send"
+              type="checkbox"
+              value="true"
+            />
+            <span>
+              This project is ready to send: from now on an offer needs the legal disclaimer and
+              the building’s pin on the master plan before it can be created.
+            </span>
+          </label>
+        </Field>
+      ) : null}
       <div className="flex justify-end gap-2 sm:col-span-2">
         <Button className="whitespace-nowrap" onClick={onCancel} type="button" variant="outline">
           Cancel

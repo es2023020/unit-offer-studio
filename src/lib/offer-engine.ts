@@ -70,6 +70,8 @@ export type OfferSnapshotInput = {
   includedBrochurePages: Array<Record<string, unknown>>;
   plans: Array<{ plan: PaymentPlan; calculation: PaymentCalculation }>;
   fullProposal?: boolean;
+  /** Setup gaps the offer was created without. Shown with the offer, never on the client PDF. */
+  setupWarnings?: string[];
 };
 
 export function validatePaymentPlan(plan: PaymentPlan): string[] {
@@ -368,12 +370,37 @@ export function evaluateDiscountApproval(
   };
 }
 
+/**
+ * What a project is still missing before its offers look finished: a legal
+ * disclaimer, a master plan, and a pin for the building the unit sits in.
+ *
+ * These are warnings, not gates. A developer sends offers from a sheet long
+ * before the brochure is finished, and refusing to produce the document at that
+ * point makes the app useless on day one. The screen blocks on them only when
+ * the admin has marked the project ready to send.
+ */
+export function offerSetupIssues(input: {
+  disclaimer: string;
+  masterPlanPath: string | null | undefined;
+  building: { code?: string; master_plan_x: number | null; master_plan_y: number | null } | null;
+}): string[] {
+  const issues: string[] = [];
+  if (!input.disclaimer.trim()) {
+    issues.push("This project has no legal disclaimer yet.");
+  }
+  if (!input.masterPlanPath) {
+    issues.push("This project has no master plan uploaded yet.");
+  }
+  if (!input.building) {
+    issues.push("This unit’s building is missing, so it has no pin on the master plan.");
+  } else if (input.building.master_plan_x === null || input.building.master_plan_y === null) {
+    issues.push(
+      `Building ${input.building.code ?? ""} has no pin on the master plan yet.`.replace("  ", " "),
+    );
+  }
+  return issues;
+}
+
 export function createOfferSnapshot(input: OfferSnapshotInput): OfferSnapshotInput {
-  if (input.building.master_plan_x === null || input.building.master_plan_y === null) {
-    throw new Error("Set this building’s pin on the master plan before creating an offer.");
-  }
-  if (!input.project["master_plan_path"]) {
-    throw new Error("Upload a master plan before creating an offer.");
-  }
   return JSON.parse(JSON.stringify(input)) as OfferSnapshotInput;
 }

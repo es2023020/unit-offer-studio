@@ -5,6 +5,7 @@ import {
   calculateOfferFinancialSummary,
   createOfferSnapshot,
   evaluateDiscountApproval,
+  offerSetupIssues,
   validatePaymentPlan,
   validateUnitForOffer,
   type OfferUnit,
@@ -154,17 +155,36 @@ describe("payment plan rules", () => {
     ).toContain("This unit’s price has expired. Update the price before creating an offer.");
   });
 
-  it("requires a master-plan pin before creating an offer", () => {
-    expect(() =>
-      createOfferSnapshot({
-        project: { name: "Northline", master_plan_path: "northline/master.png" },
-        unit: sampleUnit(),
-        building: { id: "building-1", code: "A", master_plan_x: null, master_plan_y: 50 },
-        buildingType: null,
-        includedBrochurePages: [],
-        plans: [],
+  it("names the setup gaps instead of refusing to create the offer", () => {
+    const snapshot = createOfferSnapshot({
+      project: { name: "Northline", master_plan_path: "northline/master.png" },
+      unit: sampleUnit(),
+      building: { id: "building-1", code: "A", master_plan_x: null, master_plan_y: 50 },
+      buildingType: null,
+      includedBrochurePages: [],
+      plans: [],
+    });
+    expect(snapshot.unit.code).toBe(sampleUnit().code);
+
+    expect(
+      offerSetupIssues({
+        disclaimer: "",
+        masterPlanPath: null,
+        building: { code: "A", master_plan_x: null, master_plan_y: 50 },
       }),
-    ).toThrow("Set this building’s pin on the master plan before creating an offer.");
+    ).toEqual([
+      "This project has no legal disclaimer yet.",
+      "This project has no master plan uploaded yet.",
+      "Building A has no pin on the master plan yet.",
+    ]);
+
+    expect(
+      offerSetupIssues({
+        disclaimer: "Prices subject to change.",
+        masterPlanPath: "northline/master.png",
+        building: { code: "A", master_plan_x: 20, master_plan_y: 30 },
+      }),
+    ).toEqual([]);
   });
 
   it("keeps an offer snapshot unchanged when the source project changes", () => {
