@@ -23,6 +23,8 @@
  * handed over by the admin who typed or generated them.
  */
 
+import { recordAudit } from "@/lib/audit.server";
+
 type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -42,7 +44,7 @@ function config(): SupabaseConfig | null {
   return { url, anonKey, serviceKey };
 }
 
-type Caller = { id: string; token: string; companyId: string; role: string };
+type Caller = { id: string; token: string; email: string; companyId: string; role: string };
 
 async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller | Response> {
   const header = request.headers.get("authorization") ?? "";
@@ -51,6 +53,7 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
     return jsonResponse({ error: "session_expired", message: "Sign in to continue." }, 401);
   }
   let userId: string | undefined;
+  let email = "";
   try {
     const res = await fetch(`${cfg.url}/auth/v1/user`, {
       headers: { apikey: cfg.anonKey, Authorization: `Bearer ${token}` },
@@ -62,7 +65,9 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
         401,
       );
     }
-    userId = ((await res.json()) as { id?: string }).id;
+    const account = (await res.json()) as { id?: string; email?: string };
+    userId = account.id;
+    email = account.email ?? "";
   } catch {
     return jsonResponse(
       { error: "session_expired", message: "Could not check your session. Sign in again." },
@@ -94,7 +99,13 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
       403,
     );
   }
-  return { id: userId, token, companyId: row.company_id, role: row.role ?? "agent" };
+  return {
+    id: userId,
+    token,
+    email: email || userId,
+    companyId: row.company_id,
+    role: row.role ?? "agent",
+  };
 }
 
 function messageFrom(body: unknown, fallback: string): string {
@@ -374,7 +385,23 @@ async function handleCreateAgent(
       400,
     );
   }
-  return jsonResponse({ user_id: account.userId, email, role: "agent" });
+  const auditError = await recordAudit(
+    { url: cfg.url, serviceKey: cfg.serviceKey },
+    caller.companyId,
+    { id: caller.id, email: caller.email },
+    {
+      action: "agent.created",
+      entityType: "membership",
+      entityId: account.userId,
+      summary: `Created agent account ${email}${name ? ` (${name})` : ""}.`,
+    },
+  );
+  return jsonResponse({
+    user_id: account.userId,
+    email,
+    role: "agent",
+    ...(auditError ? { auditError } : {}),
+  });
 }
 
 /** The target must be a member of the caller's own company. */

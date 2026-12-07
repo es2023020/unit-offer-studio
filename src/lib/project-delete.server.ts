@@ -31,6 +31,8 @@ const CHILD_TABLES = [
   "building_types",
 ] as const;
 
+import { recordAudit } from "@/lib/audit.server";
+
 type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -50,7 +52,7 @@ function config(): SupabaseConfig | null {
   return { url, anonKey, serviceKey };
 }
 
-type Caller = { id: string; token: string; companyId: string; role: string };
+type Caller = { id: string; token: string; email: string; companyId: string; role: string };
 
 async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller | Response> {
   const header = request.headers.get("authorization") ?? "";
@@ -59,6 +61,7 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
     return jsonResponse({ error: "session_expired", message: "Sign in to continue." }, 401);
   }
   let userId: string | undefined;
+  let email = "";
   try {
     const res = await fetch(`${cfg.url}/auth/v1/user`, {
       headers: { apikey: cfg.anonKey, Authorization: `Bearer ${token}` },
@@ -70,8 +73,9 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
         401,
       );
     }
-    const payload = (await res.json()) as { id?: string };
+    const payload = (await res.json()) as { id?: string; email?: string };
     userId = payload.id;
+    email = payload.email ?? "";
   } catch {
     return jsonResponse(
       { error: "session_expired", message: "Could not confirm your session. Sign in again." },
@@ -96,6 +100,7 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
   return {
     id: userId,
     token,
+    email: email || userId,
     companyId: membership.company_id,
     role: membership.role ?? "agent",
   };
@@ -318,8 +323,21 @@ export async function handleProjectDelete(request: Request): Promise<Response> {
     storageError = cause instanceof Error ? cause.message : "Files could not be removed.";
   }
 
+  const auditError = await recordAudit(
+    { url: cfg.url, serviceKey: cfg.serviceKey },
+    caller.companyId,
+    { id: caller.id, email: caller.email },
+    {
+      action: "project.deleted",
+      entityType: "project",
+      entityId: projectId,
+      summary: `Deleted project "${owned[0]?.name ?? projectId}" with ${objectsRemoved} file(s) and ${orphansRemoved} leftover file(s).`,
+    },
+  );
+
   return jsonResponse({
     ok: true,
+    ...(auditError ? { auditError } : {}),
     projectId,
     // The name is returned so the screen can say which project it deleted. A
     // delete that removes a different project than the one on screen is the kind

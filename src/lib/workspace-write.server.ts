@@ -10,7 +10,9 @@
  * The table list is an allowlist. Anything not on it is a 404, so a new table
  * cannot be written through this route by accident.
  */
-type SupabaseConfig = { url: string; anonKey: string };
+import { recordAudit, withAudit, type AuditEntry } from "@/lib/audit.server";
+
+type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
 
 const WRITABLE_TABLES = new Set([
   "projects",
@@ -41,11 +43,15 @@ function config(): SupabaseConfig | null {
   const anonKey = (
     process.env["SUPABASE_ANON_KEY"] ?? process.env["SUPABASE_PUBLISHABLE_KEY"] ?? ""
   ).trim();
+  // The audit row is written with the service key: the audit table refuses the
+  // signed-in role by design, and a trail that only admins can write is not a
+  // trail. The key never leaves the server.
+  const serviceKey = (process.env["SUPABASE_SERVICE_ROLE_KEY"] ?? "").trim();
   if (!url || !anonKey) return null;
-  return { url, anonKey };
+  return { url, anonKey, serviceKey };
 }
 
-type Caller = { id: string; token: string; companyId: string; role: string };
+type Caller = { id: string; token: string; email: string; companyId: string; role: string };
 
 async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller | Response> {
   const header = request.headers.get("authorization") ?? "";
@@ -54,6 +60,7 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
     return jsonResponse({ error: "session_expired", message: "Sign in to save changes." }, 401);
   }
   let userId: string | undefined;
+  let email = "";
   try {
     const res = await fetch(`${cfg.url}/auth/v1/user`, {
       headers: { apikey: cfg.anonKey, Authorization: `Bearer ${token}` },
@@ -65,7 +72,9 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
         401,
       );
     }
-    userId = ((await res.json()) as { id?: string }).id;
+    const account = (await res.json()) as { id?: string; email?: string };
+    userId = account.id;
+    email = account.email ?? "";
   } catch {
     return jsonResponse(
       { error: "session_expired", message: "Could not check your session. Sign in again." },
@@ -103,7 +112,13 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
       403,
     );
   }
-  return { id: userId, token, companyId: row.company_id, role: row.role ?? "agent" };
+  return {
+    id: userId,
+    token,
+    email: email || userId,
+    companyId: row.company_id,
+    role: row.role ?? "agent",
+  };
 }
 
 /**
@@ -224,6 +239,62 @@ async function countRows(
   return Number.isFinite(total) ? total : null;
 }
 
+/**
+ * What to record for a write, in the words someone reading the trail later needs.
+ * A table with nothing worth recording returns null.
+ */
+function auditEntryFor(
+  table: string,
+  method: "POST" | "PATCH",
+  rows: Array<Record<string, unknown>>,
+  ids: string[],
+): AuditEntry | null {
+  const first = rows[0] ?? {};
+  const entityId = ids[0] ?? (typeof first["project_id"] === "string" ? first["project_id"] : "");
+  const name = typeof first["name"] === "string" ? first["name"] : "";
+  if (table === "projects") {
+    return {
+      action: method === "POST" ? "project.created" : "project.updated",
+      entityType: "project",
+      entityId,
+      summary:
+        method === "POST"
+          ? `Created project${name ? ` "${name}"` : ""}.`
+          : `Updated project${name ? ` "${name}"` : ""}: ${Object.keys(first)
+              .filter((key) => !["id", "created_at", "updated_at", "company_id"].includes(key))
+              .join(", ")}.`,
+    };
+  }
+  if (table === "brochure_pages") {
+    return {
+      action: "brochure.pages_saved",
+      entityType: "project",
+      entityId,
+      summary: `Saved ${rows.length} brochure page(s)${name ? ` for "${name}"` : ""}.`,
+    };
+  }
+  if (table === "payment_plans") {
+    return {
+      action: method === "POST" ? "payment_plan.created" : "payment_plan.updated",
+      entityType: "payment_plan",
+      entityId,
+      summary:
+        method === "POST"
+          ? `Created a payment plan${name ? ` "${name}"` : ""}.`
+          : `Updated a payment plan${name ? ` "${name}"` : ""}.`,
+    };
+  }
+  if (table === "project_documents") {
+    return {
+      action: "document.added",
+      entityType: "document",
+      entityId,
+      summary: `Added document${name ? ` "${name}"` : ""}.`,
+    };
+  }
+  return null;
+}
+
 export async function handleWorkspaceWrite(request: Request): Promise<Response> {
   const cfg = config();
   if (!cfg) {
@@ -301,7 +372,17 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
         409,
       );
     }
-    return jsonResponse({ ok: true, rows: payload?.rows ?? [], written }, 200);
+    const entry = auditEntryFor(table, "POST", uniform, insertedIds);
+    const response2 = jsonResponse({ ok: true, rows: payload?.rows ?? [], written }, 200);
+    if (!entry) return response2;
+    return await withAudit(response2, () =>
+      recordAudit(
+        { url: cfg.url, serviceKey: cfg.serviceKey },
+        caller.companyId,
+        { id: caller.id, email: caller.email },
+        entry,
+      ),
+    );
   }
 
   if (request.method === "PATCH") {
@@ -310,7 +391,23 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     if (!id || !fields) {
       return jsonResponse({ error: "bad_request", message: "Nothing to update." }, 400);
     }
-    return rest(cfg, caller, `${table}?id=eq.${encodeURIComponent(id)}`, "PATCH", cleanRow(fields, true));
+    const response = await rest(
+      cfg,
+      caller,
+      `${table}?id=eq.${encodeURIComponent(id)}`,
+      "PATCH",
+      cleanRow(fields, true),
+    );
+    const entry = auditEntryFor(table, "PATCH", [{ ...cleanRow(fields, true) }], [id]);
+    if (!response.ok || !entry) return response;
+    return await withAudit(response, () =>
+      recordAudit(
+        { url: cfg.url, serviceKey: cfg.serviceKey },
+        caller.companyId,
+        { id: caller.id, email: caller.email },
+        entry,
+      ),
+    );
   }
 
   if (request.method === "DELETE") {

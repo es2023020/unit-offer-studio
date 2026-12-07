@@ -13,6 +13,7 @@
  * lands or leaves nothing behind.
  */
 
+import { recordAudit, withAudit } from "@/lib/audit.server";
 import { parseCsv } from "@/lib/csv";
 import { readXlsxSheets } from "@/lib/xlsx";
 import {
@@ -46,7 +47,7 @@ function config(): SupabaseConfig | null {
   return { url, anonKey, serviceKey };
 }
 
-type Caller = { id: string; companyId: string; role: string };
+type Caller = { id: string; email: string; companyId: string; role: string };
 
 async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller | Response> {
   const header = request.headers.get("authorization") ?? "";
@@ -55,6 +56,7 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
     return jsonResponse({ error: "session_expired", message: "Sign in to import." }, 401);
   }
   let userId: string | undefined;
+  let email = "";
   try {
     const res = await fetch(`${cfg.url}/auth/v1/user`, {
       headers: { apikey: cfg.anonKey, Authorization: `Bearer ${token}` },
@@ -66,7 +68,9 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
         401,
       );
     }
-    userId = ((await res.json()) as { id?: string }).id;
+    const account = (await res.json()) as { id?: string; email?: string };
+    userId = account.id;
+    email = account.email ?? "";
   } catch {
     return jsonResponse({ error: "session_expired", message: "Could not confirm your session." }, 401);
   }
@@ -80,7 +84,12 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
   if (!membership?.company_id) {
     return jsonResponse({ error: "no_company", message: "This account has no company." }, 403);
   }
-  return { id: userId, companyId: membership.company_id, role: membership.role ?? "agent" };
+  return {
+    id: userId,
+    email: email || userId,
+    companyId: membership.company_id,
+    role: membership.role ?? "agent",
+  };
 }
 
 async function rest<T>(
@@ -342,8 +351,27 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
     );
   }
 
+  // The trail names the file and what it did, so two imports of the same sheet
+  // can be told apart later: "imported a sheet" would not.
+  const auditError = await recordAudit(
+    cfg,
+    caller.companyId,
+    { id: caller.id, email: caller.email },
+    {
+      action: "import.applied",
+      entityType: "project",
+      entityId: projectId || caller.companyId,
+      summary: `Imported ${file.name}: ${plan.added.length} units added, ${plan.changed.length} updated, ${
+        removeMissing ? plan.missing.length : 0
+      } removed, ${createdProjectIds.size} project(s) and ${createdBuildingIds.size} building(s) created, ${
+        combined.sheetNames.length
+      } sheet(s) read, ${plan.issues.length} row(s) skipped.`,
+    },
+  );
+
   return jsonResponse({
     ok: true,
+    ...(auditError ? { auditError } : {}),
     added: plan.added.length,
     changed: plan.changed.length,
     removed: removeMissing ? plan.missing.length : 0,
