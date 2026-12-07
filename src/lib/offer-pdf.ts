@@ -1,7 +1,7 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
 import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
-import { scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
+import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
 import { jsPDF } from "jspdf";
 
@@ -2048,15 +2048,30 @@ function drawPaymentPlanSpread(
   y += 13;
 
   const tableW = page.w - 28;
-  const cols = {
-    num: 16,
-    label: 24,
-    date: page.w * 0.42,
-    share: page.w * 0.55,
-    unit: page.w * 0.68,
-    garage: page.w * 0.81,
-    total: page.w - 16,
-  };
+  // A unit with no garage showed a column of dashes and a garage total of 0.00,
+  // which leaves a client wondering what they are not being charged for. The column
+  // only exists when there is a garage charge somewhere in this schedule.
+  const showGarage =
+    snapshot.unit.garagePrice > 0 || calculation.installments.some((row) => row.garageAmount > 0);
+  const cols = showGarage
+    ? {
+        num: 16,
+        label: 24,
+        date: page.w * 0.42,
+        share: page.w * 0.55,
+        unit: page.w * 0.68,
+        garage: page.w * 0.81,
+        total: page.w - 16,
+      }
+    : {
+        num: 16,
+        label: 24,
+        date: page.w * 0.42,
+        share: page.w * 0.57,
+        unit: page.w * 0.74,
+        garage: page.w * 0.81,
+        total: page.w - 16,
+      };
 
   const drawTableHeader = (currY: number): number => {
     doc.setFillColor(...brandColor);
@@ -2069,7 +2084,7 @@ function drawPaymentPlanSpread(
     doc.text("Due Date", cols.date, currY + 5);
     doc.text("Share", cols.share, currY + 5, { align: "right" });
     doc.text("Unit Payment", cols.unit, currY + 5, { align: "right" });
-    doc.text("Garage", cols.garage, currY + 5, { align: "right" });
+    if (showGarage) doc.text("Garage", cols.garage, currY + 5, { align: "right" });
     doc.text("Total", cols.total, currY + 5, { align: "right" });
     return currY + 7.5;
   };
@@ -2101,19 +2116,25 @@ function drawPaymentPlanSpread(
     doc.setFontSize(8.2);
     doc.setTextColor(...INK);
     doc.text(String(row.number), cols.num, y + 4.8);
-    const labelText = row.deliveryMilestone ? `${row.label} (Delivery)` : row.label;
+    // Derived at render, not carried from the row: an offer saved before the label
+    // fix still holds "Quarterly instalment 1-16 39/48" in its snapshot, and that
+    // must not reach a client because the stored row was never rebuilt.
+    const baseLabel = renderRowLabel(row.label);
+    const labelText = row.deliveryMilestone ? `${baseLabel} (Delivery)` : baseLabel;
     doc.text(labelText, cols.label, y + 4.8, { maxWidth: cols.date - cols.label - 4 });
     doc.setTextColor(...MUTED);
     doc.text(formatDate(row.date), cols.date, y + 4.8);
     doc.setTextColor(...INK);
     doc.text(`${row.percentage.toFixed(2)}%`, cols.share, y + 4.8, { align: "right" });
     doc.text(formatCurrency(row.amount, currency), cols.unit, y + 4.8, { align: "right" });
-    doc.text(
-      row.garageAmount > 0 ? formatCurrency(row.garageAmount, currency) : "—",
-      cols.garage,
-      y + 4.8,
-      { align: "right" },
-    );
+    if (showGarage) {
+      doc.text(
+        row.garageAmount > 0 ? formatCurrency(row.garageAmount, currency) : "—",
+        cols.garage,
+        y + 4.8,
+        { align: "right" },
+      );
+    }
     doc.setFont("helvetica", "bold");
     doc.text(formatCurrency(row.totalAmount, currency), cols.total, y + 4.8, { align: "right" });
     y += 7;
@@ -2131,7 +2152,9 @@ function drawPaymentPlanSpread(
   doc.setTextColor(...INK);
   doc.text("Schedule Total", cols.label, y + 5.4);
   doc.text(formatCurrency(sumPrincipal, currency), cols.unit, y + 5.4, { align: "right" });
-  doc.text(formatCurrency(sumGarage, currency), cols.garage, y + 5.4, { align: "right" });
+  if (showGarage) {
+    doc.text(formatCurrency(sumGarage, currency), cols.garage, y + 5.4, { align: "right" });
+  }
   doc.text(formatCurrency(sumTotal, currency), cols.total, y + 5.4, { align: "right" });
   y += 11;
 

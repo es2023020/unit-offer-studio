@@ -74,3 +74,23 @@ export function scheduleCounts(rows: Array<{ deliveryMilestone?: boolean; label?
   if (handover) parts.push(`${handover} handover`);
   return parts.join(" · ");
 }
+
+/**
+ * The label as printed, derived at render time.
+ *
+ * An offer saved before the label fix still holds "Quarterly instalment 1-16
+ * 39/48": the "1-16" is a range left over from a split that no longer exists, and
+ * the "39/48" is the row's real position in its series. So the stale range goes and
+ * the position stays, whatever the stored row says.
+ */
+export function renderRowLabel(label: string): string {
+  const text = (label ?? "").trim();
+  const indexMatch = text.match(TRAILING_INDEX);
+  const index = indexMatch ? indexMatch[0].trim() : "";
+  const base = (indexMatch ? text.slice(0, text.length - indexMatch[0].length) : text)
+    .replace(TRAILING_RANGE, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!base) return index || "Payment";
+  return index ? `${base} ${index}` : base;
+}
