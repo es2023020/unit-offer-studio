@@ -47,7 +47,7 @@ export function normalizeHeader(value: string): string {
 
 const HEADER_ALIASES: Record<ImportField, string[]> = {
   project: ["project", "development", "compound", "phase", "villages", "village"],
-  code: ["code", "unitcode", "unit", "unitid", "unitno", "unitnumber", "unitname", "apartment", "apt"],
+  code: ["code", "unitcode", "unit", "unitid", "unitno", "unitnumber", "unitname", "name", "apartment", "apt"],
   building: ["building", "buildingcode", "block", "buildingname", "tower"],
   building_type: ["buildingtype", "floorplantype", "unittype", "unitconfiguration", "layout", "typology"],
   floor: ["floor", "level", "storey"],
@@ -66,6 +66,8 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
     "bua",
     "netarea",
     "totalarea",
+    "space",
+    "meterspace",
   ],
   bedrooms: ["bedrooms", "bedroom", "beds", "br", "rooms"],
   finishing: ["finishing", "finish", "finishtype"],
@@ -114,7 +116,9 @@ function headerScore(row: string[]): number {
 export function detectHeaderRow(rows: string[][]): number {
   let bestIndex = 0;
   let bestScore = 0;
-  const limit = Math.min(rows.length, 10);
+  // Exporters put their title block, filters and a blank line above the header;
+  // a real sheet's header can sit a dozen rows down.
+  const limit = Math.min(rows.length, 40);
   for (let index = 0; index < limit; index += 1) {
     const score = headerScore(rows[index] ?? []);
     if (score > bestScore) {
@@ -431,7 +435,33 @@ export function buildImportPlan(input: {
 
   const baseLine = (input.headerRow ?? 0) + 2;
 
-  rows.forEach((row, index) => {
+  // Merged cells: a project or building name is written once and the rows under
+  // it are blank. Carrying the value down is what makes those rows belong to the
+  // right project instead of inventing one called "Subtotal".
+  let lastProject = "";
+  let lastBuilding = "";
+  const filledRows = rows.map((row) => {
+    const copy = [...row];
+    if (mapping.project) {
+      const index = headers.indexOf(mapping.project);
+      if (index >= 0) {
+        const value = (copy[index] ?? "").trim();
+        if (value) lastProject = value;
+        else if (lastProject) copy[index] = lastProject;
+      }
+    }
+    if (mapping.building) {
+      const index = headers.indexOf(mapping.building);
+      if (index >= 0) {
+        const value = (copy[index] ?? "").trim();
+        if (value) lastBuilding = value;
+        else if (lastBuilding) copy[index] = lastBuilding;
+      }
+    }
+    return copy;
+  });
+
+  filledRows.forEach((row, index) => {
     const line = index + baseLine;
     if (isFooterRow(row)) return;
     const code = read(row, "code");
@@ -486,10 +516,10 @@ export function buildImportPlan(input: {
       if (mapping.building && !buildingCode) rowIssues.push("building is missing");
       // Required means refused, not silently zero: a unit is never written with
       // no area or no price.
-      if (!Number.isFinite(area) || area <= 0) {
-        rowIssues.push(
-          mapping.area ? "area is not a number" : "the sheet has no area column mapped",
-        );
+      // A sheet with no area column is imported without areas, and the preview
+      // says so; a sheet that has the column but a bad cell is refused.
+      if (mapping.area && (!Number.isFinite(area) || area <= 0)) {
+        rowIssues.push("area is not a number");
       }
       if (!Number.isFinite(price) || price <= 0) {
         rowIssues.push(
