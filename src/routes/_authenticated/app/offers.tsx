@@ -96,6 +96,16 @@ import {
   updateOfferStatus,
 } from "@/lib/workspace-store";
 
+/**
+ * The offer's snapshot, recomputed from the plan it already holds, memoised on the offer
+ * record. Returning a fresh object on every render gave the asset effect a new dependency
+ * each time, so it re-ran, set state, and rendered again until React threw "Maximum update
+ * depth exceeded" - the export never came back and printed nothing.
+ */
+export function usePreviewSnapshot(preview: OfferRecord | null): OfferSnapshotInput | null {
+  return useMemo(() => (preview ? recalculateSnapshot(preview.snapshot) : null), [preview]);
+}
+
 export const Route = createFileRoute("/_authenticated/app/offers")({
   validateSearch: (
     search: Record<string, unknown>,
@@ -265,7 +275,12 @@ function OffersPage() {
   // An offer stores the schedule it was created with. Recomputing from the plan it
   // already holds means an old offer renders the corrected model rather than the
   // wrong answer it was saved with.
-  const previewSnapshot = preview ? recalculateSnapshot(preview.snapshot) : null;
+  //
+  // The recompute is memoised on the offer record, not run on every render. A fresh
+  // snapshot object on every render gave previewPaths a new identity, which re-ran the asset
+  // effect below, which set state, which rendered again: React stopped it with
+  // "Maximum update depth exceeded" and the export never returned.
+  const previewSnapshot = usePreviewSnapshot(preview);
   const previewPaths = useMemo(
     () => (previewSnapshot ? collectSnapshotAssetPaths(previewSnapshot) : []),
     [previewSnapshot],
