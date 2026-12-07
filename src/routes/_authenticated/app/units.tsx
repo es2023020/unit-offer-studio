@@ -38,6 +38,7 @@ import {
   deleteRow,
   deleteRows,
   hasServerSession,
+  importUnitsFromSheet,
   persistRows,
   updateRow,
 } from "@/lib/workspace-write";
@@ -141,6 +142,9 @@ function UnitsPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvName, setCsvName] = useState("");
+  // The uploaded file itself, kept so the server can read it. The rows stay in
+  // state for the preview only; the import does not send them.
+  const [importFile, setImportFile] = useState<File | null>(null);
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<ImportMapping>(() => emptyMapping());
@@ -288,6 +292,7 @@ function UnitsPage() {
         return;
       }
       setHeaderRow(0);
+      setImportFile(file);
       setCsvName(
         combined.sheetNames.length > 1
           ? `${file.name} · ${combined.sheetNames.length} sheets`
@@ -608,6 +613,48 @@ function UnitsPage() {
     setError("");
     setNotice("");
     setBusy(true);
+
+    // A signed-in import is the server's job. The browser held every row of a
+    // 1,393-unit sheet and died doing it; the file goes up instead and only the
+    // summary comes back.
+    if (importFile && (await hasServerSession())) {
+      try {
+        const summary = await importUnitsFromSheet(importFile, {
+          projectId: project.id,
+          mapping,
+          removeMissing,
+        });
+        setCsvOpen(false);
+        setCsvName("");
+        setImportFile(null);
+        setHeaders([]);
+        setRows([]);
+        setRemoveMissing(false);
+        setNotice(
+          [
+            `${summary.added} added`,
+            summary.changed ? `${summary.changed} updated` : null,
+            summary.removed ? `${summary.removed} removed` : null,
+            summary.projectsCreated ? `${summary.projectsCreated} project(s) created` : null,
+            summary.buildingsCreated ? `${summary.buildingsCreated} building(s) created` : null,
+            summary.issueCount ? `${summary.issueCount} row(s) skipped` : null,
+          ]
+            .filter(Boolean)
+            .join(", ") + ".",
+        );
+        await router.invalidate();
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "The sheet was not imported. Nothing was saved to the database.",
+        );
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     try {
       // Projects and buildings the sheet names are created first, so the units
       // have somewhere real to live.
@@ -695,6 +742,7 @@ function UnitsPage() {
 
       setCsvOpen(false);
       setCsvName("");
+      setImportFile(null);
       setHeaders([]);
       setRows([]);
       setRemoveMissing(false);

@@ -123,10 +123,14 @@ function columnIndex(reference: string): number {
 
 function rowsFrom(xml: string, shared: string[]): string[][] {
   const rows: string[][] = [];
-  const rowMatches = xml.match(/<row\b[\s\S]*?<\/row>|<row\b[^>]*\/>/g) ?? [];
+  const rowMatches = xml.match(/<row\b[^>]*\/>|<row\b[\s\S]*?<\/row>/g) ?? [];
   for (const rowXml of rowMatches) {
     const cells: string[] = [];
-    const cellMatches = rowXml.match(/<c\b[\s\S]*?<\/c>|<c\b[^>]*\/>/g) ?? [];
+    // The self-closing form must be tried first. With the paired form first, an
+    // empty cell (<c r="G2" s="3"/>) matched from its own "<c" up to the next
+    // "</c>", swallowing the cells after it: every value shifted left, so a price
+    // landed in the area column and the sheet looked plausible but was wrong.
+    const cellMatches = rowXml.match(/<c\b[^>]*\/>|<c\b[\s\S]*?<\/c>/g) ?? [];
     let cursor = 0;
     for (const cellXml of cellMatches) {
       const reference = /r="([A-Z]+)\d+"/i.exec(cellXml)?.[1] ?? "";

@@ -171,3 +171,62 @@ export async function deleteProjectCascade(projectId: string): Promise<{
 }> {
   return await request("/api/projects/delete", "POST", { projectId });
 }
+
+export type ImportSummary = {
+  added: number;
+  changed: number;
+  removed: number;
+  unchanged: number;
+  issues: string[];
+  issueCount: number;
+  projectsCreated: number;
+  buildingsCreated: number;
+  typesCreated: number;
+  buildingStrategyNote: string;
+  written: number;
+  sheets: string[];
+  headerRow: number;
+};
+
+/**
+ * Import a sheet on the server.
+ *
+ * The browser used to plan and write the whole sheet itself, and on a real SODIC
+ * file that killed the tab: the file goes up, the server plans and writes it, and
+ * only a summary comes back. A failure comes back as an error, with nothing left
+ * behind.
+ */
+export async function importUnitsFromSheet(
+  file: File,
+  options: { projectId: string; mapping: unknown; removeMissing: boolean },
+): Promise<ImportSummary> {
+  const token = await accessToken();
+  if (!token) throw new SessionExpiredError();
+
+  const form = new FormData();
+  form.append("file", file);
+  form.append("projectId", options.projectId);
+  form.append("mapping", JSON.stringify(options.mapping));
+  form.append("removeMissing", String(options.removeMissing));
+
+  let response: Response;
+  try {
+    response = await fetch("/api/units/import", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: form,
+    });
+  } catch {
+    throw new ServerWriteError("Could not reach the server. Nothing was saved.", 0);
+  }
+  const payload = (await response.json().catch(() => null)) as
+    | (Partial<ImportSummary> & { error?: string; message?: string })
+    | null;
+  if (!response.ok) {
+    if (response.status === 401 || payload?.error === "session_expired") {
+      throw new SessionExpiredError(payload?.message ?? undefined);
+    }
+    throw new ServerWriteError(payload?.message ?? "The sheet was not imported.", response.status);
+  }
+  return payload as ImportSummary;
+}

@@ -250,3 +250,37 @@ describe("mapping a real sheet", () => {
     ).toEqual(["Building"]);
   });
 });
+
+describe("maintenance is a percentage, not a fee", () => {
+  // SODIC's sheet carries "Maintenance Fees per SQM" at 5,769,700. It matched the
+  // maintenance aliases and went in as a percent, and the units table refused the
+  // whole import: "numeric field overflow, precision 6 scale 3".
+  const headers = [
+    "Unit Name",
+    "Parcel Commercial Name: Block Name",
+    "Unit Gross Area",
+    "Unit Price",
+    "Maintenance Fees per SQM",
+  ];
+
+  it("does not map a per-square-metre fee to the maintenance percent", () => {
+    const mapping = suggestMapping(headers);
+    expect(mapping.maintenance_percent).toBe("");
+  });
+
+  it("leaves maintenance at 0 and says so when a fee column is mapped to it", () => {
+    const mapping = { ...emptyMapping(), ...suggestMapping(headers) };
+    mapping.maintenance_percent = "Maintenance Fees per SQM";
+    const plan = buildImportPlan({
+      rows: [["A-01", "B1", "167", "57697000", "5769700"]],
+      headers,
+      mapping,
+      projectId: "p1",
+      buildings: [building],
+      buildingTypes: [type],
+      existingUnits: [],
+    });
+    expect(plan.added[0]?.maintenance_percent).toBe(0);
+    expect(plan.issues.join(" ")).toContain("holds a fee, not a percentage");
+  });
+});

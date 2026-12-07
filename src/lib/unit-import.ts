@@ -255,6 +255,13 @@ export function suggestMapping(headers: string[]): ImportMapping {
   // the finishing type, and mapping it there wrote blanks into every unit.
   const isPriceLike = (header: string) => /price|cost|amount|total|value/.test(header);
 
+  // A percentage is a rate, not money and not a fee. SODIC's sheet carries
+  // "Maintenance Fees per SQM" (5,769,700 per square metre), which matched the
+  // maintenance aliases and was written as a percent: the units table holds a
+  // percent to three decimals, so the whole import was refused by the database.
+  const isMoneyPerArea = (header: string) =>
+    /sqm|sq\.?m|per\s*(square|sq)|persqm|fee|cost|price|amount/.test(header);
+
   // Area: a sheet usually carries several area columns and the land plot is the
   // one that is empty for apartments. The gross or sellable area is what a unit
   // is sold on, so those are tried before the aliases run.
@@ -300,7 +307,8 @@ export function suggestMapping(headers: string[]): ImportMapping {
         !taken.has(position) &&
         Boolean(header) &&
         HEADER_ALIASES[field.key].includes(header) &&
-        (field.key === "list_price" || field.key === "garage_price" || !isPriceLike(header)),
+        (field.key === "list_price" || field.key === "garage_price" || !isPriceLike(header)) &&
+        (field.key !== "maintenance_percent" || !isMoneyPerArea(header)),
     );
     if (index >= 0) {
       mapping[field.key] = headers[index] ?? "";
@@ -321,6 +329,7 @@ export function suggestMapping(headers: string[]): ImportMapping {
     normalized.forEach((header, position) => {
       if (taken.has(position) || !header) return;
       if (field.key !== "list_price" && field.key !== "garage_price" && isPriceLike(header)) return;
+      if (field.key === "maintenance_percent" && isMoneyPerArea(header)) return;
       for (const alias of aliases) {
         if (!header.includes(alias)) continue;
         // A column that starts with the alias is the one meant: "Built Area
@@ -544,6 +553,7 @@ export function buildImportPlan(input: {
   const buildingsToCreate: PendingBuilding[] = [];
   const buildingTypesToCreate: Array<{ key: string; project: string; name: string }> = [];
   const issues: string[] = [];
+  let percentRejected = 0;
   const added: PreparedUnit[] = [];
   const changed: UnitChange[] = [];
   let unchanged = 0;
@@ -811,7 +821,13 @@ export function buildImportPlan(input: {
     if (mapping.price_valid_until) fields.price_valid_until = dateFrom(read(row, "price_valid_until"));
     if (mapping.maintenance_percent) {
       const percent = numberFrom(read(row, "maintenance_percent"));
-      if (Number.isFinite(percent)) fields.maintenance_percent = Math.max(0, percent);
+      // A percent over 100 is not a percent: the column holds a fee or a total,
+      // and writing it would fail the units table's three-decimal percent column.
+      if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+        fields.maintenance_percent = percent;
+      } else if (Number.isFinite(percent) && percent > 100) {
+        percentRejected += 1;
+      }
     }
     if (maintenanceBase) fields.maintenance_base = maintenanceBase;
     if (labelIndex >= 0) {
@@ -874,6 +890,13 @@ export function buildImportPlan(input: {
   for (const change of changed) {
     const found = existingUnits.find((unit) => unit.id === change.unitId);
     if (found) coveredProjects.add(found.project_id);
+  }
+  if (percentRejected) {
+    issues.push(
+      `The maintenance column holds a fee, not a percentage, on ${percentRejected} row${
+        percentRejected === 1 ? "" : "s"
+      }: maintenance left at 0. Map a percentage column if the sheet has one.`,
+    );
   }
   const missing = existingUnits.filter(
     (unit) =>

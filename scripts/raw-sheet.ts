@@ -1,0 +1,10 @@
+import { readFile } from "node:fs/promises";
+import { unzipSync } from "fflate";
+const bytes = new Uint8Array(await readFile(process.argv[2] ?? "/downloads/file-024d25a2.xlsx"));
+const files = unzipSync(bytes);
+const names = Object.keys(files).filter((n) => n.includes("worksheets/")).sort();
+console.log(names);
+const target = process.argv[3] ?? names[1];
+const xml = new TextDecoder().decode(files[target]!);
+const rows = xml.match(/<row\b[\s\S]*?<\/row>/g) ?? [];
+for (const row of rows.slice(0, 4)) console.log(row.slice(0, 1600), "\n---");
