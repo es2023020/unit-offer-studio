@@ -233,8 +233,11 @@ export async function signOutSupabaseAuth(): Promise<void> {
  * client asks for one.
  */
 async function currentCompanyId(client: SupabaseClient): Promise<string | null> {
-  const { data: session } = await client.auth.getSession();
-  if (!session.session) return null;
+  // The local session can outlive the session it describes: revoked on the auth
+  // server, or expired while the tab was asleep. Asking the auth server costs one
+  // call and turns a confusing policy refusal into a plain "sign in again".
+  const { data: user } = await client.auth.getUser();
+  if (!user.user) return null;
   const { data, error } = await client
     .from("memberships")
     .select("company_id")
