@@ -48,7 +48,18 @@ export function normalizeHeader(value: string): string {
 const HEADER_ALIASES: Record<ImportField, string[]> = {
   project: ["project", "development", "compound", "phase", "villages", "village"],
   code: ["code", "unitcode", "unit", "unitid", "unitno", "unitnumber", "unitname", "name", "apartment", "apt"],
-  building: ["building", "buildingcode", "block", "buildingname", "tower"],
+  building: [
+    "building",
+    "buildingcode",
+    "block",
+    "blockname",
+    "parcel",
+    "parcelname",
+    "parcelcommercialname",
+    "commercialname",
+    "buildingname",
+    "tower",
+  ],
   building_type: ["buildingtype", "floorplantype", "unittype", "unitconfiguration", "layout", "typology"],
   floor: ["floor", "level", "storey"],
   unit_number: ["unitnumber", "unitno", "door", "unitname"],
@@ -176,6 +187,19 @@ export function suggestMapping(headers: string[]): ImportMapping {
   const mapping = emptyMapping();
   const taken = new Set<number>();
   const normalized = headers.map(normalizeHeader);
+
+  // A block or parcel is a building; a per-unit "Building Name" is not, so it is
+  // only used when nothing block-shaped exists.
+  if (!mapping.building) {
+    const blockIndex = headers.findIndex((header) => {
+      const normalized = normalizeHeader(header);
+      return normalized.includes("block") || normalized.includes("parcel");
+    });
+    if (blockIndex >= 0) {
+      mapping.building = headers[blockIndex] ?? "";
+      taken.add(blockIndex);
+    }
+  }
 
   // Exact alias matches first, so "Unit Code" is never beaten by "Unit Type".
   for (const field of IMPORT_FIELDS) {
@@ -337,6 +361,9 @@ export type ImportPlan = {
   buildingsToCreate: PendingBuilding[];
   /** Floor-plan types the sheet names that do not exist yet. */
   buildingTypesToCreate: Array<{ key: string; project: string; name: string }>;
+  /** How the building was decided, in one line for the preview. */
+  buildingStrategy: "column" | "project";
+  buildingStrategyNote: string;
   added: PreparedUnit[];
   changed: UnitChange[];
   unchanged: number;
@@ -421,6 +448,31 @@ export function buildImportPlan(input: {
     const base = headers.indexOf(mapping[field.key]);
     if (base >= 0) baseIndex.set(field.key, base);
   }
+  // A column that is almost unique per row is a unit name, not a building.
+  const buildingHeader = mapping.building;
+  const buildingValues = buildingHeader
+    ? new Set(
+        rows
+          .map((row) => {
+            const index = headers.indexOf(buildingHeader);
+            return index < 0 ? "" : (row[index] ?? "").trim().toLowerCase();
+          })
+          .filter(Boolean),
+      )
+    : new Set<string>();
+  // A handful of distinct values is a set of buildings however few rows there
+  // are; hundreds of them on a sheet of thousands is a unit name.
+  const buildingIsPerUnit =
+    buildingHeader.length > 0 &&
+    buildingValues.size >= 20 &&
+    (buildingValues.size > 200 || buildingValues.size > rows.length * 0.4);
+  const buildingStrategy: "column" | "project" = buildingIsPerUnit ? "project" : "column";
+  const buildingStrategyNote = buildingIsPerUnit
+    ? `The sheet's building column holds a name per unit (${buildingValues.size} different values), so one building per project is created instead.`
+    : buildingHeader
+      ? `Buildings come from the sheet's "${buildingHeader}" column.`
+      : "The sheet has no building column, so one building per project is created.";
+
   const read = (row: string[], field: ImportField): string => {
     const index = columnIndex.get(field);
     if (index === undefined) return "";
@@ -567,16 +619,22 @@ export function buildImportPlan(input: {
     }
 
     const fields: Partial<PreparedUnit> = {};
-    if (!mapping.building || !buildingCode) {
+    if (!mapping.building || !buildingCode || buildingStrategy === "project") {
       // No building column: the units still need a building, so one per project
       // is created and the preview says so.
-      const key = `new-building:${rowProjectId}:Main`;
+      // One building per project, named after the project.
+      const projectLabel =
+        projects.find((item) => item.id === rowProjectId)?.name ??
+        (rowProjectId.startsWith("new-project:")
+          ? rowProjectId.slice("new-project:".length)
+          : "Main");
+      const key = `new-building:${rowProjectId}:${projectLabel}`;
       fields.building_id = key;
       if (!buildingsToCreate.some((item) => item.key === key)) {
-        buildingsToCreate.push({ key, project: rowProjectId, code: "Main" });
+        buildingsToCreate.push({ key, project: rowProjectId, code: projectLabel });
       }
     }
-    if (mapping.building && buildingCode) {
+    if (mapping.building && buildingCode && buildingStrategy === "column") {
       const existingBuilding = buildings.find(
         (item) =>
           item.code.trim().toLowerCase() === buildingCode.toLowerCase() &&
@@ -677,6 +735,8 @@ export function buildImportPlan(input: {
     projectsToCreate,
     buildingsToCreate,
     buildingTypesToCreate,
+    buildingStrategy,
+    buildingStrategyNote,
     added,
     changed,
     unchanged,

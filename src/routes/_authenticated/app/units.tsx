@@ -1440,6 +1440,10 @@ function UnitsPage() {
                 </p>
               ) : null}
 
+              <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+                {plan.buildingStrategyNote}
+              </p>
+
               {plan.buildingTypesToCreate.length ? (
                 <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
                   <strong>{plan.buildingTypesToCreate.length}</strong> floor-plan type
