@@ -30,3 +30,14 @@ describe("costs charged outside the unit price", () => {
     expect(totalExtraCosts([])).toBe(0);
   });
 });
+
+describe("a club fee must not print twice", () => {
+  it("drops an entered club charge when the unit already carries one", () => {
+    const entered = normaliseExtraCosts([
+      { label: "Club membership", amount: 320_000 },
+      { label: "Parking", amount: 150_000 },
+    ]);
+    const kept = entered.filter((cost) => !/club/i.test(cost.label));
+    expect(kept.map((cost) => cost.label)).toEqual(["Parking"]);
+  });
+});

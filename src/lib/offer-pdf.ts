@@ -1,5 +1,6 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
 import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
+import { priceBreakdown } from "@/lib/price-breakdown";
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
@@ -1944,19 +1945,23 @@ function drawPaymentComparisonFallbackSpread(
   doc.setFontSize(9);
   doc.setTextColor(...brandColor);
   doc.text("STANDARD LIST REFERENCE", rightX + 6, 44);
-  drawSpecCells(
-    doc,
-    [
-      ["Standard List Price", formatCurrency(snapshot.unit.listPrice, currency)],
-      ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
-      ["Combined List + Garage", formatCurrency(snapshot.unit.listPrice + snapshot.unit.garagePrice, currency)],
-      ["Maintenance Base", `${snapshot.unit.maintenancePercent}%`],
-    ],
-    rightX + 6,
-    54,
-    rightW - 12,
-    2,
-  );
+  // Where the developer splits the price, print it split: base plus finishing is
+  // the figure beside it. Where there is no split, the single figure stands alone.
+  const split = priceBreakdown(snapshot.unit);
+  const referenceRows: Array<[string, string]> = split
+    ? [
+        ["Base Price", formatCurrency(split.base, currency)],
+        ["Finishing", formatCurrency(split.finishing, currency)],
+        ["Standard List Price", formatCurrency(split.total, currency)],
+        ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
+      ]
+    : [
+        ["Standard List Price", formatCurrency(snapshot.unit.listPrice, currency)],
+        ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
+        ["Combined List + Garage", formatCurrency(snapshot.unit.listPrice + snapshot.unit.garagePrice, currency)],
+        ["Maintenance Base", `${snapshot.unit.maintenancePercent}%`],
+      ];
+  drawSpecCells(doc, referenceRows, rightX + 6, 54, rightW - 12, 2);
   drawExtraCostsBlock(doc, page, snapshot, currency, brandColor);
 }
 
@@ -1983,7 +1988,12 @@ function drawExtraCostsBlock(
   // sits in this block beside the others and never inside the instalment arithmetic.
   const costs = [
     ...(clubFee > 0 ? [{ label: clubLabel, amount: clubFee, note: "" as string | null }] : []),
-    ...normaliseExtraCosts(snapshot.extraCosts).filter((cost) => cost.label !== clubLabel),
+    // The same club membership must never print twice: once from the unit's price-list
+    // column and once as an entered cost. Any entered club charge is dropped when the
+    // unit carries one, because printing it twice reads as two separate fees.
+    ...normaliseExtraCosts(snapshot.extraCosts).filter(
+      (cost) => !(clubFee > 0 && /club/i.test(cost.label)) && cost.label !== clubLabel,
+    ),
   ];
   if (costs.length === 0) return;
 
