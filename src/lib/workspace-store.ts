@@ -35,6 +35,11 @@ import {
   syncReplaceBrochurePagesToSupabase,
   syncUnitsToSupabase,
 } from "@/lib/supabase-sync";
+import {
+  getServerWorkspacePayload,
+  setServerWorkspacePayload,
+  workspaceSourceMode,
+} from "@/lib/workspace-source";
 
 export type AppRole = "admin" | "agent";
 
@@ -1040,6 +1045,18 @@ function canUseStorage(): boolean {
 }
 
 function readData(): WorkspaceData {
+  // Server rows win for the session once they are loaded. With the flag off,
+  // which is the default, this is always null and the local path below runs
+  // exactly as it did before.
+  const server = getServerWorkspacePayload();
+  if (server) {
+    return {
+      ...server,
+      projects: migrateProjects(server.projects),
+      brochurePages: migrateBrochurePages(server.brochurePages),
+      projectDocuments: Array.isArray(server.projectDocuments) ? server.projectDocuments : [],
+    };
+  }
   if (canUseStorage()) {
     try {
       const raw = window.localStorage.getItem(DATA_STORAGE_KEY);
@@ -1472,11 +1489,42 @@ export function signOutWorkspace(): void {
   writeCurrentUserId(null);
 }
 
+/**
+ * Make the server rows the source of truth for this session. Nothing is written
+ * to localStorage: the browser copy stays as it was, so turning the flag off
+ * again puts the workspace back exactly where it was.
+ */
+export function applyServerWorkspace(data: WorkspaceData): void {
+  setServerWorkspacePayload(data);
+  emitChange();
+}
+
 export async function hydrateFromSupabase(): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
   const remote = await fetchWorkspaceFromSupabase();
   if (!remote) return false;
   const current = readData();
+  if (workspaceSourceMode() === "server") {
+    // Replace, never merge. Merging browser rows into server rows is what made
+    // the old path show local data as if it had come from the database. Users
+    // fall back to the browser's copy when the server returns none, because the
+    // signed-in user has to be resolvable for the shell to render at all.
+    applyServerWorkspace({
+      users: remote.users?.length ? remote.users : current.users,
+      invites: remote.invites ?? [],
+      projects: remote.projects ?? [],
+      brochurePages: remote.brochurePages ?? [],
+      buildingTypes: remote.buildingTypes ?? [],
+      buildings: remote.buildings ?? [],
+      projectDocuments: remote.projectDocuments ?? [],
+      units: remote.units ?? [],
+      paymentPlans: remote.paymentPlans ?? [],
+      offers: remote.offers ?? [],
+      auditLogs: remote.auditLogs ?? [],
+      settings: current.settings,
+    });
+    return true;
+  }
   const merged: WorkspaceData = {
     ...current,
     ...(remote.users ? { users: remote.users } : {}),

@@ -34,6 +34,7 @@ import {
   type OpenRouterStatusResponse,
 } from "@/lib/openrouter-models";
 import { isSupabaseConfigured } from "@/lib/supabase";
+import { isServingFromServer, workspaceSourceMode } from "@/lib/workspace-source";
 import {
   createInvite,
   deleteInvite,
@@ -465,6 +466,7 @@ function SettingsPage() {
                     : "Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to .env and apply supabase/migrations/20261206000000_unit_offer_studio_full.sql."}
                 </p>
                 <BackendStatusLine />
+                <WorkspaceSourceLine />
               </div>
               {isSupabaseConfigured() ? (
                 <Button
@@ -780,6 +782,26 @@ function BackendStatusLine() {
         : "Server has no backend credentials yet, so everything stays in this browser.";
   return (
     <p className="mt-1 text-muted-foreground" data-testid="backend-status-line">
+      {text}
+    </p>
+  );
+}
+
+/**
+ * Says which side owns the workspace right now. It reads the same flag the store
+ * reads, so it reports what is actually happening rather than what was intended.
+ */
+function WorkspaceSourceLine() {
+  const mode = workspaceSourceMode();
+  const serving = isServingFromServer();
+  const text =
+    mode === "local"
+      ? "Workspace data lives in this browser."
+      : serving
+        ? "Workspace data comes from the server for this session."
+        : "Server mode is on, but no server data is loaded, so this browser's copy is in use.";
+  return (
+    <p className="mt-1 text-muted-foreground" data-testid="workspace-source-line">
       {text}
     </p>
   );
