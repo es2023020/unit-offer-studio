@@ -254,6 +254,19 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
       company_id: company.companyId,
       created_by: caller.id,
     };
+    // An agent's offer is held for approval, and the server says so. The database
+    // rule requires this state and used to refuse the insert instead, which turned
+    // a filled-in form into "Offers created from a client must start pending
+    // approval": a field the person filling the form cannot see.
+    if (company.role !== "admin") {
+      row["approval_status"] = "pending_approval";
+      row["approval_reason"] =
+        typeof body["approval_reason"] === "string" && body["approval_reason"].trim()
+          ? body["approval_reason"]
+          : "Created by an agent";
+    } else if (typeof row["approval_status"] !== "string") {
+      row["approval_status"] = "approved";
+    }
     const saved = await restWrite(cfg, caller, "offers", "POST", row);
     return await afterWrite(saved, cfg, caller, company.companyId, {
       action: "offer.created",

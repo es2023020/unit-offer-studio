@@ -71,7 +71,8 @@ import {
   type StaticSlotKey,
 } from "@/lib/proposal-sequence";
 import {
-  createOffer,
+  buildOffer,
+  commitOffer,
   deleteOffer,
   getCurrentUser,
   getWorkspaceSettings,
@@ -443,7 +444,7 @@ function OffersPage() {
         plans: schedules,
       });
 
-      const created = createOffer({
+      const draft = buildOffer({
         project_id: project.id,
         unit_id: selectedUnit.id,
         created_by: currentUser.id,
@@ -457,14 +458,16 @@ function OffersPage() {
         note: offerNote.trim(),
         snapshot,
       });
-      // The offer only counts as saved once the database has the row. In local
-      // mode (no session) the local record is the record.
-      let saved = created;
+      // Nothing is written until the server has the row. A refused insert used to
+      // leave the offer on screen marked Sent, with a PDF button, while the table
+      // held nothing: the list now only ever shows what the database confirmed.
+      let saved = draft;
       if (await hasServerSession()) {
         saved = (await createOfferOnServer(
-          created as unknown as Record<string, unknown>,
-        )) as unknown as typeof created;
+          draft as unknown as Record<string, unknown>,
+        )) as unknown as typeof draft;
       }
+      commitOffer(saved);
       setPreview(saved);
       setNotice(
         issues.length

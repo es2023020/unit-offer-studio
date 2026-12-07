@@ -2593,7 +2593,15 @@ export function listOffers(): OfferRecord[] {
   return [...readData().offers].sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
-export function createOffer(input: Omit<OfferRecord, "id" | "created_at">): OfferRecord {
+/**
+ * Build the offer without saving it anywhere.
+ *
+ * The row used to be written to the store, and to the database fire-and-forget,
+ * before the server had accepted anything. A refused insert then left an offer on
+ * screen marked Sent with a PDF button and nothing in the table: the UI reporting
+ * a save that did not happen. The caller now writes only what the server returns.
+ */
+export function buildOffer(input: Omit<OfferRecord, "id" | "created_at">): OfferRecord {
   const data = readData();
   const project = data.projects.find((p) => p.id === input.project_id);
   const prefix = (project?.name ?? "OFFER")
@@ -2620,6 +2628,12 @@ export function createOffer(input: Omit<OfferRecord, "id" | "created_at">): Offe
     id: crypto.randomUUID(),
     created_at: new Date().toISOString(),
   };
+  return offer;
+}
+
+/** Keep an offer the server has confirmed. */
+export function commitOffer(offer: OfferRecord): OfferRecord {
+  const data = readData();
   data.offers.unshift(offer);
   recordAudit(data, {
     action: "offer.created",
@@ -2628,8 +2642,11 @@ export function createOffer(input: Omit<OfferRecord, "id" | "created_at">): Offe
     summary: `Created ${offer.offer_number} for ${offer.client_name} (${offer.snapshot.unit.code})${offer.approval_status === "pending_approval" ? " — pending discount approval" : ""}`,
   });
   writeData(data);
-  syncOfferToSupabase(offer);
   return offer;
+}
+
+export function createOffer(input: Omit<OfferRecord, "id" | "created_at">): OfferRecord {
+  return commitOffer(buildOffer(input));
 }
 
 export function updateOfferStatus(id: string, status: OfferStatus): OfferRecord {

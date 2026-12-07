@@ -1,0 +1,104 @@
+// @vitest-environment node
+/**
+ * An agent creating an offer.
+ *
+ * Two things used to make this a dead end: the database rule refused an agent's
+ * offer instead of holding it for approval, and the row the browser builds has no
+ * company or author of its own. The rule now sets the pending state itself
+ * (20261207180000_offer_insert_sets_pending_approval.sql), and these tests pin
+ * what the route must supply so the insert is accepted at all.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { handleOffersWrite } from "@/lib/offers-write.server";
+
+const COMPANY = "company-1";
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function installFetch(role: string) {
+  const posted: Array<Record<string, unknown>> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "agent@test" });
+      if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role }]);
+      if (url.includes("/rest/v1/offers") && method === "POST") {
+        posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return json([{ id: "offer-1", approval_status: "pending_approval" }]);
+      }
+      if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
+      return json([]);
+    }),
+  );
+  return posted;
+}
+
+function postOffer(body: Record<string, unknown>) {
+  return new Request("https://app.test/api/offers", {
+    method: "POST",
+    headers: { authorization: "Bearer token", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+beforeEach(() => {
+  process.env["SUPABASE_URL"] = "https://db.test";
+  process.env["SUPABASE_ANON_KEY"] = "anon";
+  process.env["SUPABASE_SERVICE_ROLE_KEY"] = "service";
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env["SUPABASE_URL"];
+  delete process.env["SUPABASE_ANON_KEY"];
+  delete process.env["SUPABASE_SERVICE_ROLE_KEY"];
+});
+
+describe("an offer created by an agent", () => {
+  it("is written with the server's company and author, not the client's", async () => {
+    const posted = installFetch("agent");
+    const response = await handleOffersWrite(
+      postOffer({
+        id: "offer-1",
+        project_id: "proj-1",
+        unit_id: "unit-1",
+        client_name: "Probe Client",
+        // A client that names its own company must not be believed.
+        company_id: "some-other-company",
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(posted[0]?.["company_id"]).toBe(COMPANY);
+    expect(posted[0]?.["created_by"]).toBe("user-1");
+    expect(posted[0]?.["client_name"]).toBe("Probe Client");
+    // The database rule requires this state; the person filling the form cannot
+    // see it, so the server sets it rather than letting the insert be refused.
+    expect(posted[0]?.["approval_status"]).toBe("pending_approval");
+    expect(posted[0]?.["approval_reason"]).toBe("Created by an agent");
+  });
+
+  it("lets an admin's offer through as approved", async () => {
+    const posted = installFetch("admin");
+    await handleOffersWrite(
+      postOffer({ id: "offer-2", project_id: "proj-1", unit_id: "unit-1", client_name: "Probe" }),
+    );
+    expect(posted[0]?.["approval_status"]).toBe("approved");
+  });
+
+  it("does not turn an agent's offer into a refusal", async () => {
+    installFetch("agent");
+    const response = await handleOffersWrite(
+      postOffer({ id: "offer-1", project_id: "proj-1", unit_id: "unit-1", client_name: "Probe" }),
+    );
+    const body = (await response.json()) as { ok?: boolean; error?: string };
+    expect(response.status).toBe(200);
+    expect(body.error).toBeUndefined();
+  });
+});
