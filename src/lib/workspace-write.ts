@@ -172,11 +172,14 @@ export async function replaceRowsForProject<T extends Record<string, unknown>>(
   table: string,
   projectId: string,
   rows: T[],
+  projectPatch?: Record<string, unknown>,
 ): Promise<{ rows: T[]; written: number }> {
   const result = await request<{ rows?: T[]; written?: number; ok?: boolean } | T[]>(
     "/api/workspace/write",
     "POST",
-    { table, rows, replaceProjectId: projectId },
+    projectPatch && Object.keys(projectPatch).length
+      ? { table, rows, replaceProjectId: projectId, projectPatch }
+      : { table, rows, replaceProjectId: projectId },
   );
   // The route answers {ok, rows}. Taking `written` on trust read as undefined,
   // and the toast then told the person their save was uncertain when it was not:

@@ -26,11 +26,9 @@ import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import {
   deleteWhere,
-  hasServerSession,
   persistIfSignedIn,
   persistRows,
   replaceRowsForProject,
-  updateRow,
 } from "@/lib/workspace-write";
 import {
   saveBuildingDelete,
@@ -656,11 +654,21 @@ function ProjectsPage() {
    */
   const uploadGate = useRef(createUploadGate());
 
-  async function persistBrochurePages(projectId: string, rows: BrochurePage[]) {
+  async function persistBrochurePages(
+    projectId: string,
+    rows: BrochurePage[],
+    projectFields?: Record<string, unknown>,
+  ) {
     // The pages are passed in, captured before any await: reading them from the
     // store here let a refresh empty the list mid-upload. One request clears the
-    // old set and writes the new one, and the count comes back from the database.
-    await saveBrochurePages(projectId, rows as unknown as Array<Record<string, unknown>>);
+    // old set, records the project fields and writes the new pages, and the count
+    // comes back from the database.
+    await saveBrochurePages(
+      projectId,
+      rows as unknown as Array<Record<string, unknown>>,
+      undefined,
+      projectFields,
+    );
   }
 
   async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
@@ -768,11 +776,11 @@ function ProjectsPage() {
       }
       const written =
         mode === "append" ? appendBrochurePages(projectId, rows) : replaceBrochurePages(projectId, rows);
-      await persistBrochurePages(projectId, written);
-      await saveProjectPatch(projectId, { brochure_pdf_path: originalPath });
-      if (await hasServerSession()) {
-        await updateRow("projects", projectId, { brochure_pdf_path: originalPath });
-      }
+      // The PDF's path goes in the same request that saves the pages: two
+      // follow-up writes were skipped whenever the session check came back false,
+      // and every upload left its PDF in storage with nothing pointing at it.
+      await persistBrochurePages(projectId, written, { brochure_pdf_path: originalPath });
+      updateProject(projectId, { brochure_pdf_path: originalPath } as never);
       setNotice(
         `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`,
       );

@@ -17,6 +17,7 @@ export type BrochureSaveDeps = {
     table: string,
     projectId: string,
     rows: Array<Record<string, unknown>>,
+    projectPatch?: Record<string, unknown>,
   ) => Promise<{ written: number }>;
 };
 
@@ -29,13 +30,14 @@ export async function saveBrochurePages(
   projectId: string,
   pages: Array<Record<string, unknown>>,
   deps: BrochureSaveDeps = defaultDeps,
+  projectFields?: Record<string, unknown>,
 ): Promise<{ saved: number }> {
   if (!projectId) throw new Error("Choose a project before uploading brochure pages.");
   if (!pages.length) {
     throw new Error("No brochure pages were prepared, so nothing was saved.");
   }
   if (!(await deps.hasSession())) return { saved: 0 };
-  const result = await deps.replace("brochure_pages", projectId, pages);
+  const result = await deps.replace("brochure_pages", projectId, pages, projectFields);
   if (result.written !== pages.length) {
     throw new Error(
       `The database kept ${result.written} of ${pages.length} brochure pages. Reload the project and check before uploading again.`,

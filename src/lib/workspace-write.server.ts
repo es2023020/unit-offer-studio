@@ -331,6 +331,50 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     // brochure pages showed while the toast said they were ready.
     const replaceProjectId =
       typeof body?.["replaceProjectId"] === "string" ? (body["replaceProjectId"] as string) : "";
+    // A brochure upload used to save its pages here and then set the project's
+    // brochure_pdf_path in two follow-up writes from the browser; if either was
+    // skipped the pages landed and the PDF was left unreferenced. The project
+    // fields ride in the same request, before the pages are cleared, so a failure
+    // leaves the old set and the old path together.
+    const projectPatch =
+      body?.["projectPatch"] && typeof body["projectPatch"] === "object"
+        ? (body["projectPatch"] as Record<string, unknown>)
+        : null;
+    if (projectPatch && Object.keys(projectPatch).length) {
+      if (!replaceProjectId) {
+        return jsonResponse(
+          { error: "bad_request", message: "A project patch needs the project it belongs to." },
+          400,
+        );
+      }
+      if (table !== "brochure_pages") {
+        return jsonResponse(
+          { error: "bad_request", message: "Only a brochure save may patch its project." },
+          400,
+        );
+      }
+      const patched = await rest(
+        cfg,
+        caller,
+        `projects?id=eq.${encodeURIComponent(replaceProjectId)}&company_id=eq.${encodeURIComponent(caller.companyId)}`,
+        "PATCH",
+        cleanRow(projectPatch, true),
+      );
+      if (!patched.ok) {
+        const failure = (await patched.clone().json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        return jsonResponse(
+          {
+            error: "write_failed",
+            message:
+              failure?.message ??
+              "The brochure file could not be recorded on the project, so the pages were not saved.",
+          },
+          400,
+        );
+      }
+    }
     if (replaceProjectId) {
       const cleared = await rest(
         cfg,

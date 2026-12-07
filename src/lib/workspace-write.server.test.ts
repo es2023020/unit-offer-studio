@@ -146,6 +146,96 @@ describe("replacing a project's rows in one request", () => {
   });
 });
 
+describe("recording the brochure file with the pages it came from", () => {
+  function stub(calls: Array<{ method: string; url: string; body: string }>, patchOk = true) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ method, url, body: String(init?.body ?? "") });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: COMPANY, role: "admin" }]);
+        }
+        if (method === "PATCH" && url.includes("/rest/v1/projects")) {
+          return patchOk ? json([{ id: "proj-1" }]) : json({ message: "permission denied" }, 403);
+        }
+        if (method === "DELETE") return json([]);
+        if (method === "POST" && url.includes("/rest/v1/brochure_pages")) {
+          return json([{ id: "p1" }]);
+        }
+        if (method === "GET" && url.includes("/rest/v1/brochure_pages")) {
+          return json([{ id: "p1" }], 200, { "content-range": "0-0/1" });
+        }
+        return json([]);
+      }),
+    );
+  }
+
+  function send(projectPatch: Record<string, unknown>) {
+    return handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({
+          table: "brochure_pages",
+          rows: [{ id: "p1", project_id: "proj-1", page_number: 1 }],
+          replaceProjectId: "proj-1",
+          projectPatch,
+        }),
+      }),
+    );
+  }
+
+  it("patches the project, scoped to the caller's company, before touching the pages", async () => {
+    const calls: Array<{ method: string; url: string; body: string }> = [];
+    stub(calls);
+    const response = await send({ brochure_pdf_path: "company/brochure/a.pdf" });
+    expect(response.status).toBe(200);
+    const patchAt = calls.findIndex(
+      (call) => call.method === "PATCH" && call.url.includes("/rest/v1/projects"),
+    );
+    const deleteAt = calls.findIndex(
+      (call) => call.method === "DELETE" && call.url.includes("/rest/v1/brochure_pages"),
+    );
+    expect(patchAt).toBeGreaterThanOrEqual(0);
+    // The project filter is in the URL: a bare id could patch another company's row.
+    expect(calls[patchAt]!.url).toContain(`company_id=eq.${COMPANY}`);
+    expect(JSON.parse(calls[patchAt]!.body)).toMatchObject({
+      brochure_pdf_path: "company/brochure/a.pdf",
+    });
+    expect(deleteAt).toBeGreaterThan(patchAt);
+  });
+
+  it("saves no pages when the project could not be told about the file", async () => {
+    const calls: Array<{ method: string; url: string; body: string }> = [];
+    stub(calls, false);
+    const response = await send({ brochure_pdf_path: "company/brochure/a.pdf" });
+    expect(response.status).toBe(400);
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("refuses a project patch that does not name the project", async () => {
+    const calls: Array<{ method: string; url: string; body: string }> = [];
+    stub(calls);
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({
+          table: "brochure_pages",
+          rows: [{ id: "p1", project_id: "proj-1", page_number: 1 }],
+          projectPatch: { brochure_pdf_path: "company/brochure/a.pdf" },
+        }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+  });
+});
+
 describe("creating a payment plan", () => {
   it("sends the company and the author, which the table requires", async () => {
     // A plan is required before any offer can be created. The row the browser
