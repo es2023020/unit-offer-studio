@@ -422,7 +422,11 @@ function ProjectsPage() {
       }
       const path = await uploadProjectAsset(activeProject.id, "unnumbered-master-plan", assetFile);
       await saveProjectPatch(activeProject.id, { unnumbered_master_plan_path: path });
-      setNotice("Unnumbered master plan uploaded for Spread 06 (Access).");
+      // Say exactly what this plan is for: the numbered plan is the one the pin
+      // canvas draws, and saying otherwise reads as a failed upload.
+      setNotice(
+        "Unnumbered plan uploaded. It is used for Spread 06 (Access) only; the pin canvas uses the numbered master plan.",
+      );
       await router.invalidate();
     } catch (cause) {
       setError(

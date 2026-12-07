@@ -10,6 +10,7 @@
 import type { Building, BuildingType, Unit } from "@/lib/workspace-store";
 
 export const IMPORT_FIELDS = [
+  { key: "project", label: "Project", required: false },
   { key: "code", label: "Unit code", required: true },
   { key: "building", label: "Building", required: true },
   { key: "building_type", label: "Floor-plan type", required: false },
@@ -45,17 +46,41 @@ export function normalizeHeader(value: string): string {
 }
 
 const HEADER_ALIASES: Record<ImportField, string[]> = {
-  code: ["code", "unitcode", "unit", "unitid", "unitno", "unitnumber", "apartment", "apt"],
+  project: ["project", "development", "compound", "phase", "villages", "village"],
+  code: ["code", "unitcode", "unit", "unitid", "unitno", "unitnumber", "unitname", "apartment", "apt"],
   building: ["building", "buildingcode", "block", "buildingname", "tower"],
-  building_type: ["buildingtype", "floorplantype", "unittype", "type", "layout", "typology"],
+  building_type: ["buildingtype", "floorplantype", "unittype", "unitconfiguration", "layout", "typology"],
   floor: ["floor", "level", "storey"],
-  unit_number: ["unitnumber", "number", "door", "unitno", "no"],
-  area: ["area", "sqm", "m2", "size", "builduparea", "bua", "netarea"],
+  unit_number: ["unitnumber", "unitno", "door", "unitname"],
+  area: [
+    "area",
+    "sqm",
+    "m2",
+    "size",
+    "builduparea",
+    "buildup",
+    "builtuparea",
+    "builtarea",
+    "landarea",
+    "buasqm",
+    "bua",
+    "netarea",
+    "totalarea",
+  ],
   bedrooms: ["bedrooms", "bedroom", "beds", "br", "rooms"],
   finishing: ["finishing", "finish", "finishtype"],
   delivery_period: ["deliveryperiod", "delivery", "handover", "handoverdate"],
-  status: ["status", "availability", "state", "salestatus"],
-  list_price: ["listprice", "price", "unitprice", "totalprice", "sellingprice"],
+  status: ["status", "availability", "state", "salestatus", "statuscode"],
+  list_price: [
+    "listprice",
+    "price",
+    "unitprice",
+    "totalprice",
+    "sellingprice",
+    "finalunitprice",
+    "grandtotal",
+    "unittotal",
+  ],
   garage_price: ["garageprice", "parkingprice", "parking", "garage"],
   price_valid_until: ["pricevaliduntil", "validuntil", "pricevalidity", "validto"],
   maintenance_percent: ["maintenancepercent", "maintenance", "hoa", "maintenancepct"],
@@ -98,6 +123,25 @@ export function detectHeaderRow(rows: string[][]): number {
   return bestScore >= 2 ? bestIndex : 0;
 }
 
+/**
+ * Real sheets end with subtotals, counts and a confidentiality line. None of
+ * them are units, and treating them as data is how a 1,400-unit sheet turns into
+ * a thousand rejected rows.
+ */
+const FOOTER_PATTERN =
+  /^(total|totals|subtotal|sub-total|grand total|count|number of units|confidential|note|notes|prepared by|for inquiries|all rights reserved)\b/i;
+
+export function isFooterRow(row: string[]): boolean {
+  const cells = row.map((cell) => (cell ?? "").trim()).filter(Boolean);
+  if (!cells.length) return true;
+  const first = cells[0] ?? "";
+  if (FOOTER_PATTERN.test(first)) return true;
+  const text = cells.join(" ");
+  if (/\bconfidential\b/i.test(text)) return true;
+  // A row of numbers with no words at all is a subtotal, not a unit.
+  return cells.every((cell) => /^[\d.,\s%-]+$/.test(cell));
+}
+
 /** Trim each row to the header width and drop rows that are entirely empty. */
 export function normalizeRows(rows: string[][], width: number): string[][] {
   return rows
@@ -109,12 +153,67 @@ export function normalizeRows(rows: string[][], width: number): string[][] {
     .filter((row) => row.some((cell) => cell !== ""));
 }
 
+/**
+ * Real sheets name columns in long form: "Grand Total (Pricing Structure)",
+ * "BUA (SQM)", "Unit Total Price". An exact alias list misses all of them, so a
+ * header also matches when it contains an alias as a whole word.
+ */
+function headerMatches(header: string, field: ImportField): boolean {
+  const normalized = normalizeHeader(header);
+  if (!normalized) return false;
+  const aliases = HEADER_ALIASES[field];
+  if (aliases.includes(normalized)) return true;
+  return aliases.some((alias) => alias.length >= 4 && normalized.includes(alias));
+}
+
 export function suggestMapping(headers: string[]): ImportMapping {
   const mapping = emptyMapping();
+  const taken = new Set<number>();
   const normalized = headers.map(normalizeHeader);
+
+  // Exact alias matches first, so "Unit Code" is never beaten by "Unit Type".
   for (const field of IMPORT_FIELDS) {
-    const index = normalized.findIndex((header) => HEADER_ALIASES[field.key].includes(header));
-    if (index >= 0) mapping[field.key] = headers[index] ?? "";
+    const index = normalized.findIndex(
+      (header, position) =>
+        !taken.has(position) && Boolean(header) && HEADER_ALIASES[field.key].includes(header),
+    );
+    if (index >= 0) {
+      mapping[field.key] = headers[index] ?? "";
+      taken.add(index);
+    }
+  }
+
+  // Then long-form spellings ("Built Area (Pricing Structure)", "BUA (SQM)").
+  // Only aliases of six characters or more are used this way: short ones match
+  // too much ("unit" inside "Unit Type", "door" inside "Garden / Outdoor").
+  for (const field of IMPORT_FIELDS) {
+    if (mapping[field.key]) continue;
+    const aliases = HEADER_ALIASES[field.key].filter((alias) => alias.length >= 6);
+    if (!aliases.length) continue;
+    // The longest alias wins, so "Built Area (Pricing Structure)" beats
+    // "Land Area (Pricing Structure)" for area instead of whichever came first.
+    let best = { index: -1, length: 0 };
+    normalized.forEach((header, position) => {
+      if (taken.has(position) || !header) return;
+      for (const alias of aliases) {
+        if (!header.includes(alias)) continue;
+        // A column that starts with the alias is the one meant: "Built Area
+        // (Pricing Structure)" over "Extra BuiltUp Area (Pricing Structure)".
+        const score = alias.length + (header.startsWith(alias) ? 100 : 0);
+        if (score > best.length) best = { index: position, length: score };
+      }
+    });
+    if (best.index >= 0) {
+      mapping[field.key] = headers[best.index] ?? "";
+      taken.add(best.index);
+    }
+  }
+
+  // A workbook with one sheet per project has no Project column: the sheet name
+  // is the project, so map that instead of flattening every sheet into one.
+  if (!mapping.project) {
+    const sheetIndex = normalized.findIndex((header) => header === normalizeHeader(SHEET_COLUMN));
+    if (sheetIndex >= 0) mapping.project = headers[sheetIndex] ?? "";
   }
   return mapping;
 }
@@ -180,8 +279,16 @@ export type UnitChange = {
   patch: Partial<Unit>;
 };
 
+export type PendingBuilding = { key: string; project: string; code: string };
+
 export type ImportPlan = {
   headerRow: number;
+  /** Projects the sheet names that do not exist yet. */
+  projectsToCreate: string[];
+  /** Buildings the sheet names that do not exist yet, with the project they belong to. */
+  buildingsToCreate: PendingBuilding[];
+  /** Floor-plan types the sheet names that do not exist yet. */
+  buildingTypesToCreate: Array<{ key: string; project: string; name: string }>;
   added: PreparedUnit[];
   changed: UnitChange[];
   unchanged: number;
@@ -227,10 +334,16 @@ export function buildImportPlan(input: {
   buildings: Building[];
   buildingTypes: BuildingType[];
   existingUnits: Unit[];
+  /** Projects that already exist, so a sheet can name them. */
+  projects?: Array<{ id: string; name: string }>;
   /** Columns the sheet does not carry are left alone on existing units. */
   headerRow?: number;
 }): ImportPlan {
   const { rows, headers, mapping, projectId, buildings, buildingTypes, existingUnits } = input;
+  const projects = input.projects ?? [];
+  const projectsToCreate: string[] = [];
+  const buildingsToCreate: PendingBuilding[] = [];
+  const buildingTypesToCreate: Array<{ key: string; project: string; name: string }> = [];
   const issues: string[] = [];
   const added: PreparedUnit[] = [];
   const changed: UnitChange[] = [];
@@ -240,7 +353,9 @@ export function buildImportPlan(input: {
   const buildingById = new Map(buildings.map((b) => [b.id, b.code]));
   const typeByName = new Map(buildingTypes.map((t) => [t.name.trim().toLowerCase(), t.id]));
   const typeById = new Map(buildingTypes.map((t) => [t.id, t.name]));
-  const existingByCode = new Map(existingUnits.map((u) => [u.code.trim().toLowerCase(), u]));
+  const existingByCode = new Map(
+    existingUnits.map((u) => [`${u.project_id}:${u.code.trim().toLowerCase()}`, u]),
+  );
   const seen = new Set<string>();
 
   const read = (row: string[], field: ImportField): string => {
@@ -254,6 +369,7 @@ export function buildImportPlan(input: {
 
   rows.forEach((row, index) => {
     const line = index + baseLine;
+    if (isFooterRow(row)) return;
     const code = read(row, "code");
     if (!code) {
       // A row with data but no code is worth reporting; a blank one is noise.
@@ -261,33 +377,62 @@ export function buildImportPlan(input: {
       return;
     }
     const key = code.toLowerCase();
-    if (seen.has(key)) {
+
+    const projectName = read(row, "project");
+    const buildingCode = read(row, "building");
+    const typeName = read(row, "building_type");
+
+    // The row's project: the one the sheet names, or the project the page is on.
+    let rowProjectId = projectId;
+    let rowProjectName = projects.find((item) => item.id === projectId)?.name ?? "";
+    if (mapping.project && projectName) {
+      const match = projects.find(
+        (item) => item.name.trim().toLowerCase() === projectName.toLowerCase(),
+      );
+      if (match) {
+        rowProjectId = match.id;
+        rowProjectName = match.name;
+      } else {
+        rowProjectId = `new-project:${projectName}`;
+        rowProjectName = projectName;
+        if (!projectsToCreate.some((name) => name.toLowerCase() === projectName.toLowerCase())) {
+          projectsToCreate.push(projectName);
+        }
+      }
+    }
+
+    const seenKey = `${rowProjectId}:${key}`;
+    if (seen.has(seenKey)) {
       issues.push(`Row ${line}: unit code “${code}” appears more than once in the sheet.`);
       return;
     }
-    seen.add(key);
-
-    const buildingCode = read(row, "building");
-    const typeName = read(row, "building_type");
+    seen.add(seenKey);
     const areaText = read(row, "area");
     const priceText = read(row, "list_price");
     const area = numberFrom(areaText);
     const price = numberFrom(priceText);
-    const existing = existingByCode.get(key);
+    const existing = existingByCode.get(`${rowProjectId}:${key}`);
 
     // For a new unit the essentials must be there; for an existing one the
     // sheet may carry only the columns that changed.
     if (!existing) {
       const rowIssues: string[] = [];
-      if (mapping.building && buildingCode && !buildingByCode.has(buildingCode.toLowerCase())) {
-        rowIssues.push(`unknown building “${buildingCode}”`);
-      }
+      // A building that does not exist yet is created from the sheet, so it is
+      // not a problem to report; the preview lists it as a new building.
       if (mapping.building && !buildingCode) rowIssues.push("building is missing");
-      if (mapping.area && (!Number.isFinite(area) || area <= 0)) {
-        rowIssues.push("area is missing or not a number");
+      // Required means refused, not silently zero: a unit is never written with
+      // no area or no price.
+      if (!Number.isFinite(area) || area <= 0) {
+        rowIssues.push(
+          mapping.area ? "area is not a number" : "the sheet has no area column mapped",
+        );
       }
-      if (mapping.list_price && (!Number.isFinite(price) || price <= 0)) {
-        rowIssues.push("list price is missing or not a number");
+      if (!Number.isFinite(price) || price <= 0) {
+        rowIssues.push(
+          mapping.list_price
+            ? "list price is not a number"
+            : "the sheet has no list price column mapped",
+        );
       }
       if (rowIssues.length) {
         issues.push(`Row ${line} (${code}): ${rowIssues.join(", ")}.`);
@@ -312,17 +457,45 @@ export function buildImportPlan(input: {
     let buildingTypeId: string | null | undefined;
     if (mapping.building_type && typeName) {
       const matched = typeByName.get(typeName.toLowerCase());
-      if (!matched) {
-        issues.push(`Row ${line} (${code}): unknown floor-plan type “${typeName}”.`);
-        return;
+      if (matched) {
+        buildingTypeId = matched;
+      } else {
+        // A type the sheet names is created rather than rejected: real sheets
+        // carry dozens of names that only exist in the sheet.
+        const typeKey = `new-type:${rowProjectId}:${typeName}`;
+        buildingTypeId = typeKey;
+        if (!buildingTypesToCreate.some((item) => item.key === typeKey)) {
+          buildingTypesToCreate.push({ key: typeKey, project: rowProjectId, name: typeName });
+        }
       }
-      buildingTypeId = matched;
     }
 
     const fields: Partial<PreparedUnit> = {};
+    if (!mapping.building || !buildingCode) {
+      // No building column: the units still need a building, so one per project
+      // is created and the preview says so.
+      const key = `new-building:${rowProjectId}:Main`;
+      fields.building_id = key;
+      if (!buildingsToCreate.some((item) => item.key === key)) {
+        buildingsToCreate.push({ key, project: rowProjectId, code: "Main" });
+      }
+    }
     if (mapping.building && buildingCode) {
-      const buildingId = buildingByCode.get(buildingCode.toLowerCase());
-      if (buildingId) fields.building_id = buildingId;
+      const existingBuilding = buildings.find(
+        (item) =>
+          item.code.trim().toLowerCase() === buildingCode.toLowerCase() &&
+          (rowProjectId.startsWith("new-project:") || item.project_id === rowProjectId),
+      );
+      if (existingBuilding) {
+        fields.building_id = existingBuilding.id;
+      } else {
+        // Created during apply, then the units point at it.
+        const key = `new-building:${rowProjectId}:${buildingCode}`;
+        fields.building_id = key;
+        if (!buildingsToCreate.some((item) => item.key === key)) {
+          buildingsToCreate.push({ key, project: rowProjectId, code: buildingCode });
+        }
+      }
     }
     if (buildingTypeId !== undefined) fields.building_type_id = buildingTypeId;
     if (mapping.floor) fields.floor = read(row, "floor");
@@ -346,7 +519,7 @@ export function buildImportPlan(input: {
 
     if (!existing) {
       added.push({
-        project_id: projectId,
+        project_id: rowProjectId,
         building_id: fields.building_id ?? "",
         building_type_id: fields.building_type_id ?? null,
         code,
@@ -372,6 +545,8 @@ export function buildImportPlan(input: {
       if (!(field.key in fields)) continue;
       const next = fields[field.key as keyof PreparedUnit];
       const before = existing[field.key];
+      // A column the sheet leaves blank means "no opinion", not "erase this".
+      if (next === "" || next === null || next === undefined) continue;
       if (sameValue(field.key, before, next)) continue;
       const label = (value: unknown): string => {
         if (value == null || value === "") return "—";
@@ -389,10 +564,23 @@ export function buildImportPlan(input: {
     }
   });
 
-  const missing = existingUnits.filter((unit) => !seen.has(unit.code.trim().toLowerCase()));
+  const coveredProjects = new Set<string>();
+  for (const unit of [...added.map((u) => u.project_id)]) coveredProjects.add(unit);
+  for (const change of changed) {
+    const found = existingUnits.find((unit) => unit.id === change.unitId);
+    if (found) coveredProjects.add(found.project_id);
+  }
+  const missing = existingUnits.filter(
+    (unit) =>
+      (coveredProjects.size === 0 || coveredProjects.has(unit.project_id)) &&
+      !seen.has(`${unit.project_id}:${unit.code.trim().toLowerCase()}`),
+  );
 
   return {
     headerRow: input.headerRow ?? 0,
+    projectsToCreate,
+    buildingsToCreate,
+    buildingTypesToCreate,
     added,
     changed,
     unchanged,
@@ -400,4 +588,58 @@ export function buildImportPlan(input: {
     issues,
     totalRows: rows.length,
   };
+}
+
+export type SheetInput = { name: string; rows: string[][] };
+
+export type CombinedSheet = {
+  headers: string[];
+  rows: string[][];
+  sheetNames: string[];
+  /** True when a synthetic Sheet column was added, so the sheet name is the project. */
+  usedSheetColumn: boolean;
+};
+
+export const SHEET_COLUMN = "Sheet";
+
+/**
+ * Combine a workbook into one table the mapping screen can handle.
+ *
+ * Each sheet may have its own header row and its own columns, which is exactly
+ * how developers send availability: one sheet per project, or a sheet per phase
+ * with different columns. Every sheet's header row is detected on its own, the
+ * columns are unioned, and a Sheet column carries the sheet name so a project
+ * per sheet is mappable like any other column.
+ */
+export function combineSheets(sheets: SheetInput[]): CombinedSheet {
+  const usable = sheets.filter((sheet) => sheet.rows.some((row) => row.some((cell) => cell)));
+  if (!usable.length) return { headers: [], rows: [], sheetNames: [], usedSheetColumn: false };
+  const multi = usable.length > 1;
+  const headerSet: string[] = [];
+  const perSheet = usable.map((sheet) => {
+    const headerRow = detectHeaderRow(sheet.rows);
+    const headers = (sheet.rows[headerRow] ?? []).map((cell) => (cell ?? "").trim());
+    const dataRows = normalizeRows(sheet.rows.slice(headerRow + 1), headers.length);
+    for (const header of headers) {
+      if (header && !headerSet.some((item) => item.toLowerCase() === header.toLowerCase())) {
+        headerSet.push(header);
+      }
+    }
+    return { name: sheet.name, headers, dataRows };
+  });
+  const headers = multi ? [SHEET_COLUMN, ...headerSet] : headerSet;
+  const rows: string[][] = [];
+  for (const sheet of perSheet) {
+    for (const row of sheet.dataRows) {
+      const cells = headers.map((header) => {
+        if (multi && header === SHEET_COLUMN) return sheet.name;
+        const index = sheet.headers.findIndex(
+          (item) => item.toLowerCase() === header.toLowerCase(),
+        );
+        return index < 0 ? "" : (row[index] ?? "");
+      });
+      rows.push(cells);
+    }
+  }
+  return { headers, rows, sheetNames: usable.map((sheet) => sheet.name), usedSheetColumn: multi };
 }

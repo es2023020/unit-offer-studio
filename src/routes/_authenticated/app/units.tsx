@@ -33,17 +33,25 @@ import { UploadDropzone } from "@/components/upload-dropzone";
 import { Textarea } from "@/components/ui/textarea";
 import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
-import { objectsToCsvDocument, parseSpreadsheetFile } from "@/lib/csv";
+import { objectsToCsvDocument, parseSpreadsheetFile, parseSpreadsheetWorkbook } from "@/lib/csv";
 import {
   deleteRow,
   hasServerSession,
   persistRows,
   updateRow,
 } from "@/lib/workspace-write";
-import { saveNewUnits, saveUnitDelete, saveUnitPatch } from "@/lib/workspace-actions";
+import {
+  saveNewBuilding,
+  saveNewBuildingType,
+  saveNewProject,
+  saveNewUnits,
+  saveUnitDelete,
+  saveUnitPatch,
+} from "@/lib/workspace-actions";
 import {
   IMPORT_FIELDS as importFields,
   buildImportPlan,
+  combineSheets,
   detectHeaderRow,
   emptyMapping,
   normalizeRows,
@@ -189,9 +197,10 @@ function UnitsPage() {
         headers,
         mapping,
         projectId: project?.id ?? "",
-        buildings: projectBuildings,
-        buildingTypes: projectBuildingTypes,
-        existingUnits: projectUnits,
+        buildings,
+        buildingTypes,
+        existingUnits: units,
+        projects: projects.map((item) => ({ id: item.id, name: item.name })),
         headerRow,
       }),
     [
@@ -199,9 +208,13 @@ function UnitsPage() {
       headers,
       mapping,
       project?.id,
+      buildings,
+      buildingTypes,
       projectBuildings,
       projectBuildingTypes,
       projectUnits,
+      units,
+      projects,
       headerRow,
     ],
   );
@@ -254,19 +267,20 @@ function UnitsPage() {
     setError("");
     setNotice("");
     try {
-      const parsed = await parseSpreadsheetFile(file);
-      // Sheets usually open with a title, a date and a blank line before the real
-      // header, so find the header row instead of assuming the first one.
-      const table = [parsed.headers, ...parsed.rows];
-      const headerRow = detectHeaderRow(table);
-      const foundHeaders = (table[headerRow] ?? []).map((cell) => cell.trim());
-      const dataRows = normalizeRows(table.slice(headerRow + 1), foundHeaders.length);
+      const sheets = await parseSpreadsheetWorkbook(file);
+      const combined = combineSheets(sheets);
+      const foundHeaders = combined.headers;
+      const dataRows = combined.rows;
       if (!foundHeaders.length || !dataRows.length) {
         setError("That availability sheet does not contain a header row and unit data.");
         return;
       }
-      setCsvName(file.name);
-      setHeaderRow(headerRow);
+      setHeaderRow(0);
+      setCsvName(
+        combined.sheetNames.length > 1
+          ? `${file.name} · ${combined.sheetNames.length} sheets`
+          : file.name,
+      );
       setHeaders(foundHeaders);
       setRows(dataRows);
       setMapping(suggestMapping(foundHeaders));
@@ -578,7 +592,47 @@ function UnitsPage() {
     setNotice("");
     setBusy(true);
     try {
-      const inserted = plan.added.length ? createUnits(plan.added) : [];
+      // Projects and buildings the sheet names are created first, so the units
+      // have somewhere real to live.
+      const projectIdMap = new Map<string, string>();
+      for (const name of plan.projectsToCreate) {
+        const created = await saveNewProject({
+          name,
+          developer_name: "",
+          location: "",
+          currency: project?.currency ?? "USD",
+          developer_email: "",
+          developer_phone: "",
+          disclaimer: "",
+          brand_color: project?.brand_color ?? "#1A3C34",
+        });
+        projectIdMap.set(`new-project:${name}`, created.id);
+      }
+      const buildingIdMap = new Map<string, string>();
+      for (const pending of plan.buildingsToCreate) {
+        const resolvedProject = projectIdMap.get(pending.project) ?? pending.project;
+        const created = await saveNewBuilding(resolvedProject, pending.code);
+        buildingIdMap.set(pending.key, created.id);
+      }
+      const typeIdMap = new Map<string, string>();
+      for (const pending of plan.buildingTypesToCreate) {
+        const resolvedProject = projectIdMap.get(pending.project) ?? pending.project;
+        const created = await saveNewBuildingType({
+          project_id: resolvedProject,
+          name: pending.name,
+          specifications: [],
+        });
+        typeIdMap.set(pending.key, created.id);
+      }
+      const resolve = (id: string) =>
+        projectIdMap.get(id) ?? buildingIdMap.get(id) ?? typeIdMap.get(id) ?? id;
+      const resolvedUnits = plan.added.map((unit) => ({
+        ...unit,
+        project_id: resolve(unit.project_id),
+        building_id: resolve(unit.building_id),
+        building_type_id: unit.building_type_id ? resolve(unit.building_type_id) : null,
+      }));
+      const inserted = resolvedUnits.length ? createUnits(resolvedUnits) : [];
       for (const change of plan.changed) {
         updateUnit(change.unitId, change.patch);
       }
@@ -1375,6 +1429,45 @@ function UnitsPage() {
                   <strong>{plan.issues.length}</strong> need attention
                 </span>
               </div>
+
+              {plan.projectsToCreate.length ? (
+                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+                  <strong>{plan.projectsToCreate.length}</strong> project
+                  {plan.projectsToCreate.length === 1 ? "" : "s"} will be created:{" "}
+                  <span className="text-muted-foreground">
+                    {plan.projectsToCreate.join(", ")}
+                  </span>
+                </p>
+              ) : null}
+
+              {plan.buildingTypesToCreate.length ? (
+                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+                  <strong>{plan.buildingTypesToCreate.length}</strong> floor-plan type
+                  {plan.buildingTypesToCreate.length === 1 ? "" : "s"} will be created:{" "}
+                  <span className="text-muted-foreground">
+                    {plan.buildingTypesToCreate
+                      .slice(0, 20)
+                      .map((item) => item.name)
+                      .join(", ")}
+                  </span>
+                </p>
+              ) : null}
+
+              {plan.buildingsToCreate.length ? (
+                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+                  <strong>{plan.buildingsToCreate.length}</strong> building
+                  {plan.buildingsToCreate.length === 1 ? "" : "s"} will be created:{" "}
+                  <span className="text-muted-foreground">
+                    {plan.buildingsToCreate
+                      .slice(0, 40)
+                      .map((item) => item.code)
+                      .join(", ")}
+                    {plan.buildingsToCreate.length > 40
+                      ? ` and ${plan.buildingsToCreate.length - 40} more`
+                      : ""}
+                  </span>
+                </p>
+              ) : null}
 
               {plan.issues.length ? (
                 <ul className="max-h-36 space-y-1 overflow-y-auto text-sm text-destructive">

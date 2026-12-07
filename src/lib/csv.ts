@@ -97,6 +97,48 @@ async function readFileAsText(file: File): Promise<string> {
   return new Response(file).text();
 }
 
+export type WorkbookSheet = { name: string; rows: string[][] };
+
+/**
+ * Every sheet in a workbook, as raw cell text.
+ *
+ * Real developer sheets are often one sheet per project, or one sheet per
+ * phase, with a different set of columns on each. Reading only the first sheet
+ * silently imports a fraction of the file, so the whole workbook is returned and
+ * the caller decides how to combine it.
+ */
+export async function parseSpreadsheetWorkbook(file: File): Promise<WorkbookSheet[]> {
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith(".xlsx") || file.type.includes("spreadsheetml")) {
+    const mod = (await import("read-excel-file/browser")) as unknown as {
+      default?: (input: File) => Promise<unknown>;
+      readSheet?: (input: File) => Promise<unknown>;
+    };
+    const read = mod.default ?? mod.readSheet;
+    if (!read) throw new Error("The spreadsheet reader is unavailable.");
+    const result = (await read(file)) as unknown;
+    const asSheets = (value: unknown): WorkbookSheet[] => {
+      if (!Array.isArray(value) || !value.length) return [];
+      const first = value[0] as unknown;
+      if (first && typeof first === "object" && "data" in (first as Record<string, unknown>)) {
+        return (value as Array<{ sheet?: string; data?: unknown[][] }>).map((sheet, index) => ({
+          name: String(sheet.sheet ?? `Sheet ${index + 1}`),
+          rows: (sheet.data ?? []).map((row) => row.map((cell) => formatSpreadsheetCell(cell))),
+        }));
+      }
+      return [
+        {
+          name: "Sheet 1",
+          rows: (value as unknown[][]).map((row) => row.map((cell) => formatSpreadsheetCell(cell))),
+        },
+      ];
+    };
+    return asSheets(result);
+  }
+  const parsed = await parseSpreadsheetFile(file);
+  return [{ name: file.name, rows: [parsed.headers, ...parsed.rows] }];
+}
+
 export async function parseSpreadsheetFile(file: File): Promise<CsvDocument> {
   const lowerName = file.name.toLowerCase();
   if (lowerName.endsWith(".xlsx") || file.type.includes("spreadsheetml")) {

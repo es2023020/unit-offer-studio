@@ -5,6 +5,7 @@
  */
 import {
   createBuilding,
+  createProject,
   createBuildingType,
   createUnits,
   deleteBuilding,
@@ -115,4 +116,10 @@ export async function saveBuildingTypePatch(
 export async function saveBuildingTypeDelete(id: string): Promise<void> {
   deleteBuildingType(id);
   await remove("building_types", id);
+}
+
+export async function saveNewProject(values: Parameters<typeof createProject>[0]) {
+  const created = createProject(values);
+  await persist("projects", [created as unknown as Record<string, unknown>]);
+  return created;
 }

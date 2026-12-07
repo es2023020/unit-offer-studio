@@ -105,7 +105,7 @@ describe("buildImportPlan", () => {
     expect(plan.issues).toEqual([]);
   });
 
-  it("reports an unknown building instead of creating a unit without one", () => {
+  it("creates a building the sheet names and does not exist yet", () => {
     const plan = buildImportPlan({
       rows: [["B-01", "Z", "80", "100000", "available"]],
       headers,
@@ -115,8 +115,77 @@ describe("buildImportPlan", () => {
       buildingTypes: [type],
       existingUnits: [],
     });
+    expect(plan.issues).toEqual([]);
+    expect(plan.added).toHaveLength(1);
+    expect(plan.buildingsToCreate.map((b) => b.code)).toEqual(["Z"]);
+    expect(plan.added[0]?.building_id).toBe("new-building:p1:Z");
+  });
+
+  it("uses an existing building instead of creating one", () => {
+    const plan = buildImportPlan({
+      rows: [["A-10", "A", "80", "100000", "available"]],
+      headers,
+      mapping,
+      projectId: "p1",
+      buildings: [building],
+      buildingTypes: [type],
+      existingUnits: [],
+    });
+    expect(plan.buildingsToCreate).toEqual([]);
+    expect(plan.added[0]?.building_id).toBe("b1");
+  });
+
+  it("skips subtotal, count and confidentiality rows", () => {
+    const plan = buildImportPlan({
+      rows: [
+        ["A-11", "A", "80", "100000", "available"],
+        ["Total", "", "80", "100000", ""],
+        ["", "", "1,234", "9,876,543", ""],
+        ["Confidential - for the recipient only", "", "", "", ""],
+      ],
+      headers,
+      mapping,
+      projectId: "p1",
+      buildings: [building],
+      buildingTypes: [type],
+      existingUnits: [],
+    });
+    expect(plan.added.map((u) => u.code)).toEqual(["A-11"]);
+    expect(plan.issues).toEqual([]);
+  });
+
+  it("refuses a unit whose area cell is empty rather than writing zero", () => {
+    const plan = buildImportPlan({
+      rows: [["A-12", "A", "", "100000", "available"]],
+      headers,
+      mapping,
+      projectId: "p1",
+      buildings: [building],
+      buildingTypes: [type],
+      existingUnits: [],
+    });
     expect(plan.added).toHaveLength(0);
-    expect(plan.issues[0]).toContain("unknown building");
+    expect(plan.issues[0]).toContain("area");
+  });
+
+  it("maps a project column and reports the projects it will create", () => {
+    const withProject = ["Project", ...headers];
+    const projectMapping = suggestMapping(withProject);
+    const plan = buildImportPlan({
+      rows: [
+        ["Alpha", "A-20", "A", "90", "150000", "available"],
+        ["Beta", "B-01", "B", "90", "150000", "available"],
+      ],
+      headers: withProject,
+      mapping: projectMapping,
+      projectId: "p1",
+      projects: [{ id: "p1", name: "Alpha" }],
+      buildings: [building],
+      buildingTypes: [type],
+      existingUnits: [],
+    });
+    expect(plan.projectsToCreate).toEqual(["Beta"]);
+    expect(plan.added.map((u) => u.project_id)).toEqual(["p1", "new-project:Beta"]);
   });
 
   it("reports a duplicated code inside the sheet", () => {
