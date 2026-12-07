@@ -105,6 +105,12 @@ function AppShell() {
 
   return (
     <div className="min-h-svh bg-background md:grid md:grid-cols-[256px_minmax(0,1fr)]">
+      <a
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
+        href="#main-content"
+      >
+        Skip to content
+      </a>
       <aside className="no-print border-b border-sidebar-border bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-svh md:flex-col md:border-b-0 md:border-r">
         <div className="flex items-center justify-between gap-3 px-5 py-4 md:px-6 md:py-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -212,7 +218,10 @@ function AppShell() {
             ) : null}
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 md:px-8 md:py-9">
+        <main
+          className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 md:px-8 md:py-9"
+          id="main-content"
+        >
           <Outlet />
         </main>
       </div>

@@ -4,9 +4,27 @@ import type {
   OpenRouterStatusResponse,
 } from "@/lib/openrouter-models";
 
+/**
+ * Once the workspace runs on Supabase, every AI call must carry the signed-in
+ * user's access token so the server can verify the caller and meter usage per
+ * user. Local-only mode has no session and sends no header.
+ */
+async function aiAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const { getSupabaseClient } = await import("@/lib/supabase");
+    const client = getSupabaseClient();
+    if (!client) return {};
+    const { data } = await client.auth.getSession();
+    const token = data.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function fetchOpenRouterStatus(): Promise<OpenRouterStatusResponse> {
   const response = await fetch("/api/openrouter/status", {
-    headers: { "X-Requested-With": "UnitOfferStudio" },
+    headers: { "X-Requested-With": "UnitOfferStudio", ...(await aiAuthHeaders()) },
   });
   if (!response.ok) {
     throw new Error("Could not check OpenRouter configuration status.");
@@ -22,6 +40,7 @@ export async function runOpenRouterTask(
     headers: {
       "Content-Type": "application/json",
       "X-Requested-With": "UnitOfferStudio",
+      ...(await aiAuthHeaders()),
     },
     body: JSON.stringify(payload),
   });

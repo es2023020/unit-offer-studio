@@ -420,6 +420,66 @@ function readDossier(project: Record<string, unknown>): Partial<ProposalDossier>
   return {};
 }
 
+/**
+ * Explains why a full 23-spread proposal export would come out with nothing in
+ * it, or returns null when the document has real content. Brochure pages on
+ * their own are enough, so an imperfect project still exports; the export is
+ * only refused when it would have neither a tagged brochure image nor a dossier
+ * image to show.
+ */
+export function describeEmptyProposalExport(snapshot: OfferSnapshotInput): string[] | null {
+  if (!snapshot.fullProposal) return null;
+
+  const pagePlan = buildOfferPagePlan(snapshot.includedBrochurePages, snapshot.plans, {
+    fullProposal: true,
+  });
+  const hasBrochureImage = pagePlan.some(
+    (entry) =>
+      entry.kind === "brochure" &&
+      Boolean(readText(snapshot.includedBrochurePages[entry.pageIndex], "image_path")),
+  );
+
+  const dossier = readDossier(snapshot.project);
+  const hasDossierImage = Object.values(dossier).some(
+    (value) =>
+      typeof value === "string" &&
+      value.length > 0 &&
+      (value.startsWith("/") ||
+        value.startsWith("local://") ||
+        value.startsWith("data:") ||
+        value.startsWith("http")),
+  );
+
+  if (hasBrochureImage || hasDossierImage) return null;
+
+  const gaps: string[] = [];
+  const includedPages = snapshot.includedBrochurePages.length;
+  const taggedPages = pagePlan.filter((entry) => entry.kind === "brochure").length;
+
+  if (includedPages === 0) {
+    gaps.push(
+      "no brochure pages are included in this offer (add them in Projects → Brochure pages, then set each page's Proposal page)",
+    );
+  } else if (taggedPages === 0) {
+    gaps.push(
+      `${includedPages} brochure ${
+        includedPages === 1 ? "page is" : "pages are"
+      } included but none is tagged to a proposal page (set each page's Proposal page in Projects → Brochure pages)`,
+    );
+  } else {
+    gaps.push(
+      "the tagged brochure pages have no image attached (re-upload them in Projects → Brochure pages)",
+    );
+  }
+
+  const projectName = readText(snapshot.project, "name") || "this project";
+  gaps.push(
+    `no spread images are uploaded for ${projectName} (open Projects → 23-page proposal dossier studio, then "Edit 23-page content")`,
+  );
+
+  return gaps;
+}
+
 function readStringArray(value: unknown, fallback: string[] = []): string[] {
   if (!Array.isArray(value)) return fallback;
   return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
@@ -1984,6 +2044,15 @@ export async function buildOfferPdfDocument(
   assetUrls: Record<string, string>,
   options: OfferPdfOptions = {},
 ): Promise<jsPDF> {
+  const emptyExportGaps = describeEmptyProposalExport(snapshot);
+  if (emptyExportGaps) {
+    throw new Error(
+      `Cannot export this offer yet: the 23-page document would have no project content. ${emptyExportGaps
+        .map((gap, index) => `${index + 1}) ${gap.charAt(0).toUpperCase()}${gap.slice(1)}.`)
+        .join(" ")} Add what is missing in Projects, then export again.`,
+    );
+  }
+
   const loadImage =
     options.imageLoader ??
     ((src: string | undefined, opts: { preserveLossless?: boolean; preserveAlpha?: boolean }) =>

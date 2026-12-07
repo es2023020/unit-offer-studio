@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
 import {
   formatCurrency,
@@ -550,22 +551,12 @@ function PlansPage() {
         </Select>
       </div>
 
-      {error ? (
-        <div
-          className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-          role="alert"
-        >
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div
-          className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground"
-          role="status"
-        >
-          {notice}
-        </div>
-      ) : null}
+      <Toasts
+        error={error}
+        notice={notice}
+        onClearError={() => setError("")}
+        onClearNotice={() => setNotice("")}
+      />
 
       {formOpen && isAdmin ? (
         <form

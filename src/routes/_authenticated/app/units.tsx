@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/select";
 import { UploadDropzone } from "@/components/upload-dropzone";
 import { Textarea } from "@/components/ui/textarea";
+import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
 import { objectsToCsvDocument, parseSpreadsheetFile } from "@/lib/csv";
 import {
@@ -43,7 +44,11 @@ import {
   type Unit,
 } from "@/lib/app-data";
 import { downloadInventoryPdf } from "@/lib/offer-pdf";
-import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
+import {
+  fetchOpenRouterStatus,
+  fileToBoundedDataUrl,
+  runOpenRouterTask,
+} from "@/lib/openrouter-client";
 import {
   bulkUpdateUnits,
   createUnits,
@@ -140,6 +145,23 @@ function UnitsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [aiPanelError, setAiPanelError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchOpenRouterStatus()
+      .then((status) => {
+        if (!cancelled) setAiConfigured(status.configured);
+      })
+      .catch(() => {
+        if (!cancelled) setAiConfigured(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (searchParams.projectId) {
@@ -346,6 +368,7 @@ function UnitsPage() {
     if (!project) return;
     setError("");
     setNotice("");
+    setAiPanelError("");
     setAiImportBusy(true);
     try {
       const settings = getWorkspaceSettings();
@@ -412,7 +435,9 @@ function UnitsPage() {
         `AI extracted ${csvDoc.rows.length} unit row${csvDoc.rows.length === 1 ? "" : "s"}. Review column mapping below before importing.`,
       );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "AI extraction failed.");
+      const message = cause instanceof Error ? cause.message : "AI extraction failed.";
+      setError(message);
+      setAiPanelError(message);
     } finally {
       setAiImportBusy(false);
     }
@@ -693,22 +718,12 @@ function UnitsPage() {
         </div>
       </div>
 
-      {error ? (
-        <div
-          className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-          role="alert"
-        >
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div
-          className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground"
-          role="status"
-        >
-          {notice}
-        </div>
-      ) : null}
+      <Toasts
+        error={error}
+        notice={notice}
+        onClearError={() => setError("")}
+        onClearNotice={() => setNotice("")}
+      />
 
       {project ? (
         <section
@@ -1192,7 +1207,24 @@ function UnitsPage() {
               title="Drop availability spreadsheet here"
             />
             <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
-              <div className="flex items-center justify-between gap-2">
+              {aiConfigured === false ? (
+                  <div className="rounded-lg border border-amber-400/50 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                    <span className="font-semibold">AI is not connected.</span> The server has no
+                    OPENROUTER_API_KEY, so extraction cannot run.{" "}
+                    <Link className="underline underline-offset-2" to="/app/settings">
+                      Open AI settings
+                    </Link>
+                  </div>
+                ) : null}
+                {aiPanelError ? (
+                  <div
+                    className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                    role="alert"
+                  >
+                    {aiPanelError}
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between gap-2">
                 <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                   <Sparkles aria-hidden="true" className="size-4 text-primary" /> AI Price-Sheet
                   Extractor
@@ -1201,7 +1233,7 @@ function UnitsPage() {
                   <input
                     accept="application/pdf,image/*,text/plain,.txt"
                     className="sr-only"
-                    disabled={aiImportBusy || busy}
+                    disabled={aiImportBusy || busy || aiConfigured === false}
                     onChange={(event) => {
                       const file = event.target.files?.[0];
                       if (file) void handleAiExtractUnits({ file });
@@ -1223,7 +1255,7 @@ function UnitsPage() {
               <div className="flex justify-end">
                 <Button
                   className="h-8 text-xs whitespace-nowrap"
-                  disabled={aiImportBusy || !aiImportText.trim()}
+                  disabled={aiImportBusy || !aiImportText.trim() || aiConfigured === false}
                   onClick={() => void handleAiExtractUnits({ text: aiImportText })}
                   size="sm"
                   type="button"

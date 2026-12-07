@@ -26,6 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
 import {
   addDaysIso,
@@ -52,7 +53,7 @@ import {
   type PaymentPlan,
 } from "@/lib/offer-engine";
 import { downloadOfferPdf } from "@/lib/offer-pdf";
-import { runOpenRouterTask } from "@/lib/openrouter-client";
+import { fetchOpenRouterStatus, runOpenRouterTask } from "@/lib/openrouter-client";
 import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
 import {
   buildOfferPagePlan,
@@ -151,6 +152,24 @@ function OffersPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [aiNoteError, setAiNoteError] = useState("");
+  const [rejectingApprovalId, setRejectingApprovalId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchOpenRouterStatus()
+      .then((status) => {
+        if (!cancelled) setAiConfigured(status.configured);
+      })
+      .catch(() => {
+        if (!cancelled) setAiConfigured(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (searchParams.offerId) {
@@ -250,6 +269,11 @@ function OffersPage() {
     }
     return result;
   }, [selectedUnit, planIds, projectPlans]);
+
+  const pendingApprovals = useMemo(
+    () => offers.filter((offer) => offer.approval_status === "pending_approval"),
+    [offers],
+  );
 
   const filteredOffers = useMemo(() => {
     const query = offerSearch.trim().toLowerCase();
@@ -537,6 +561,7 @@ function OffersPage() {
     }
     setError("");
     setNotice("");
+    setAiNoteError("");
     setAiNoteBusy(true);
     try {
       const response = await runOpenRouterTask({
@@ -567,7 +592,10 @@ function OffersPage() {
       setOfferNote(response.text);
       setNotice(`AI drafted a cover note in ${aiLanguage}.`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not draft cover note with AI.");
+      const message =
+        cause instanceof Error ? cause.message : "Could not draft cover note with AI.";
+      setError(message);
+      setAiNoteError(message);
     } finally {
       setAiNoteBusy(false);
     }
@@ -664,22 +692,12 @@ function OffersPage() {
         ) : null}
       </div>
 
-      {error ? (
-        <div
-          className="no-print rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-          role="alert"
-        >
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div
-          className="no-print rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm text-foreground"
-          role="status"
-        >
-          {notice}
-        </div>
-      ) : null}
+      <Toasts
+        error={error}
+        notice={notice}
+        onClearError={() => setError("")}
+        onClearNotice={() => setNotice("")}
+      />
 
       {previewSnapshot && preview ? (
         <OfferDocument
@@ -985,7 +1003,7 @@ function OffersPage() {
                     </Select>
                     <Button
                       className="h-7 px-2.5 text-xs whitespace-nowrap"
-                      disabled={aiNoteBusy || !selectedUnit}
+                      disabled={aiNoteBusy || !selectedUnit || aiConfigured === false}
                       onClick={() => void handleAiDraftNote()}
                       size="sm"
                       type="button"
@@ -996,6 +1014,20 @@ function OffersPage() {
                     </Button>
                   </div>
                 </div>
+                {aiConfigured === false ? (
+                  <p className="text-xs text-amber-800">
+                    AI drafting is off until a server key is added in{" "}
+                    <Link className="underline underline-offset-2" to="/app/settings">
+                      Settings → AI
+                    </Link>
+                    . You can still write the note yourself.
+                  </p>
+                ) : null}
+                {aiNoteError ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    {aiNoteError}
+                  </p>
+                ) : null}
                 <Textarea
                   className="min-h-20"
                   id="offer-proposal-note"
@@ -1023,6 +1055,108 @@ function OffersPage() {
               </Button>
             </div>
           </form>
+
+          {isAdmin && pendingApprovals.length ? (
+            <section className="no-print space-y-3 rounded-xl border border-amber-400/50 bg-amber-50/70 p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold">Approvals waiting</h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Offers held for a manager decision before they can go to a client.
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold tabular-nums text-amber-900">
+                  {pendingApprovals.length}
+                </span>
+              </div>
+              <div className="divide-y divide-amber-400/30 border-t border-amber-400/30">
+                {pendingApprovals.map((offer) => (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0"
+                    key={offer.id}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{offer.client_name}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {offer.snapshot.unit.code} · {offer.agent_name || "Unassigned"} ·{" "}
+                        {offer.approval_reason || "Discount above the standard policy"}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        onClick={() => {
+                          setRejectingApprovalId(offer.id);
+                          setRejectReason("");
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Reject
+                      </Button>
+                      <Button
+                        onClick={() => {
+                          const updated = reviewOfferApproval(offer.id, "approved");
+                          if (preview?.id === updated.id) setPreview(updated);
+                          setNotice(`Offer for ${updated.client_name} approved.`);
+                          setRejectingApprovalId(null);
+                          void router.invalidate();
+                        }}
+                        size="sm"
+                        type="button"
+                      >
+                        Approve
+                      </Button>
+                    </div>
+                    {rejectingApprovalId === offer.id ? (
+                      <div className="basis-full rounded-lg border border-border/70 bg-background/70 p-3">
+                        <Label className="text-xs" htmlFor={`reject-reason-${offer.id}`}>
+                          Why is this being rejected? The agent sees this.
+                        </Label>
+                        <Textarea
+                          className="mt-1.5 min-h-16 text-sm"
+                          id={`reject-reason-${offer.id}`}
+                          onChange={(event) => setRejectReason(event.target.value)}
+                          placeholder="e.g. 8% is too far above the standard 3% discount cap"
+                          value={rejectReason}
+                        />
+                        <div className="mt-2 flex items-center justify-end gap-2">
+                          <Button
+                            onClick={() => setRejectingApprovalId(null)}
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            disabled={!rejectReason.trim()}
+                            onClick={() => {
+                              const updated = reviewOfferApproval(
+                                offer.id,
+                                "rejected",
+                                rejectReason.trim(),
+                              );
+                              if (preview?.id === updated.id) setPreview(updated);
+                              setNotice(`Offer for ${updated.client_name} rejected.`);
+                              setRejectingApprovalId(null);
+                              setRejectReason("");
+                              void router.invalidate();
+                            }}
+                            size="sm"
+                            type="button"
+                            variant="destructive"
+                          >
+                            Confirm rejection
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <section className="space-y-4 self-start rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
             <div className="flex items-center justify-between gap-3">

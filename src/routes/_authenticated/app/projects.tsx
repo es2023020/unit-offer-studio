@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowDown,
   ArrowUp,
@@ -44,7 +44,11 @@ import {
   type ProjectDocumentCategory,
   type ProposalDossier,
 } from "@/lib/app-data";
-import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
+import {
+  fetchOpenRouterStatus,
+  fileToBoundedDataUrl,
+  runOpenRouterTask,
+} from "@/lib/openrouter-client";
 import type { AiExtractedProject } from "@/lib/openrouter-models";
 import {
   assignBrochureSlots,
@@ -141,6 +145,24 @@ function ProjectsPage() {
   const [extractedSetup, setExtractedSetup] = useState<AiExtractedProject | null>(null);
   const [docCategory, setDocCategory] = useState<ProjectDocumentCategory>("spec_sheet");
   const [busy, setBusy] = useState(false);
+
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [aiPanelError, setAiPanelError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchOpenRouterStatus()
+      .then((status) => {
+        if (!cancelled) setAiConfigured(status.configured);
+      })
+      .catch(() => {
+        if (!cancelled) setAiConfigured(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -748,6 +770,7 @@ function ProjectsPage() {
     if (!activeProject) return;
     setError("");
     setNotice("");
+    setAiPanelError("");
     setAiExtractBusy(true);
     try {
       const settings = getWorkspaceSettings();
@@ -793,7 +816,9 @@ function ProjectsPage() {
       setExtractedSetup(response.data);
       setNotice("AI extracted project setup. Review and click Apply to update this development.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "AI extraction failed.");
+      const message = cause instanceof Error ? cause.message : "AI extraction failed.";
+      setError(message);
+      setAiPanelError(message);
     } finally {
       setAiExtractBusy(false);
     }
@@ -1517,6 +1542,23 @@ function ProjectsPage() {
 
             {isAdmin ? (
               <div className="mt-5 space-y-4 rounded-xl border border-primary/25 bg-primary/5 p-4 sm:p-5">
+                {aiConfigured === false ? (
+                  <div className="rounded-lg border border-amber-400/50 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
+                    <span className="font-semibold">AI is not connected.</span> The server has no
+                    OPENROUTER_API_KEY, so extraction cannot run.{" "}
+                    <Link className="underline underline-offset-2" to="/app/settings">
+                      Open AI settings
+                    </Link>
+                  </div>
+                ) : null}
+                {aiPanelError ? (
+                  <div
+                    className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                    role="alert"
+                  >
+                    {aiPanelError}
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="flex items-center gap-1.5 text-sm font-semibold">
@@ -1532,7 +1574,7 @@ function ProjectsPage() {
                 <div className="grid gap-3 lg:grid-cols-2">
                   <UploadDropzone
                     accept="application/pdf,image/*,text/plain,.txt,.md"
-                    disabled={aiExtractBusy || busy}
+                    disabled={aiExtractBusy || busy || aiConfigured === false}
                     hint="PDF brochure, fact-sheet image, or text document"
                     onFiles={(files) => {
                       if (files[0]) void handleAiExtractProject({ file: files[0] });
@@ -1549,7 +1591,7 @@ function ProjectsPage() {
                     <div className="flex justify-end">
                       <Button
                         className="h-8 text-xs whitespace-nowrap"
-                        disabled={aiExtractBusy || !aiSourceText.trim()}
+                        disabled={aiExtractBusy || !aiSourceText.trim() || aiConfigured === false}
                         onClick={() => void handleAiExtractProject({ text: aiSourceText })}
                         size="sm"
                         type="button"
@@ -1991,7 +2033,7 @@ function ProjectsPage() {
                           </div>
                         ) : null}
                       </div>
-                      <div className="mt-2 flex items-center justify-between gap-2">
+                      <div className="mt-2 flex flex-col items-start gap-2">
                         <Select
                           disabled={!isAdmin}
                           onValueChange={(value) => {
@@ -2006,7 +2048,7 @@ function ProjectsPage() {
                         >
                           <SelectTrigger
                             aria-label={`Proposal page for brochure page ${page.page_number}`}
-                            className="h-8 w-44 text-xs"
+                            className="h-8 w-full min-w-0 text-xs"
                           >
                             <SelectValue />
                           </SelectTrigger>

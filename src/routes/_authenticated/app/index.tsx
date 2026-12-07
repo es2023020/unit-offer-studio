@@ -6,6 +6,7 @@ import {
   CalendarClock,
   FileText,
   Plus,
+  Target,
   TrendingUp,
   Warehouse,
 } from "lucide-react";
@@ -54,10 +55,69 @@ export const Route = createFileRoute("/_authenticated/app/")({
         offer.valid_until <= soonLimit
       );
     }).length;
+    const offerValue = (offer: (typeof allOffers)[number]) =>
+      offer.snapshot.unit.listPrice + offer.snapshot.unit.garagePrice;
+    const pipelineValue = allOffers.reduce((sum, offer) => sum + offerValue(offer), 0);
+    const statusOrder = ["draft", "sent", "accepted", "expired"] as const;
+    const pipeline = statusOrder.map((status) => {
+      const items = allOffers.filter((offer) => (offer.status ?? "sent") === status);
+      return {
+        status,
+        count: items.length,
+        value: items.reduce((sum, offer) => sum + offerValue(offer), 0),
+      };
+    });
+    const decidedCount = allOffers.filter(
+      (offer) => offer.status === "accepted" || offer.status === "expired",
+    ).length;
+    const winRate = decidedCount ? Math.round((acceptedCount / decidedCount) * 100) : null;
+    const openOffers = allOffers.filter((offer) => {
+      const status = offer.status ?? "sent";
+      return status === "draft" || status === "sent";
+    });
+    const openValue = openOffers.reduce((sum, offer) => sum + offerValue(offer), 0);
+    const pendingApprovalCount = allOffers.filter(
+      (offer) => offer.approval_status === "pending_approval",
+    ).length;
+    const weekLimit = addDaysIso(today, 7);
+    const expiringWeekCount = allOffers.filter((offer) => {
+      const status = offer.status ?? "sent";
+      return (
+        status !== "accepted" &&
+        status !== "expired" &&
+        offer.valid_until >= today &&
+        offer.valid_until <= weekLimit
+      );
+    }).length;
+    const agentMap = new Map<
+      string,
+      { name: string; open: number; accepted: number; expired: number; value: number }
+    >();
+    for (const offer of allOffers) {
+      const name = offer.agent_name.trim() || "Unassigned";
+      const row = agentMap.get(name) ?? { name, open: 0, accepted: 0, expired: 0, value: 0 };
+      const status = offer.status ?? "sent";
+      if (status === "accepted") row.accepted += 1;
+      else if (status === "expired") row.expired += 1;
+      else row.open += 1;
+      row.value += offerValue(offer);
+      agentMap.set(name, row);
+    }
+    const agentRows = [...agentMap.values()].sort(
+      (a, b) => b.accepted - a.accepted || b.value - a.value,
+    );
     return {
       projects,
       units,
       plans,
+      pipeline,
+      pipelineValue,
+      winRate,
+      openCount: openOffers.length,
+      openValue,
+      pendingApprovalCount,
+      expiringWeekCount,
+      agentRows,
       recentOffers: allOffers.slice(0, 6),
       totalOffers: allOffers.length,
       acceptedCount,
@@ -80,6 +140,14 @@ function DashboardPage() {
     expiringSoonCount,
     today,
     soonLimit,
+    pipeline,
+    pipelineValue,
+    winRate,
+    openCount,
+    openValue,
+    pendingApprovalCount,
+    expiringWeekCount,
+    agentRows,
   } = Route.useLoaderData();
   const availableUnits = units.filter((unit) => unit.status === "available");
   const reservedCount = units.filter((unit) => unit.status === "reserved").length;
@@ -199,6 +267,127 @@ function DashboardPage() {
           </div>
         </section>
       ) : null}
+
+      <section aria-label="Sales performance" className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">Sales performance</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Conversion, open pipeline, and who is carrying the offers
+            </p>
+          </div>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {formatCurrency(pipelineValue, primaryCurrency)} quoted across {totalOffers}{" "}
+            {totalOffers === 1 ? "offer" : "offers"}
+          </span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Metric
+            label="Win rate"
+            value={winRate === null ? "—" : `${winRate}%`}
+            detail={
+              winRate === null
+                ? "No accepted or expired offers yet"
+                : `${acceptedCount} accepted · ${totalOffers - acceptedCount - openCount} expired`
+            }
+            icon={<Target aria-hidden="true" className="size-4" />}
+          />
+          <Metric
+            label="Open pipeline"
+            value={openCount.toLocaleString()}
+            detail={`${formatCurrency(openValue, primaryCurrency)} still in play`}
+            icon={<TrendingUp aria-hidden="true" className="size-4" />}
+          />
+          <Metric
+            label="Awaiting approval"
+            value={pendingApprovalCount.toLocaleString()}
+            detail="Discount exceptions to clear"
+            icon={<FileText aria-hidden="true" className="size-4" />}
+          />
+          <Metric
+            label="Expiring in 7 days"
+            value={expiringWeekCount.toLocaleString()}
+            detail="Still open, price lock running out"
+            icon={<CalendarClock aria-hidden="true" className="size-4" />}
+          />
+        </div>
+        <div className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Offer pipeline</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Every saved offer by status, with the value it carries
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+              {pipeline.map((stage) => (
+                <span className="inline-flex items-center gap-2" key={stage.status}>
+                  <span className={`size-2 rounded-full ${pipelineDotClass(stage.status)}`} />
+                  <span className="capitalize">{stage.status}</span> ({stage.count})
+                </span>
+              ))}
+            </div>
+          </div>
+          <div className="mt-3.5 flex h-2.5 overflow-hidden rounded-full bg-muted">
+            {pipeline.map((stage) => {
+              const share = pipelineValue ? (stage.value / pipelineValue) * 100 : 0;
+              return share > 0 ? (
+                <div
+                  className={pipelineBarClass(stage.status)}
+                  key={stage.status}
+                  style={{ width: `${share}%` }}
+                  title={`${stage.status}: ${stage.count} offers · ${formatCurrency(stage.value, primaryCurrency)}`}
+                />
+              ) : null;
+            })}
+          </div>
+          <div className="mt-4 overflow-hidden rounded-lg border border-border/60">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border/60 bg-muted/40 text-left text-xs text-muted-foreground">
+                  <th className="px-4 py-2 font-medium">Agent</th>
+                  <th className="px-3 py-2 text-right font-medium">Open</th>
+                  <th className="px-3 py-2 text-right font-medium">Accepted</th>
+                  <th className="px-3 py-2 text-right font-medium">Expired</th>
+                  <th className="px-3 py-2 text-right font-medium">Win rate</th>
+                  <th className="px-4 py-2 text-right font-medium">Quoted value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {agentRows.length ? (
+                  agentRows.map((row) => {
+                    const decided = row.accepted + row.expired;
+                    return (
+                      <tr key={row.name}>
+                        <td className="px-4 py-2.5 font-medium">{row.name}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{row.open}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700">
+                          {row.accepted}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-rose-600">
+                          {row.expired}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">
+                          {decided ? `${Math.round((row.accepted / decided) * 100)}%` : "—"}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">
+                          {formatCurrency(row.value, primaryCurrency)}
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td className="px-4 py-6 text-sm text-muted-foreground" colSpan={6}>
+                      No offers yet. The first one you prepare shows up here.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
 
       <section className="grid gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.75fr)]">
         <div className="rounded-xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
@@ -383,6 +572,32 @@ function DashboardPage() {
       </section>
     </div>
   );
+}
+
+function pipelineDotClass(status: OfferStatus): string {
+  switch (status) {
+    case "accepted":
+      return "bg-emerald-500";
+    case "expired":
+      return "bg-rose-500";
+    case "sent":
+      return "bg-sky-500";
+    default:
+      return "bg-muted-foreground/50";
+  }
+}
+
+function pipelineBarClass(status: OfferStatus): string {
+  switch (status) {
+    case "accepted":
+      return "bg-emerald-500 transition-all";
+    case "expired":
+      return "bg-rose-500 transition-all";
+    case "sent":
+      return "bg-sky-500 transition-all";
+    default:
+      return "bg-muted-foreground/40 transition-all";
+  }
 }
 
 function Metric({

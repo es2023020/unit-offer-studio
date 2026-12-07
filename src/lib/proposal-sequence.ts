@@ -255,32 +255,121 @@ export function looksLikeGeneratedPage(text: string): boolean {
   return score >= 2;
 }
 
-const SLOT_KEYWORDS: Record<StaticSlotKey, RegExp[]> = {
-  cover: [/\bcover\b/i],
-  tagline: [],
-  overview: [/\boverview\b/i, /welcome to/i, /about the project/i, /introduc/i],
-  location: [/\blocation\b/i, /\bmap\b/i, /minutes (from|to)/i, /airport/i, /travel time/i],
-  facilities: [/facilit/i, /amenit/i],
-  access: [/\baccess\b/i, /entry points?/i, /\bgates?\b/i, /main roads?/i],
-  hotel_retail: [/\bhotel\b/i, /\bretail\b/i, /\brooms?\b/i],
-  business_dining: [/\bbusiness\b/i, /\bdining\b/i, /food and beverage/i, /\bf&b\b/i],
-  entertainment: [/entertainment/i, /cinema/i, /\bkids'? area\b/i],
-  clubhouse: [/club\s?house/i],
-  pools_gym: [/\bpools?\b/i, /\bgym\b/i, /fitness/i, /\bspa\b/i],
-  lounges_coworking: [/\blounges?\b/i, /co-?working/i, /\bworkspace\b/i],
-  restaurants_cafes: [/restaurants?/i, /caf[eé]/i],
-  apartments_render: [/residential/i, /apartments?/i, /residences/i],
-  building_render: [/fa[cç]ade/i, /elevation/i, /front view/i, /building render/i],
-  interior_intro: [/interior/i],
-  interior_features: [/natural light/i, /clean lines/i, /wooden/i, /open layout/i, /finishes/i],
-  branded_apartments: [/branded/i, /serviced apartments/i],
-  about_developer: [/about (us|the developer)/i, /track record/i, /developer\b/i, /our history/i],
+type SlotSignal = { pattern: RegExp; weight: number };
+
+/**
+ * Weighted text signals for each static slot.
+ *
+ * Weights carry the meaning here. Generic words such as "residential",
+ * "apartments" or "residences" appear on almost every spread of a residential
+ * brochure, so they are worth one point. A section heading such as
+ * "Clubhouse", "Amenities" or "Facilities" is worth three or four, because it
+ * only appears on the spread that owns that section.
+ */
+const SLOT_SIGNALS: Record<StaticSlotKey, SlotSignal[]> = {
+  cover: [
+    { pattern: /\bcover\b/i, weight: 2 },
+    { pattern: /\bprivate client (proposal|dossier)\b/i, weight: 3 },
+    { pattern: /\bproject dossier\b/i, weight: 3 },
+  ],
+  tagline: [{ pattern: /\btagline\b/i, weight: 4 }],
+  overview: [
+    { pattern: /\boverview\b/i, weight: 4 },
+    { pattern: /\bwelcome to\b/i, weight: 2 },
+    { pattern: /\babout the (project|development)\b/i, weight: 3 },
+    { pattern: /\bintroduc/i, weight: 1 },
+  ],
+  location: [
+    { pattern: /\blocation\b/i, weight: 4 },
+    { pattern: /\btravel time/i, weight: 3 },
+    { pattern: /\bminutes? (from|to|away)\b/i, weight: 1 },
+    { pattern: /\bairport\b/i, weight: 1 },
+  ],
+  facilities: [
+    { pattern: /\bfacilit/i, weight: 4 },
+    { pattern: /\bamenit/i, weight: 4 },
+  ],
+  access: [
+    { pattern: /\baccess\b/i, weight: 3 },
+    { pattern: /\bentry points?\b/i, weight: 3 },
+    { pattern: /\bmain (road|gate)/i, weight: 1 },
+    { pattern: /\bdisclaimer\b/i, weight: 1 },
+  ],
+  hotel_retail: [
+    { pattern: /\bhotel\b/i, weight: 3 },
+    { pattern: /\bretail\b/i, weight: 3 },
+    { pattern: /\brooms?\b/i, weight: 1 },
+  ],
+  business_dining: [
+    { pattern: /\bbusiness (park|district|hub|center)\b/i, weight: 3 },
+    { pattern: /\bdining\b/i, weight: 2 },
+    { pattern: /\bfood (and|&) beverage\b/i, weight: 3 },
+    { pattern: /\bf&b\b/i, weight: 2 },
+  ],
+  entertainment: [
+    { pattern: /\bentertainment\b/i, weight: 4 },
+    { pattern: /\bcinema\b/i, weight: 2 },
+    { pattern: /\bkids'? (area|zone)\b/i, weight: 2 },
+  ],
+  clubhouse: [{ pattern: /\bclub\s?house\b/i, weight: 5 }],
+  pools_gym: [
+    { pattern: /\bpools?\b/i, weight: 3 },
+    { pattern: /\bgym\b/i, weight: 3 },
+    { pattern: /\bfitness\b/i, weight: 2 },
+    { pattern: /\bspa\b/i, weight: 1 },
+  ],
+  lounges_coworking: [
+    { pattern: /\blounges?\b/i, weight: 3 },
+    { pattern: /\bco-?working\b/i, weight: 4 },
+    { pattern: /\bworkspace\b/i, weight: 2 },
+  ],
+  restaurants_cafes: [
+    { pattern: /\brestaurants?\b/i, weight: 3 },
+    { pattern: /\bcaf[eé]s?\b/i, weight: 3 },
+  ],
+  apartments_render: [
+    { pattern: /\bapartments? (render|building)\b/i, weight: 3 },
+    { pattern: /\bresidential (building|apartments?)\b/i, weight: 2 },
+    { pattern: /\bapartments?\b/i, weight: 1 },
+    { pattern: /\bresidences\b/i, weight: 1 },
+  ],
+  building_render: [
+    { pattern: /\bfa[cç]ade\b/i, weight: 3 },
+    { pattern: /\belevation\b/i, weight: 3 },
+    { pattern: /\bfront view\b/i, weight: 2 },
+    { pattern: /\bbuilding render\b/i, weight: 3 },
+  ],
+  interior_intro: [{ pattern: /\binterior\b/i, weight: 3 }],
+  interior_features: [
+    { pattern: /\binterior features?\b/i, weight: 5 },
+    { pattern: /\bfinishes\b/i, weight: 2 },
+    { pattern: /\bnatural light\b/i, weight: 2 },
+    { pattern: /\bwooden\b/i, weight: 1 },
+  ],
+  branded_apartments: [
+    { pattern: /\bbranded\b/i, weight: 4 },
+    { pattern: /\bserviced apartments?\b/i, weight: 4 },
+  ],
+  about_developer: [
+    { pattern: /\babout (us|the developer)\b/i, weight: 4 },
+    { pattern: /\btrack record\b/i, weight: 4 },
+    { pattern: /\bdeveloper profile\b/i, weight: 3 },
+    { pattern: /\byears? of (experience|development)\b/i, weight: 2 },
+  ],
 };
+
+/**
+ * A page needs at least this much signal before a slot is claimed for it.
+ * Below the threshold the page stays unassigned on purpose: the offer then
+ * renders the structured Studio spread for that slot, which is a far better
+ * outcome than silently filing the page under the wrong heading.
+ */
+const MIN_SLOT_SCORE = 2;
 
 function scorePageAgainstSlot(text: string, key: StaticSlotKey): number {
   let score = 0;
-  for (const pattern of SLOT_KEYWORDS[key]) {
-    if (pattern.test(text)) score += 1;
+  for (const signal of SLOT_SIGNALS[key]) {
+    if (signal.pattern.test(text)) score += signal.weight;
   }
   return score;
 }
@@ -292,9 +381,11 @@ function scorePageAgainstSlot(text: string, key: StaticSlotKey): number {
  *   positionally: page 1 -> cover, page 2 -> tagline, and so on.
  * - Pages that look like the generated unit/payment pages of an existing
  *   proposal return null (excluded; the app regenerates those per offer).
- * - Otherwise pages are matched by keyword scoring with a monotonic
- *   constraint: a page can never take a slot earlier than the previous
- *   page's slot, and several consecutive pages may share one slot.
+ * - Otherwise each page claims the highest-scoring slot that no earlier page
+ *   has taken. A slot is never assigned twice, so a brochure whose pages all
+ *   mention "residential" can no longer collapse into a single slot, and a
+ *   page that scores below the threshold stays unassigned instead of landing
+ *   in the wrong place.
  */
 export function assignBrochureSlots(pageTexts: string[]): (StaticSlotKey | null)[] {
   const result: (StaticSlotKey | null)[] = pageTexts.map((text) =>
@@ -313,24 +404,33 @@ export function assignBrochureSlots(pageTexts: string[]): (StaticSlotKey | null)
     return result;
   }
 
-  let minSlotIndex = 0;
+  const used = new Set<StaticSlotKey>();
   for (const pageIndex of assignableIndexes) {
     const text = pageTexts[pageIndex] ?? "";
-    let bestSlot = Math.min(minSlotIndex, STATIC_SLOT_ORDER.length - 1);
-    let bestScore = -Infinity;
-    for (let s = minSlotIndex; s < STATIC_SLOT_ORDER.length; s += 1) {
-      const keywordScore = scorePageAgainstSlot(text, STATIC_SLOT_ORDER[s]!) * 10;
-      // Mild pull toward the natural position so untagged text stays ordered.
-      const positionalScore = -Math.abs(s - pageIndex) * 0.1;
-      const total = keywordScore + positionalScore;
-      if (total > bestScore) {
-        bestScore = total;
-        bestSlot = s;
+    let bestSlot: StaticSlotKey | null = null;
+    let bestScore = 0;
+    for (const slotKey of STATIC_SLOT_ORDER) {
+      if (used.has(slotKey)) continue;
+      const score = scorePageAgainstSlot(text, slotKey);
+      if (score > bestScore) {
+        bestScore = score;
+        bestSlot = slotKey;
       }
     }
-    result[pageIndex] = STATIC_SLOT_ORDER[bestSlot]!;
-    minSlotIndex = bestSlot;
+    if (bestSlot && bestScore >= MIN_SLOT_SCORE) {
+      result[pageIndex] = bestSlot;
+      used.add(bestSlot);
+    } else {
+      result[pageIndex] = null;
+    }
   }
+
+  // The first page of a brochure is its cover even when it carries no word
+  // that says so.
+  if (result[0] === null && assignableIndexes.includes(0) && !used.has("cover")) {
+    result[0] = "cover";
+  }
+
   return result;
 }
 

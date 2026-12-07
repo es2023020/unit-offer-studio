@@ -181,6 +181,100 @@ function systemPromptFor(task: OpenRouterTask, language: string): string {
   }
 }
 
+/**
+ * Who is allowed to spend the workspace's OpenRouter credits, and how often.
+ *
+ * When the Supabase project is configured, every AI request must carry the
+ * signed-in user's access token: the token is checked against Supabase and the
+ * request is metered per user. Before Supabase is configured the app runs
+ * local-only, so the same-origin check above plus a per-address limit is the
+ * most that can be enforced.
+ *
+ * The counter lives in memory, so it is per server instance rather than global.
+ * It stops a runaway client or a script hammering one instance; it is not a
+ * billing system.
+ */
+const AI_QUOTA_WINDOW_MS = 10 * 60 * 1000;
+const AI_QUOTA_MAX_REQUESTS = 30;
+
+type AiQuotaBucket = { count: number; resetAt: number };
+const aiQuotaBuckets = new Map<string, AiQuotaBucket>();
+
+function clientAddress(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+function supabaseServerConfig(): { url: string; anonKey: string } {
+  const url = (process.env["SUPABASE_URL"] ?? "").trim().replace(/\/+$/, "");
+  const anonKey = (
+    process.env["SUPABASE_ANON_KEY"] ??
+    process.env["SUPABASE_PUBLISHABLE_KEY"] ??
+    ""
+  ).trim();
+  return { url, anonKey };
+}
+
+async function verifyWorkspaceUser(
+  request: Request,
+): Promise<{ id: string } | null | Response> {
+  const { url, anonKey } = supabaseServerConfig();
+  if (!url || !anonKey) return null;
+
+  const header = request.headers.get("authorization") ?? "";
+  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
+  if (!token) {
+    return jsonResponse({ error: "Sign in to use the AI features." }, 401);
+  }
+  try {
+    const res = await fetch(`${url}/auth/v1/user`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      return jsonResponse({ error: "Your session has expired. Sign in again." }, 401);
+    }
+    const user = (await res.json()) as { id?: string };
+    if (!user?.id) {
+      return jsonResponse({ error: "Your session has expired. Sign in again." }, 401);
+    }
+    return { id: user.id };
+  } catch {
+    return jsonResponse({ error: "Could not verify your session. Try again." }, 502);
+  }
+}
+
+function takeAiQuota(key: string): Response | null {
+  const now = Date.now();
+  const bucket = aiQuotaBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    aiQuotaBuckets.set(key, { count: 1, resetAt: now + AI_QUOTA_WINDOW_MS });
+    return null;
+  }
+  if (bucket.count >= AI_QUOTA_MAX_REQUESTS) {
+    const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    return new Response(
+      JSON.stringify({
+        error: `AI request limit reached. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`,
+      }),
+      {
+        status: 429,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "retry-after": String(retryAfter),
+        },
+      },
+    );
+  }
+  bucket.count += 1;
+  return null;
+}
+
 export async function handleOpenRouterRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const apiKey = process.env["OPENROUTER_API_KEY"]?.trim() ?? "";
@@ -201,6 +295,12 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   if (!verifySameOriginOrHeader(request)) {
     return jsonResponse({ error: "Forbidden cross-origin request." }, 403);
   }
+
+  const caller = await verifyWorkspaceUser(request);
+  if (caller instanceof Response) return caller;
+  const quotaKey = caller ? `user:${caller.id}` : `ip:${clientAddress(request)}`;
+  const quotaResponse = takeAiQuota(quotaKey);
+  if (quotaResponse) return quotaResponse;
 
   if (!apiKey) {
     return jsonResponse(
@@ -243,6 +343,12 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   }
 
   const model = parsedInput.model || getDefaultModel();
+  if (!OPENROUTER_MODELS.some((entry) => entry.id === model)) {
+    return jsonResponse(
+      { error: `Model "${model}" is not on the workspace allow-list.` },
+      400,
+    );
+  }
   const language = parsedInput.language || "English";
   const userContentParts: Array<
     | { type: "text"; text: string }
