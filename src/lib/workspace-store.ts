@@ -255,6 +255,15 @@ export type Unit = {
    * even when the building it implies is not a real building.
    */
   source_label?: string | null;
+  /** Who stated the maintenance percentage. Null means not recorded yet. */
+  maintenance_source?: TermsSource | null;
+  maintenance_document?: string | null;
+  /** Club membership charged outside the unit price, as the price list states it. */
+  club_fee?: number | null;
+  club_fee_label?: string | null;
+  /** The price split the developer states, when the price list splits it. */
+  base_price?: number | null;
+  finishing_price?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -279,6 +288,8 @@ export type ProjectDocument = {
   created_at: string;
 };
 
+export type TermsSource = "developer_document" | "sales_desk";
+
 export type PlanRecord = {
   id: string;
   project_id: string;
@@ -292,6 +303,10 @@ export type PlanRecord = {
   validity_start: string | null;
   validity_end: string | null;
   applies_to_unit_ids: string[];
+  /** Who stated the payment terms. Null means not recorded yet. */
+  terms_source?: TermsSource | null;
+  /** The developer document the terms came from, when there is one. */
+  terms_document?: string | null;
   created_at: string;
   updated_at: string;
 };
