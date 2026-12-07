@@ -274,3 +274,71 @@ describe("payment plan rules", () => {
     expect(flagged.reason).toContain("10%");
   });
 });
+
+describe("the plan's own frequency decides the dates", () => {
+  function datedPlan(overrides: Partial<PaymentPlan>) {
+    return samplePlan({
+      startDate: "2027-01-31",
+      scheduleRows: [
+        {
+          label: "Down payment",
+          percentage: 10,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: false,
+          timingMode: "immediate",
+        },
+        {
+          label: "Instalments",
+          percentage: 70,
+          installments: 4,
+          remainder: false,
+          deliveryMilestone: false,
+          timingMode: "sequence",
+        },
+        {
+          label: "Handover",
+          percentage: 20,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: true,
+          timingMode: "sequence",
+        },
+      ],
+      ...overrides,
+    });
+  }
+
+  it("renders monthly dates for a monthly plan", () => {
+    const calculation = buildPaymentSchedule(
+      sampleUnit(),
+      datedPlan({ frequency: "monthly", monthsBetweenInstallments: 1 }),
+    );
+    const dates = calculation.installments.map((row) => row.date);
+    expect(dates.slice(1, 5)).toEqual(["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]);
+  });
+
+  it("renders quarterly dates for a quarterly plan, and never monthly ones", () => {
+    const calculation = buildPaymentSchedule(
+      sampleUnit(),
+      datedPlan({ frequency: "quarterly", monthsBetweenInstallments: 3 }),
+    );
+    const dates = calculation.installments.map((row) => row.date);
+    expect(dates.slice(1, 5)).toEqual(["2027-04-30", "2027-07-31", "2027-10-31", "2028-01-31"]);
+  });
+
+  it("lets the stated frequency win over a stale numeric gap", () => {
+    const calculation = buildPaymentSchedule(
+      sampleUnit(),
+      datedPlan({ frequency: "monthly", monthsBetweenInstallments: 3 }),
+    );
+    const dates = calculation.installments.map((row) => row.date);
+    expect(dates.slice(1, 3)).toEqual(["2027-02-28", "2027-03-31"]);
+  });
+
+  it("refuses to build a schedule for a plan that states no frequency", () => {
+    expect(() =>
+      buildPaymentSchedule(sampleUnit(), datedPlan({ frequency: "not_stated" })),
+    ).toThrow("does not state how often");
+  });
+});

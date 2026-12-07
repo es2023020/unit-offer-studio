@@ -1,3 +1,5 @@
+import { monthsBetween, type PaymentFrequency } from "@/lib/payment-frequency";
+
 export type PaymentTimingMode = "sequence" | "immediate" | "months_after_start" | "custom_date";
 
 export type PaymentScheduleRow = {
@@ -15,6 +17,12 @@ export type PaymentPlan = {
   name: string;
   discountPercent: number;
   startDate: string;
+  /** The developer's own frequency; when present it decides the dates. */
+  frequency?: PaymentFrequency | null;
+  /** Only for a custom frequency: the gap between instalments, in months. */
+  customMonths?: number | null;
+  /** The term the developer states, in years, for the words on the page. */
+  termYears?: number | null;
   monthsBetweenInstallments: number;
   scheduleRows: PaymentScheduleRow[];
   garageInstallments: number;
@@ -185,6 +193,14 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
   const validationErrors = validatePaymentPlan(plan);
   if (validationErrors.length > 0) throw new Error(validationErrors.join(" "));
 
+  // The plan's stated frequency decides the gap. A plan that carries one is never
+  // silently regrouped to a different rhythm; a plan that states none is refused
+  // rather than given the old numeric default.
+  const statedFrequency = plan.frequency ?? null;
+  const months = statedFrequency
+    ? monthsBetween({ frequency: statedFrequency, customMonths: plan.customMonths ?? null })
+    : plan.monthsBetweenInstallments;
+
   if (unit.listPrice <= 0)
     throw new Error("This unit needs a list price before an offer can be made.");
   if (unit.status !== "available") throw new Error("Only available units can be offered.");
@@ -208,7 +224,7 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
         const baseOffset = row.offsetMonths ?? 0;
         date = addMonthsFromStart(
           plan.startDate,
-          baseOffset + index * plan.monthsBetweenInstallments,
+          baseOffset + index * months,
         );
       } else if (mode === "custom_date" && row.customDate) {
         date =
@@ -217,7 +233,7 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
             : addMonthsFromStart(row.customDate, index * plan.monthsBetweenInstallments);
       } else {
         const effectiveStep = hasImmediateAtStart && sequenceStep === 0 ? 1 : sequenceStep;
-        date = addMonthsFromStart(plan.startDate, effectiveStep * plan.monthsBetweenInstallments);
+        date = addMonthsFromStart(plan.startDate, effectiveStep * months);
         sequenceStep = effectiveStep + 1;
       }
 
