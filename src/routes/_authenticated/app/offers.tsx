@@ -1,5 +1,6 @@
 import * as React from "react";
 import { recalculateSnapshot } from "@/lib/offer-engine";
+import { collectSnapshotAssetPaths } from "@/lib/asset-paths";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   approveOfferOnServer,
@@ -266,7 +267,7 @@ function OffersPage() {
   // wrong answer it was saved with.
   const previewSnapshot = preview ? recalculateSnapshot(preview.snapshot) : null;
   const previewPaths = useMemo(
-    () => (previewSnapshot ? collectAssetPaths(previewSnapshot) : []),
+    () => (previewSnapshot ? collectSnapshotAssetPaths(previewSnapshot) : []),
     [previewSnapshot],
   );
 
@@ -663,7 +664,7 @@ function OffersPage() {
     setExportBlocked(false);
     setOfferPdfBusyId(offerRecord.id);
     try {
-      const paths = collectAssetPaths(offerRecord.snapshot);
+      const paths = collectSnapshotAssetPaths(offerRecord.snapshot);
       const resolvedEntries = await Promise.all(
         paths.map(async (path) => [path, await signedAssetUrl(path)] as const),
       );
@@ -2477,28 +2478,6 @@ function readText(record: Record<string, unknown> | null, key: string): string {
   return typeof value === "string" ? value : "";
 }
 
-function collectAssetPaths(snapshot: OfferSnapshotInput): string[] {
-  const dossier = snapshot.project["proposal_dossier"];
-  const dossierPaths =
-    dossier && typeof dossier === "object"
-      ? Object.values(dossier as Record<string, unknown>).filter(
-          (v): v is string =>
-            typeof v === "string" &&
-            v.length > 0 &&
-            (v.startsWith("/") || v.startsWith("local://") || v.startsWith("http") || v.startsWith("data:")),
-        )
-      : [];
-  const paths = [
-    readText(snapshot.project, "logo_path"),
-    readText(snapshot.project, "project_logo_path"),
-    readText(snapshot.project, "master_plan_path"),
-    readText(snapshot.project, "unnumbered_master_plan_path"),
-    readText(snapshot.buildingType, "floor_plan_path"),
-    ...dossierPaths,
-    ...snapshot.includedBrochurePages.map((page) => readText(page, "image_path")),
-  ];
-  return [...new Set(paths.filter(Boolean))];
-}
 
 function Field({
   label,

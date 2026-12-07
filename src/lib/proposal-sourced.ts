@@ -56,7 +56,9 @@ export function slotHasSourcedContent(
   dossier: Record<string, unknown>,
   extra: { projectLogoPath?: string | null; masterPlanPath?: string | null; floorPlanPath?: string | null } = {},
 ): boolean {
-  if (key === "cover") return Boolean(extra.projectLogoPath);
+  // The cover is structural, not content: it names the buyer, carries the reference and
+  // states the validity. It never drops, whatever the dossier holds.
+  if (key === "cover") return true;
   // The developer's brochure backs these spreads, so their own paragraph is sourced copy.
   if (slotHasDeveloperCopy(key)) return true;
   if (key === "overview" && extra.masterPlanPath) return true;

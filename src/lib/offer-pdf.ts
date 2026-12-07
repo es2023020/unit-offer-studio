@@ -5,6 +5,7 @@ import { poolsWording, renderDisclaimer } from "@/lib/render-labels";
 import { brochurePageSurvivesClientCopy, slotHasSourcedContent } from "@/lib/proposal-sourced";
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { stripTemplateCopy } from "@/lib/dossier-sources";
+import { dossierAssetPaths } from "@/lib/asset-paths";
 import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS, developerAmenityLine } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
@@ -2505,13 +2506,9 @@ export async function buildOfferPdfDocument(
     (typeof unitFloorPath === "string" ? unitFloorPath : "");
 
   const dossier = readDossier(snapshot.project);
-  const dossierImagePaths = [
-    ...new Set(
-      Object.values(dossier).filter(
-        (v): v is string => typeof v === "string" && v.length > 0 && (v.startsWith("/") || v.startsWith("local://") || v.startsWith("data:") || v.startsWith("http")),
-      ),
-    ),
-  ];
+  // One rule for what a path is, shared with the signer, so an sb:// slot image is
+  // collected, signed and printed exactly like a brochure page.
+  const dossierImagePaths = dossierAssetPaths(dossier);
 
   const brochurePaths = snapshot.includedBrochurePages.map((p) => readText(p, "image_path"));
   const [
