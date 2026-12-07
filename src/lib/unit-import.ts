@@ -463,7 +463,9 @@ export function buildImportPlan(input: {
 
   filledRows.forEach((row, index) => {
     const line = index + baseLine;
-    if (isFooterRow(row)) return;
+    // Footer detection runs on the row as written: carrying a building name down
+    // would otherwise make a subtotal row look like a unit.
+    if (isFooterRow(rows[index] ?? row)) return;
     const code = read(row, "code");
     if (!code) {
       // A row with data but no code is worth reporting; a blank one is noise.
