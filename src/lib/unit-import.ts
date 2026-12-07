@@ -32,6 +32,28 @@ export type ImportField = (typeof IMPORT_FIELDS)[number]["key"];
 export type ImportMapping = Record<ImportField, string>;
 export type PreparedUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 
+/**
+ * Required fields with nothing mapped, by their labels.
+ *
+ * Building is only required when the file has a building-shaped column at all:
+ * a sheet with no block or parcel gets one building for the whole project, so
+ * demanding a mapping there would block an import that is perfectly complete.
+ */
+export function unmappedRequiredFields(
+  mapping: ImportMapping,
+  headers: string[] = [],
+): string[] {
+  const buildingColumns = headers.filter((header) => {
+    const normalized = normalizeHeader(header);
+    return normalized.includes("block") || normalized.includes("parcel") || normalized.includes("building");
+  });
+  return IMPORT_FIELDS.filter((field) => {
+    if (!field.required) return false;
+    if (field.key === "building" && !buildingColumns.length) return false;
+    return !mapping[field.key];
+  }).map((field) => field.label);
+}
+
 export function emptyMapping(): ImportMapping {
   const mapping = {} as ImportMapping;
   for (const field of IMPORT_FIELDS) mapping[field.key] = "";
@@ -41,6 +63,9 @@ export function emptyMapping(): ImportMapping {
 export function normalizeHeader(value: string): string {
   return value
     .toLowerCase()
+    // "Area (m²)", "Price (EGP)", "Built Area (Pricing Structure)": the bracket
+    // is a unit or a note, and leaving it in stops "Area (m²)" from matching area.
+    .replace(/\([^)]*\)/g, "")
     .replace(/[\s_\-./()#*]/g, "")
     .replace(/[^a-z0-9\u0600-\u06ff]/g, "");
 }
@@ -79,6 +104,14 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
     "totalarea",
     "space",
     "meterspace",
+    "unitarea",
+    "flatarea",
+    "saleablearea",
+    "sellablearea",
+    "grossarea",
+    "aream",
+    "sqft",
+    "ft2",
   ],
   bedrooms: ["bedrooms", "bedroom", "beds", "br", "rooms"],
   finishing: ["finishing", "finish", "finishtype"],
@@ -95,6 +128,12 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
     "unittotal",
     "nominalprice",
     "priceafterdiscount",
+    "askingprice",
+    "cashprice",
+    "netprice",
+    "priceegp",
+    "totalunitprice",
+    "value",
   ],
   garage_price: ["garageprice", "parkingprice", "parking", "garage"],
   price_valid_until: ["pricevaliduntil", "validuntil", "pricevalidity", "validto"],
@@ -237,6 +276,14 @@ export function suggestMapping(headers: string[]): ImportMapping {
       mapping[field.key] = headers[best.index] ?? "";
       taken.add(best.index);
     }
+  }
+
+  // Only a column that is actually in this file can be mapped to a field. A name
+  // that is not among the headers would show in the picker as a column the person
+  // cannot find in their sheet, and would read as empty on every row.
+  for (const field of IMPORT_FIELDS) {
+    const value = mapping[field.key];
+    if (value && !headers.includes(value)) mapping[field.key] = "";
   }
 
   // A workbook with one sheet per project has no Project column: the sheet name

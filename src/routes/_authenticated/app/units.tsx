@@ -50,6 +50,7 @@ import {
 } from "@/lib/workspace-actions";
 import {
   IMPORT_FIELDS as importFields,
+  unmappedRequiredFields,
   buildImportPlan,
   combineSheets,
   detectHeaderRow,
@@ -188,6 +189,11 @@ function UnitsPage() {
   const projectBuildingTypes = useMemo(
     () => buildingTypes.filter((item) => item.project_id === project?.id),
     [buildingTypes, project?.id],
+  );
+
+  const missingRequired = useMemo(
+    () => unmappedRequiredFields(mapping, headers),
+    [mapping, headers],
   );
 
   const plan = useMemo(
@@ -1552,6 +1558,11 @@ function UnitsPage() {
                 </div>
               ) : null}
 
+              {missingRequired.length ? (
+                <p className="text-sm text-destructive" role="alert">
+                  Map {missingRequired.join(" and ")} before applying. Nothing has been written.
+                </p>
+              ) : null}
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setCsvOpen(false)} type="button" variant="outline">
                   Cancel
@@ -1559,6 +1570,7 @@ function UnitsPage() {
                 <Button
                   disabled={
                     busy ||
+                    missingRequired.length > 0 ||
                     (!plan.added.length &&
                       !plan.changed.length &&
                       !(removeMissing && plan.missing.length))

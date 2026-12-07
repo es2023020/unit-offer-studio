@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { buildImportPlan, detectHeaderRow, normalizeRows, suggestMapping } from "@/lib/unit-import";
+import {
+  buildImportPlan,
+  detectHeaderRow,
+  emptyMapping,
+  normalizeRows,
+  suggestMapping,
+  unmappedRequiredFields,
+} from "@/lib/unit-import";
 import type { Building, BuildingType, Unit } from "@/lib/workspace-store";
 
 const building: Building = {
@@ -203,5 +210,43 @@ describe("buildImportPlan", () => {
     });
     expect(plan.added).toHaveLength(1);
     expect(plan.issues[0]).toContain("more than once");
+  });
+});
+
+describe("mapping a real sheet", () => {
+  it("maps a column whose heading carries its unit", () => {
+    const headers = ["Unit Code", "Area (m²)", "Price (EGP)", "Block"];
+    expect(suggestMapping(headers)).toMatchObject({
+      code: "Unit Code",
+      area: "Area (m²)",
+      list_price: "Price (EGP)",
+      building: "Block",
+    });
+  });
+
+  it("never maps a column the file does not have", () => {
+    const headers = ["Unit Code", "Area", "Price", "Block"];
+    const mapping = suggestMapping(headers);
+    for (const value of Object.values(mapping)) {
+      if (value) expect(headers).toContain(value);
+    }
+  });
+
+  it("names the required fields that are still unmapped", () => {
+    expect(unmappedRequiredFields(emptyMapping())).toEqual(["Unit code", "Area", "List price"]);
+    expect(unmappedRequiredFields(emptyMapping(), ["Unit Code", "Block", "Area", "Price"])).toEqual(
+      ["Unit code", "Building", "Area", "List price"],
+    );
+    expect(
+      unmappedRequiredFields(
+        {
+          ...emptyMapping(),
+          code: "Unit Code",
+          area: "Area",
+          list_price: "Price",
+        },
+        ["Unit Code", "Block", "Area", "Price"],
+      ),
+    ).toEqual(["Building"]);
   });
 });
