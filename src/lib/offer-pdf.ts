@@ -1859,13 +1859,26 @@ function drawUnitMasterPlanPage(
     ] as Array<[string, string]>
   ).filter(([, value]) => String(value ?? "").trim().length > 0);
 
-  const specRows = Math.ceil(specCells.length / 2);
-  const panelNeeded = 32 + specRows * 17 + 6;
   const panelY = 36;
   const panelX = masterImg ? page.w / 2 + 8 : 14;
   const panelW = masterImg ? page.w - 14 - panelX : page.w * 0.54 - 14;
+  // The page takes its size from the brochure's own aspect ratio, so an offer built on a
+  // 16:9 brochure renders on a 167mm-tall page. A two-column callout of five rows needs
+  // 123mm there and printed 14mm onto the footer. The grid widens before it overflows.
+  const calloutRoom = contentBottom(page) - panelY;
+  let calloutCols = 2;
+  for (const cols of [2, 3, 4]) {
+    if (32 + Math.ceil(specCells.length / cols) * 17 + 6 <= calloutRoom) {
+      calloutCols = cols;
+      break;
+    }
+  }
+  const specRows = Math.ceil(specCells.length / calloutCols);
+  const panelNeeded = 32 + specRows * 17 + 6;
   const panelH = panelNeeded;
-  guardWithin(page, panelY + panelH, "the unit callout");
+  // A callout that cannot fit any grid is placed and counted rather than thrown: the export
+  // has to finish, and the operator is told the page is not clean.
+  if (panelY + panelH > contentBottom(page)) forcedBlocks += 1;
 
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
@@ -1878,7 +1891,7 @@ function drawUnitMasterPlanPage(
   doc.setFontSize(22);
   doc.setTextColor(...INK);
   doc.text(snapshot.unit.code, panelX + 6, panelY + 20);
-  drawSpecCells(doc, specCells, panelX + 6, panelY + 32, panelW - 12, 2);
+  drawSpecCells(doc, specCells, panelX + 6, panelY + 32, panelW - 12, calloutCols);
 
   if (pinPoint) {
     doc.setDrawColor(...brandColor);
