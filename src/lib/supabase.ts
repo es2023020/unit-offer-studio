@@ -186,6 +186,26 @@ export async function signOutSupabaseAuth(): Promise<void> {
   await client.auth.signOut();
 }
 
+/**
+ * The company of the signed-in caller, read through their own session.
+ *
+ * Storage objects are laid out as <company>/<project>/<category>/<file>, and the
+ * bucket's policy reads the company from the first folder and refuses anything
+ * else, so an upload into another company's folder cannot succeed even if the
+ * client asks for one.
+ */
+async function currentCompanyId(client: SupabaseClient): Promise<string | null> {
+  const { data: session } = await client.auth.getSession();
+  if (!session.session) return null;
+  const { data, error } = await client
+    .from("memberships")
+    .select("company_id")
+    .limit(1)
+    .maybeSingle();
+  if (error) return null;
+  return (data as { company_id?: string } | null)?.company_id ?? null;
+}
+
 export async function uploadSupabaseStorageAsset(
   projectId: string,
   category: string,
@@ -193,12 +213,16 @@ export async function uploadSupabaseStorageAsset(
 ): Promise<string> {
   const client = getSupabaseClient();
   if (!client) throw new Error("Supabase is not configured.");
+  const companyId = await currentCompanyId(client);
+  if (!companyId) {
+    throw new Error("Sign in to upload files to this workspace.");
+  }
   const extension =
     file.name
       .split(".")
       .pop()
       ?.replace(/[^a-zA-Z0-9]/g, "") || "bin";
-  const objectPath = `${projectId}/${category}/${crypto.randomUUID()}.${extension}`;
+  const objectPath = `${companyId}/${projectId}/${category}/${crypto.randomUUID()}.${extension}`;
   const { error } = await client.storage
     .from(SUPABASE_ASSET_BUCKET)
     .upload(objectPath, file, {

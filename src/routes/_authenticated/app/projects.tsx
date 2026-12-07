@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { persistIfSignedIn } from "@/lib/workspace-write";
+import { hasServerSession, persistIfSignedIn, persistRows, updateRow } from "@/lib/workspace-write";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -566,6 +566,21 @@ function ProjectsPage() {
     }
   }
 
+
+  /**
+   * Brochure pages are created locally first so the 23-page proposal updates at
+   * once; when a real session exists they are then written to the database, and
+   * a failure is shown instead of being reported as saved.
+   */
+  async function persistBrochurePages(projectId: string) {
+    if (!(await hasServerSession())) return;
+    const rows = listBrochurePages().filter((page) => page.project_id === projectId);
+    await persistRows(
+      "brochure_pages",
+      rows as unknown as Array<Record<string, unknown>>,
+    );
+  }
+
   async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
     if (!activeProject || !fileList?.length) return;
     const files = Array.from(fileList);
@@ -607,11 +622,13 @@ function ProjectsPage() {
             });
           }
           replaceBrochurePages(activeProject.id, rows);
+          await persistBrochurePages(activeProject.id);
         } else {
           for (const imageFile of files) {
             const path = await uploadProjectAsset(activeProject.id, "brochure-pages", imageFile);
             addBrochurePage(activeProject.id, path);
           }
+          await persistBrochurePages(activeProject.id);
         }
         setNotice(
           files.length === 1 ? "Brochure page added." : `${files.length} brochure pages ready.`,
@@ -660,7 +677,11 @@ function ProjectsPage() {
       } else {
         replaceBrochurePages(activeProject.id, rows);
       }
+      await persistBrochurePages(activeProject.id);
       updateProject(activeProject.id, { brochure_pdf_path: originalPath });
+      if (await hasServerSession()) {
+        await updateRow("projects", activeProject.id, { brochure_pdf_path: originalPath });
+      }
       setNotice(
         `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`,
       );
