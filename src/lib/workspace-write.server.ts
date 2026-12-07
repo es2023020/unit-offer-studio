@@ -168,6 +168,21 @@ function cleanRow(row: Record<string, unknown>, forUpdate: boolean): Record<stri
   return clean;
 }
 
+/**
+ * Every update and delete carries the caller's company in its filter.
+ *
+ * The service role bypasses row level security, so a filter that named only a row
+ * id would let a signed-in user of one company change another company's row if
+ * they knew the id. The company comes from the membership `identify` resolved,
+ * never from the request body.
+ */
+function scopedToCompany(path: string, companyId: string): string {
+  if (!companyId) return path;
+  if (path.includes("company_id=eq.")) return path;
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}company_id=eq.${encodeURIComponent(companyId)}`;
+}
+
 async function rest(
   cfg: SupabaseConfig,
   caller: Caller,
@@ -178,15 +193,22 @@ async function rest(
   // An insert is idempotent on the row's own id: the same row arriving twice
   // updates it instead of failing with a duplicate key, which is what made a
   // double upload show a raw database error to the user.
+  const scoped = method === "POST" ? path : scopedToCompany(path, caller.companyId);
   const target =
-    method === "POST" && !path.includes("?") && !path.startsWith("rpc/")
-      ? `${path}?on_conflict=id`
-      : path;
+    method === "POST" && !scoped.includes("?") && !scoped.startsWith("rpc/")
+      ? `${scoped}?on_conflict=id`
+      : scoped;
+  // Writes run as the service role, not as the caller. Row level security cannot
+  // express "this admin may edit their own company's rows" without also letting a
+  // browser write directly, so the route is the only writer and it scopes every
+  // statement to the caller's company itself. The caller's identity still decides
+  // what happens: `identify` resolved the membership before we got here.
+  const key = cfg.serviceKey || caller.token;
   const res = await fetch(`${cfg.url}/rest/v1/${target}`, {
     method,
     headers: {
       apikey: cfg.anonKey,
-      Authorization: `Bearer ${caller.token}`,
+      Authorization: `Bearer ${key}`,
       "content-type": "application/json",
       prefer:
         method === "POST"

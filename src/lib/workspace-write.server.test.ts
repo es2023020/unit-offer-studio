@@ -275,3 +275,101 @@ describe("creating a payment plan", () => {
     expect(bodies[0]?.["name"]).toBe("Probe Plan");
   });
 });
+
+describe("writing as the service role, scoped to the caller's company", () => {
+  const SERVICE = "service-key";
+
+  function stub(calls: Array<{ method: string; url: string; auth: string }>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        calls.push({ method, url, auth: headers["Authorization"] ?? headers["authorization"] ?? "" });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: COMPANY, role: "admin" }]);
+        }
+        if (method === "PATCH" || method === "DELETE") return json([{ id: "row-1" }]);
+        return json([]);
+      }),
+    );
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", SERVICE);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("updates with the service key, filtered by the company from the membership", async () => {
+    const calls: Array<{ method: string; url: string; auth: string }> = [];
+    stub(calls);
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "PATCH",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({ table: "projects", id: "proj-1", fields: { name: "X" } }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const patch = calls.find((call) => call.method === "PATCH");
+    expect(patch?.auth).toBe(`Bearer ${SERVICE}`);
+    // A bare id filter would reach another company's row through the service role.
+    expect(patch?.url).toContain(`company_id=eq.${COMPANY}`);
+  });
+
+  it("deletes with the service key, filtered by the company", async () => {
+    const calls: Array<{ method: string; url: string; auth: string }> = [];
+    stub(calls);
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "DELETE",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({ table: "units", ids: ["u1", "u2"] }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const del = calls.find((call) => call.method === "DELETE");
+    expect(del?.auth).toBe(`Bearer ${SERVICE}`);
+    expect(del?.url).toContain(`company_id=eq.${COMPANY}`);
+  });
+
+  it("still takes the company from the membership, never from the request body", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: COMPANY, role: "admin" }]);
+        }
+        if (method === "POST" && url.includes("/rest/v1/projects")) {
+          bodies.push((JSON.parse(String(init?.body)) as Array<Record<string, unknown>>)[0]!);
+          return json([{ id: "proj-9" }]);
+        }
+        if (method === "GET" && url.includes("/rest/v1/projects")) {
+          return json([{ id: "proj-9" }], 200, { "content-range": "0-0/1" });
+        }
+        return json([]);
+      }),
+    );
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({
+          table: "projects",
+          rows: [{ id: "proj-9", name: "Mine", company_id: "someone-else" }],
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(bodies[0]?.["company_id"]).toBe(COMPANY);
+  });
+});

@@ -160,3 +160,69 @@ describe("an approval decision", () => {
     expect(body.error).toBe("write_failed");
   });
 });
+
+describe("offers are written as the service role, scoped to the company", () => {
+  const SERVICE = "service-key";
+
+  beforeEach(() => {
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", SERVICE);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  function stub(calls: Array<{ method: string; url: string; auth: string }>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        calls.push({ method, url, auth: headers["Authorization"] ?? headers["authorization"] ?? "" });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "admin@test" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: COMPANY, role: "admin" }]);
+        }
+        if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
+        return json([{ id: "offer-1" }]);
+      }),
+    );
+  }
+
+  it("updates an offer with the service key and the company filter", async () => {
+    const calls: Array<{ method: string; url: string; auth: string }> = [];
+    stub(calls);
+    const response = await handleOffersWrite(
+      new Request("https://app.test/api/offers", {
+        method: "PATCH",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({ id: "offer-1", fields: { status: "sent" } }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const patch = calls.find(
+      (call) => call.method === "PATCH" && call.url.includes("/rest/v1/offers"),
+    );
+    expect(patch?.auth).toBe(`Bearer ${SERVICE}`);
+    expect(patch?.url).toContain(`company_id=eq.${COMPANY}`);
+  });
+
+  it("calls the approval function as the caller, so it can see who is approving", async () => {
+    // review_offer_approval() is security definer and reads auth.uid() to check the
+    // caller is an admin. Sent with the service key, that check would see no user
+    // and every approval would be attributed to nobody.
+    const calls: Array<{ method: string; url: string; auth: string }> = [];
+    stub(calls);
+    const response = await handleOffersWrite(
+      new Request("https://app.test/api/offers/approve", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({ offerId: "offer-1", decision: "approved" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const rpc = calls.find((call) => call.url.includes("rpc/review_offer_approval"));
+    expect(rpc?.auth).toBe("Bearer token");
+  });
+});

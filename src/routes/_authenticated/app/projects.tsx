@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { createUploadGate } from "@/lib/upload-gate";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
+import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import {
   deleteWhere,
@@ -1303,29 +1304,15 @@ function ProjectsPage() {
                       type="button"
                       variant="ghost"
                     >
-                      <Trash2 aria-hidden="true" className="size-3.5" /> Delete project
+                      <Trash2 aria-hidden="true" className="size-3.5" /> Delete project...
                     </Button>
                   ) : (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        className="whitespace-nowrap"
-                        onClick={() => void handleDeleteProject()}
-                        size="sm"
-                        type="button"
-                        variant="destructive"
-                      >
-                        Delete project permanently
-                      </Button>
-                      <Button
-                        className="whitespace-nowrap"
-                        onClick={() => setConfirmDeleteProject(false)}
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                      >
-                        Cancel
-                      </Button>
-                    </div>
+                    <DeleteProjectConfirm
+                      busy={busy}
+                      onCancel={() => setConfirmDeleteProject(false)}
+                      onConfirm={() => void handleDeleteProject()}
+                      projectName={activeProject.name}
+                    />
                   )}
                 </div>
               ) : null}

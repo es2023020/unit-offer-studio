@@ -115,15 +115,27 @@ function postgrestMessage(body: unknown, fallback: string): string {
 async function restWrite(
   cfg: SupabaseConfig,
   caller: Caller,
+  companyId: string,
   path: string,
   method: "POST" | "PATCH",
   body: unknown,
 ): Promise<Response> {
-  const res = await fetch(`${cfg.url}/rest/v1/${path}`, {
+  // Table writes run as the service role and are scoped to the caller's company
+  // here, because the browser no longer holds write grants. The one exception is
+  // the approval function below: it is security definer and reads auth.uid() to
+  // decide who is allowed to approve, so it must be called as the caller or the
+  // check would see no user at all.
+  const isFunction = path.startsWith("rpc/");
+  const key = isFunction ? caller.token : cfg.serviceKey || caller.token;
+  const target =
+    !isFunction && method !== "POST" && !path.includes("company_id=eq.")
+      ? `${path}${path.includes("?") ? "&" : "?"}company_id=eq.${encodeURIComponent(companyId)}`
+      : path;
+  const res = await fetch(`${cfg.url}/rest/v1/${target}`, {
     method,
     headers: {
       apikey: cfg.anonKey,
-      Authorization: `Bearer ${caller.token}`,
+      Authorization: `Bearer ${key}`,
       "content-type": "application/json",
       prefer: "return=representation",
     },
@@ -236,7 +248,7 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     }
     // The decision and its audit row come from the same function, so a change of
     // status can never exist without the trail that explains it.
-    return restWrite(cfg, caller, "rpc/review_offer_approval", "POST", {
+    return restWrite(cfg, caller, company.companyId, "rpc/review_offer_approval", "POST", {
       _offer_id: body.offerId,
       _decision: body.decision,
       _reason: body.reason ?? null,
@@ -267,7 +279,7 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     } else if (typeof row["approval_status"] !== "string") {
       row["approval_status"] = "approved";
     }
-    const saved = await restWrite(cfg, caller, "offers", "POST", row);
+    const saved = await restWrite(cfg, caller, company.companyId, "offers", "POST", row);
     return await afterWrite(saved, cfg, caller, company.companyId, {
       action: "offer.created",
       entityId: String(body["id"]),
@@ -289,6 +301,7 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     const saved = await restWrite(
       cfg,
       caller,
+      company.companyId,
       `offers?id=eq.${encodeURIComponent(body.id)}`,
       "PATCH",
       fields,

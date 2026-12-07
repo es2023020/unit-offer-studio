@@ -417,7 +417,7 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
     }
 
     for (const change of plan.changed) {
-      await rest(cfg, `units?id=eq.${encodeURIComponent(change.unitId)}`, {
+      await rest(cfg, `units?id=eq.${encodeURIComponent(change.unitId)}&company_id=eq.${encodeURIComponent(caller.companyId)}`, {
         method: "PATCH",
         body: change.patch,
         prefer: "return=minimal",
@@ -425,7 +425,10 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
     }
     if (removeMissing && plan.missing.length) {
       const ids = plan.missing.map((unit) => encodeURIComponent(unit.id)).join(",");
-      await rest(cfg, `units?id=in.(${ids})`, { method: "DELETE", prefer: "return=minimal" });
+      await rest(cfg, `units?id=in.(${ids})&company_id=eq.${encodeURIComponent(caller.companyId)}`, {
+        method: "DELETE",
+        prefer: "return=minimal",
+      });
     }
   } catch (cause) {
     // Nothing half-imported: the rows this run wrote are removed before the error
@@ -438,7 +441,10 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
             .slice(index, index + 400)
             .map((id) => encodeURIComponent(id))
             .join(",");
-          await rest(cfg, `units?id=in.(${ids})`, { method: "DELETE", prefer: "return=minimal" });
+          await rest(cfg, `units?id=in.(${ids})&company_id=eq.${encodeURIComponent(caller.companyId)}`, {
+            method: "DELETE",
+            prefer: "return=minimal",
+          });
         }
       } catch {
         rollbackFailed = true;

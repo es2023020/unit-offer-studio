@@ -48,16 +48,26 @@ function clientTables(): Map<string, string[]> {
   return tables;
 }
 
-type Grants = { select: Set<string>; insert: Set<string> };
+type Grants = {
+  select: Set<string>;
+  insert: Set<string>;
+  update: Set<string>;
+  delete: Set<string>;
+};
 
 /** What authenticated may do, per table, across the migrations in file order. */
 function authenticatedGrants(): Grants {
   const dir = join(ROOT, "supabase", "migrations");
-  const grants: Grants = { select: new Set(), insert: new Set() };
+  const grants: Grants = {
+    select: new Set(),
+    insert: new Set(),
+    update: new Set(),
+    delete: new Set(),
+  };
   const apply = (privileges: string, table: string, allow: boolean) => {
     const list = privileges.toLowerCase();
     const every = list.includes("all");
-    for (const kind of ["select", "insert"] as const) {
+    for (const kind of ["select", "insert", "update", "delete"] as const) {
       if (!every && !list.includes(kind)) continue;
       if (allow) grants[kind].add(table);
       else grants[kind].delete(table);
@@ -81,12 +91,14 @@ function authenticatedGrants(): Grants {
   return grants;
 }
 
-/** Tables the browser writes to directly. */
+/** Tables the browser writes to directly, by any verb. */
 function clientInserts(): Map<string, string[]> {
   const tables = new Map<string, string[]>();
   for (const file of walk(join(ROOT, "src"))) {
     const source = readFileSync(file, "utf8");
-    for (const match of source.matchAll(/\.from\("([a-z_]+)"\)[\s\S]{0,80}?\.(insert|upsert)\(/g)) {
+    for (const match of source.matchAll(
+      /\.from\("([a-z_]+)"\)[\s\S]{0,80}?\.(insert|upsert|update|delete)\(/g,
+    )) {
       const table = match[1]!;
       tables.set(table, [...(tables.get(table) ?? []), file.slice(ROOT.length + 1)]);
     }
@@ -132,6 +144,33 @@ describe("the tables the browser queries", () => {
       (table) => !grants.insert.has(table) && !KNOWN_REFUSED_WRITES.has(table),
     );
     expect(refused).toEqual([]);
+  });
+
+  it("leaves the browser no way to write the content tables", () => {
+    // The other half of the same change: the routes write as the service role, so
+    // the authenticated role must hold no write grant at all. If a grant creeps
+    // back, a browser can write rows the API was supposed to own.
+    const content = [
+      "projects",
+      "brochure_pages",
+      "building_types",
+      "buildings",
+      "units",
+      "project_documents",
+      "payment_plans",
+      "offers",
+      "audit_logs",
+      "memberships",
+      "project_invites",
+      "companies",
+    ];
+    const stillWritable = content.filter(
+      (table) =>
+        grants.insert.has(table) || grants.update.has(table) || grants.delete.has(table),
+    );
+    expect(stillWritable).toEqual([]);
+    // And every one of them is still readable, or hydration breaks.
+    expect(content.filter((table) => !grants.select.has(table))).toEqual([]);
   });
 
   it("has no refused writes left, and none for audit_logs", () => {

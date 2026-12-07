@@ -238,30 +238,17 @@ function SignInPage() {
 
           <div className="mb-6">
             <h2 className="font-display text-3xl text-balance sm:text-4xl">
-              {mode === "signin" ? "Welcome back" : "Create your account"}
+              {mode === "signin" ? "Welcome back" : "Accounts are created by an administrator"}
             </h2>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               {mode === "signin"
                 ? "Sign in to manage developments, pricing rules, and client proposals."
-                : "Set up a local workspace account or join an existing team via invitation."}
+                : "Nobody signs themselves up. An administrator at your company adds your account and gives you a sign-in."}
             </p>
           </div>
 
+          {mode === "signin" ? (
           <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-            {mode === "signup" ? (
-              <div className="space-y-2">
-                <Label htmlFor="name">Full name</Label>
-                <Input
-                  autoComplete="name"
-                  id="name"
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="Alex Mercer"
-                  required
-                  type="text"
-                  value={name}
-                />
-              </div>
-            ) : null}
             <div className="space-y-2">
               <Label htmlFor="email">Work email</Label>
               <Input
@@ -305,9 +292,32 @@ function SignInPage() {
               </p>
             ) : null}
             <Button className="h-11 w-full whitespace-nowrap" disabled={busy} type="submit">
-              {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}
+              {busy ? "Please wait…" : "Sign in"}
             </Button>
           </form>
+          ) : (
+            <div
+              className="rounded-lg border border-border bg-muted/40 p-4 text-sm leading-6"
+              data-testid="admin-creates-accounts"
+            >
+              <p className="font-medium text-foreground">No sign-up form, by design.</p>
+              <p className="mt-2 text-muted-foreground">
+                Your company's administrator creates every account in Settings, under Team, and tells
+                you the email and password to sign in with. If you do not have one yet, ask them.
+              </p>
+              <Button
+                className="mt-4 whitespace-nowrap"
+                onClick={() => {
+                  setMode("signin");
+                  setError("");
+                }}
+                type="button"
+                variant="outline"
+              >
+                Back to sign in
+              </Button>
+            </div>
+          )}
 
           {!isSupabaseConfigured() ? (
             <>
