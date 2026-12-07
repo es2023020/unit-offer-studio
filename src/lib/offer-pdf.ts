@@ -334,10 +334,11 @@ function drawSpreadTitle(
   eyebrow?: string,
 ) {
   if (eyebrow) {
+    const label = sequenceShrank ? eyebrow.replace(/^\s*\d+\s*·\s*/, "") : eyebrow;
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(...MUTED);
-    doc.text(eyebrow.toUpperCase(), 14, 10.5);
+    doc.text(label.toUpperCase(), 14, 10.5);
   }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
@@ -427,18 +428,14 @@ function drawImageOrArchitecturalFrame(
   const tint = mixWithWhite(brandColor, 0.93);
   if (!img && !drawPlaceholderFrames) return;
   if (img) {
+    // The frame hugs the image: no white margins floating a picture inside a box.
+    const sized = fitRect(img.width, img.height, w, h);
+    const frameX = x + (w - sized.w) / 2;
+    const frameY2 = y + (h - sized.h) / 2;
     doc.setFillColor(...SURFACE);
     doc.setDrawColor(...BORDER);
-    doc.roundedRect(x, y, w, h, 2, 2, "FD");
-    const sized = fitRect(img.width, img.height, w - 2, h - 2);
-    doc.addImage(
-      img.dataUrl,
-      img.format,
-      x + (w - sized.w) / 2,
-      y + (h - sized.h) / 2,
-      sized.w,
-      sized.h,
-    );
+    doc.roundedRect(frameX - 1, frameY2 - 1, sized.w + 2, sized.h + 2, 2, 2, "FD");
+    doc.addImage(img.dataUrl, img.format, frameX, frameY2, sized.w, sized.h);
     // The developer's own condition on their renders: illustrative, not to scale.
     drawRenderDisclaimerOnce(doc);
   } else {
@@ -699,6 +696,18 @@ type SpreadAssetSet = {
   slotImgs: Record<string, LoadedImage | null>;
 };
 
+/** The mark on a badge when there is no logo: the name's initials, not its first two letters. */
+export function brandInitials(name: string): string {
+  const words = name
+    .split(/\s+/)
+    .map((word) => word.replace(/[^\p{L}\p{N}]/gu, ""))
+    .filter((word) => word.length > 0);
+  const [first, second] = words;
+  if (!first) return "";
+  if (!second) return first.slice(0, 2).toUpperCase();
+  return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
+}
+
 function drawStudioStaticSpread(
   doc: jsPDF,
   page: PageFormat,
@@ -735,7 +744,7 @@ function drawStudioStaticSpread(
   const leftW = midX - 22;
   const rightX = midX + 8;
   const rightW = page.w - 14 - rightX;
-  const spreadBadge = `Spread ${String(slotNumber).padStart(2, "0")} / 23`;
+  const spreadBadge = `Spread ${slotNumber} / ${printedSpreadTotal}`;
 
   const slotImg = (path: string | null | undefined): LoadedImage | null =>
     path ? (assets.slotImgs[path] ?? null) : null;
@@ -761,7 +770,7 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(12);
       doc.setTextColor(...WHITE);
-      doc.text(developerName.slice(0, 2).toUpperCase(), leftX + 8, devY + 10.5, {
+      doc.text(brandInitials(developerName), leftX + 8, devY + 10.5, {
         align: "center",
       });
       devY += 24;
@@ -826,7 +835,7 @@ function drawStudioStaticSpread(
       doc.setFont("times", "bold");
       doc.setFontSize(14);
       doc.setTextColor(...WHITE);
-      doc.text(projectName.slice(0, 2).toUpperCase(), rightX + 11, rightY + 14, {
+      doc.text(brandInitials(projectName), rightX + 11, rightY + 14, {
         align: "center",
       });
       rightY += 34;
@@ -893,23 +902,35 @@ function drawStudioStaticSpread(
         `${projectName} · Residential Apartments Full-Width Render`,
       );
     }
+    // A full-bleed page carries its own strip: a footer printed over a photograph
+    // cannot be read, so this page states the same facts on the strip instead.
     doc.setFillColor(...brandColor);
-    doc.rect(14, page.h - 36, page.w - 28, 20, "F");
+    doc.rect(14, page.h - 40, page.w - 28, 24, "F");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8);
     doc.setTextColor(...brandMutedText);
-    doc.text("14 · THE HOMES — RESIDENTIAL APARTMENTS", 20, page.h - 28);
+    doc.text("14 · THE HOMES — RESIDENTIAL APARTMENTS", 20, page.h - 32);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
     doc.setTextColor(...WHITE);
+    if (dossier.apartments_render_caption?.trim()) {
+      doc.text(dossier.apartments_render_caption, 20, page.h - 25, { maxWidth: page.w - 40 });
+    }
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(...brandMutedText);
     doc.text(
-      dossier.apartments_render_caption ||
-        "Full-width architectural view across the residential apartment clusters.",
+      [
+        `Prepared exclusively for ${offer.client_name}`,
+        `Ref #${offer.id.slice(0, 8).toUpperCase()}`,
+        `Issued ${formatDate(offer.offer_date)}`,
+        `Valid until ${formatDate(offer.valid_until)}`,
+        spreadBadge,
+      ].join("   ·   "),
       20,
-      page.h - 21,
+      page.h - 20,
       { maxWidth: page.w - 40 },
     );
-    drawGeneratedFooter(doc, page, offer, brandColor, spreadBadge);
     return;
   }
 
@@ -1391,15 +1412,19 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text(wording.heading, rightX, frameY + 6);
+      const poolHighlights = readStringArray(dossier.pools_gym_highlights);
+      const poolText = (dossier.pools_gym_text || "").trim();
+      if (poolText.length > 0 || poolHighlights.length > 0) {
+        doc.text(wording.heading, rightX, frameY + 6);
+      }
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9.4);
       doc.setTextColor(...INK);
-      const pgLines = doc.splitTextToSize(dossier.pools_gym_text || "", rightW) as string[];
+      const pgLines = doc.splitTextToSize(poolText, rightW) as string[];
       doc.text(pgLines, rightX, frameY + 14);
       drawBulletList(
         doc,
-        readStringArray(dossier.pools_gym_highlights),
+        poolHighlights,
         rightX,
         frameY + 22 + pgLines.length * 4.8,
         rightW,
@@ -1755,7 +1780,6 @@ function drawUnitMasterPlanPage(
   );
 
   const imageW = page.w / 2 - 22;
-  // Room for the notice under the frame, so it never collides with the footer.
   const imageH = page.h - 60;
   const imageX = 14;
   const imageY = 32;
@@ -1774,37 +1798,31 @@ function drawUnitMasterPlanPage(
         y: mapY + (snapshot.building.master_plan_y / 100) * sized.h,
       };
     }
-  } else {
-    // Say what is true: no numbered plan has been published, and the unnumbered
-    // one is on page 6. No pin either way - there is nothing to pin it to.
-    drawImageOrArchitecturalFrame(
-      doc,
-      null,
-      imageX,
-      imageY,
-      imageW,
-      imageH,
-      brandColor,
-      "No numbered site plan published",
-    );
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.4);
-    doc.setTextColor(...MUTED);
-    doc.text(
-      "The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page 6.",
-      imageX,
-      imageY + imageH + 4,
-      { maxWidth: imageW },
-    );
   }
 
-  // Unit callout panel on the right half.
-  const panelX = page.w / 2 + 8;
-  const panelW = page.w - 14 - panelX;
+  // The callout takes the full width when there is no plan to sit beside, and its height
+  // grows with the cells it actually prints, so nothing is ever drawn on top of it.
+  const specCells = (
+    [
+      ["Building", `Building ${snapshot.building.code}`],
+      ["Floor", snapshot.unit.floor || ""],
+      ["Door Number", snapshot.unit.unitNumber || ""],
+      ["Total Area", `${snapshot.unit.area} m²`],
+      ["Bedrooms", String(snapshot.unit.bedrooms)],
+      ["Finishing", snapshot.unit.finishing || ""],
+      ["Delivery", snapshot.unit.deliveryPeriod || ""],
+      ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
+    ] as Array<[string, string]>
+  ).filter(([, value]) => String(value ?? "").trim().length > 0);
+
+  const panelX = masterImg ? page.w / 2 + 8 : 14;
+  const panelW = masterImg ? page.w - 14 - panelX : page.w - 28;
   const panelY = 36;
+  const specRows = Math.ceil(specCells.length / 2);
+  const panelH = 32 + specRows * 17 + 6;
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
-  doc.roundedRect(panelX, panelY, panelW, 114, 2, 2, "FD");
+  doc.roundedRect(panelX, panelY, panelW, panelH, 2, 2, "FD");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(...brandColor);
@@ -1813,30 +1831,12 @@ function drawUnitMasterPlanPage(
   doc.setFontSize(22);
   doc.setTextColor(...INK);
   doc.text(snapshot.unit.code, panelX + 6, panelY + 20);
-  drawSpecCells(
-    doc,
-    [
-      ["Building", `Building ${snapshot.building.code}`],
-      ["Floor", snapshot.unit.floor || "—"],
-      ["Door Number", snapshot.unit.unitNumber || ""],
-      ["Total Area", `${snapshot.unit.area} m²`],
-      ["Bedrooms", String(snapshot.unit.bedrooms)],
-      ["Finishing", snapshot.unit.finishing || "—"],
-      ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
-      ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
-    ],
-    panelX + 6,
-    panelY + 32,
-    panelW - 12,
-    2,
-  );
+  drawSpecCells(doc, specCells, panelX + 6, panelY + 32, panelW - 12, 2);
 
   if (pinPoint) {
-    const anchorX = panelX;
-    const anchorY = panelY + 13;
     doc.setDrawColor(...brandColor);
     doc.setLineWidth(0.6);
-    doc.line(pinPoint.x, pinPoint.y, anchorX, anchorY);
+    doc.line(pinPoint.x, pinPoint.y, panelX, panelY + 13);
     doc.setFillColor(...WHITE);
     doc.circle(pinPoint.x, pinPoint.y, 5.6, "F");
     doc.setFillColor(...brandColor);
@@ -1847,20 +1847,37 @@ function drawUnitMasterPlanPage(
     doc.text(snapshot.building.code, pinPoint.x, pinPoint.y + 1.1, { align: "center" });
   }
 
+  // Everything below the callout flows from where the callout ends.
+  let cursorY = panelY + panelH + 10;
+
+  if (!masterImg) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.4);
+    doc.setTextColor(...MUTED);
+    const note = doc.splitTextToSize(
+      "The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page 6.",
+      panelW - 12,
+    ) as string[];
+    doc.text(note, panelX + 6, cursorY);
+    cursorY += note.length * 4.2 + 6;
+  }
+
   // What the district itself includes, in the developer's sentence, with its page.
   const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
   if (amenity) {
-    const amenityY = page.h - 58;
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.6);
     doc.setTextColor(...INK);
     const lines = doc.splitTextToSize(amenity.text, panelW - 12) as string[];
-    doc.text(lines, panelX + 6, amenityY);
+    doc.text(lines, panelX + 6, cursorY);
     doc.setFontSize(6.8);
     doc.setTextColor(...MUTED);
-    doc.text(`Quoted from the developer's brochure: ${amenity.source}`, panelX + 6, amenityY + lines.length * 4.2 + 4, {
-      maxWidth: panelW - 12,
-    });
+    doc.text(
+      `Quoted from the developer's brochure: ${amenity.source}`,
+      panelX + 6,
+      cursorY + lines.length * 4.2 + 4,
+      { maxWidth: panelW - 12 },
+    );
   }
 }
 
@@ -2476,6 +2493,19 @@ function drawPaymentPlanSpread(
 // pages without threading the offer through every call.
 const currentOfferRef: { offer: OfferRecord } = { offer: {} as OfferRecord };
 
+/**
+ * How many spreads this document actually prints. The 23 is the sequence's fixed
+ * length, so a client copy with pages dropped must not claim to have 23 spreads.
+ */
+let printedSpreadTotal = 23;
+
+/**
+ * True when the client copy dropped spreads, so the sequence's own numbers no longer
+ * describe the document. The eyebrow loses its stale number and the footer counts
+ * spreads in the order a reader turns them.
+ */
+let sequenceShrank = false;
+
 export async function buildOfferPdfDocument(
   offer: OfferRecord,
   snapshot: OfferSnapshotInput,
@@ -2580,30 +2610,34 @@ export async function buildOfferPdfDocument(
   const projectRecord = snapshot.project as unknown as Record<string, unknown>;
   let droppedSpreads = 0;
 
-  for (const entry of pagePlan) {
-    if (mode === "client" && entry.kind === "studio_spread") {
-      const sourced = slotHasSourcedContent(entry.slotKey, dossier as unknown as Record<string, unknown>, {
+  // What prints is decided once, up front, so the footer's denominator is the number
+  // of spreads a reader actually holds - not the sequence's fixed length.
+  const printedPlan = pagePlan.filter((entry) => {
+    if (mode !== "client") return true;
+    if (entry.kind === "studio_spread") {
+      return slotHasSourcedContent(entry.slotKey, dossier as unknown as Record<string, unknown>, {
         projectLogoPath: readText(projectRecord, "project_logo_path") || null,
         masterPlanPath:
           readText(projectRecord, "master_plan_path") ||
           readText(projectRecord, "unnumbered_master_plan_path") ||
           null,
       });
-      if (!sourced) {
-        droppedSpreads += 1;
-        continue;
-      }
     }
-    if (
-      entry.kind === "brochure" &&
-      !brochurePageSurvivesClientCopy(mode, Boolean(brochureImgs[entry.pageIndex]))
-    ) {
-      // A brochure page that failed to load is not a page: drop it like any unsourced spread.
-      droppedSpreads += 1;
-      continue;
+    // A brochure page that failed to load is not a page: drop it like any unsourced spread.
+    if (entry.kind === "brochure") {
+      return brochurePageSurvivesClientCopy(mode, Boolean(brochureImgs[entry.pageIndex]));
     }
+    return true;
+  });
+  droppedSpreads = pagePlan.length - printedPlan.length;
+  printedSpreadTotal = printedPlan.length;
+  sequenceShrank = printedSpreadTotal !== pagePlan.length;
+
+  for (const entry of printedPlan) {
     openPage();
-    const spreadLabel = fullProposal ? `Spread ${String(entry.slot).padStart(2, "0")} / 23` : undefined;
+    const spreadLabel = fullProposal
+      ? `Spread ${printedPlan.indexOf(entry) + 1} / ${printedSpreadTotal}`
+      : undefined;
     switch (entry.kind) {
       case "brochure": {
         const img = brochureImgs[entry.pageIndex];
@@ -2626,7 +2660,7 @@ export async function buildOfferPdfDocument(
           doc,
           page,
           entry.slotKey,
-          entry.slot,
+          printedPlan.indexOf(entry) + 1,
           offer,
           snapshot,
           spreadAssets,
