@@ -1159,6 +1159,13 @@ function UnitsPage() {
           <Field label="Unit number">
             <Input defaultValue={editingUnit.unit_number} name="unit_number" />
           </Field>
+          {editingUnit.source_label ? (
+            <Field label="Label in the sheet">
+              <p className="rounded-md border border-border/80 bg-muted/30 px-3 py-2 text-sm">
+                {editingUnit.source_label}
+              </p>
+            </Field>
+          ) : null}
           <Field label="Area (m²)">
             <Input
               defaultValue={editingUnit.area}
@@ -1723,6 +1730,11 @@ function UnitsPage() {
                       <span className="mt-0.5 block text-xs font-normal text-muted-foreground tabular-nums">
                         Floor {unit.floor || "—"} · Door {unit.unit_number || "—"}
                       </span>
+                      {unit.source_label ? (
+                        <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                          Sheet label: {unit.source_label}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3.5">
                       <span>{building ? `Building ${building.code}` : "—"}</span>

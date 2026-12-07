@@ -264,6 +264,12 @@ export type Unit = {
   price_valid_until: string | null;
   maintenance_percent: number;
   maintenance_base: "list_price" | "list_plus_garage" | "plan_price";
+  /**
+   * The sheet's own label for this unit, such as the "Building Name" column of a
+   * developer export. Kept because it is what the sales team calls the unit,
+   * even when the building it implies is not a real building.
+   */
+  source_label?: string | null;
   created_at: string;
   updated_at: string;
 };

@@ -242,6 +242,9 @@ export function suggestMapping(headers: string[]): ImportMapping {
 
   // Exact alias matches first, so "Unit Code" is never beaten by "Unit Type".
   for (const field of IMPORT_FIELDS) {
+    // A field the block/parcel pass already answered stays answered: "Building
+    // Name" must not take the building back from the real block column.
+    if (mapping[field.key]) continue;
     const index = normalized.findIndex(
       (header, position) =>
         !taken.has(position) && Boolean(header) && HEADER_ALIASES[field.key].includes(header),
@@ -537,8 +540,21 @@ export function buildImportPlan(input: {
   // Merged cells: a project or building name is written once and the rows under
   // it are blank. Carrying the value down is what makes those rows belong to the
   // right project instead of inventing one called "Subtotal".
+  // The sheet's own label for the unit: a per-unit "Building Name" column is not
+  // a building (one per project is used instead), but it is what the sales team
+  // calls the unit, so it is kept and shown next to the code. A unit's own name
+  // column is not kept: it is usually the code again.
+  const labelHeader =
+    headers.find((header) => {
+      const normalized = normalizeHeader(header);
+      return normalized === "buildingname" || normalized === "buildinglabel";
+    }) ?? "";
+  const labelIndex =
+    labelHeader && labelHeader !== mapping.building ? headers.indexOf(labelHeader) : -1;
+
   let lastProject = "";
   let lastBuilding = "";
+  let lastLabel = "";
   const filledRows = rows.map((row) => {
     const copy = [...row];
     if (mapping.project) {
@@ -556,6 +572,13 @@ export function buildImportPlan(input: {
         if (value) lastBuilding = value;
         else if (lastBuilding) copy[index] = lastBuilding;
       }
+    }
+    // The sheet's building label is written once for a block of units, so it is
+    // carried down the same way.
+    if (labelIndex >= 0) {
+      const value = (copy[labelIndex] ?? "").trim();
+      if (value) lastLabel = value;
+      else if (lastLabel) copy[labelIndex] = lastLabel;
     }
     return copy;
   });
@@ -717,6 +740,10 @@ export function buildImportPlan(input: {
       if (Number.isFinite(percent)) fields.maintenance_percent = Math.max(0, percent);
     }
     if (maintenanceBase) fields.maintenance_base = maintenanceBase;
+    if (labelIndex >= 0) {
+      const label = (row[labelIndex] ?? "").trim();
+      if (label && label.toLowerCase() !== code.toLowerCase()) fields.source_label = label;
+    }
 
     if (!existing) {
       added.push({
@@ -736,6 +763,9 @@ export function buildImportPlan(input: {
         price_valid_until: fields.price_valid_until ?? null,
         maintenance_percent: fields.maintenance_percent ?? 0,
         maintenance_base: fields.maintenance_base ?? "list_plus_garage",
+        // Only written when the sheet actually had one, so an import does not
+        // depend on the column existing for every deployment.
+        ...(fields.source_label ? { source_label: fields.source_label } : {}),
       } as PreparedUnit);
       return;
     }
