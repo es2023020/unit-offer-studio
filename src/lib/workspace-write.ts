@@ -157,8 +157,12 @@ export async function persistRows<T extends Record<string, unknown>>(
  * report, and that is a failure rather than a zero.
  */
 export function savedCountFromResponse(
-  result: { rows?: unknown; written?: unknown; ok?: unknown } | null,
+  result: { rows?: unknown; written?: unknown; ok?: unknown } | unknown[] | null,
 ): number {
+  // request() already unwraps {ok, rows} to the rows array, so the common case
+  // here is an array. Reading only `result.rows` off that found nothing, and the
+  // toast told the person their save was uncertain when all three pages were in.
+  if (Array.isArray(result)) return result.length;
   if (typeof result?.written === "number") return result.written;
   if (Array.isArray(result?.rows)) return result.rows.length;
   return Number.NaN;
@@ -169,7 +173,7 @@ export async function replaceRowsForProject<T extends Record<string, unknown>>(
   projectId: string,
   rows: T[],
 ): Promise<{ rows: T[]; written: number }> {
-  const result = await request<{ rows?: T[]; written?: number; ok?: boolean }>(
+  const result = await request<{ rows?: T[]; written?: number; ok?: boolean } | T[]>(
     "/api/workspace/write",
     "POST",
     { table, rows, replaceProjectId: projectId },
@@ -178,8 +182,12 @@ export async function replaceRowsForProject<T extends Record<string, unknown>>(
   // and the toast then told the person their save was uncertain when it was not:
   // "The database kept undefined of 3 brochure pages." The count is the rows the
   // server sent back, and if there are none to count the save is not confirmed.
-  const saved = Array.isArray(result?.rows) ? result.rows : [];
-  const written = savedCountFromResponse(result ?? null);
+  const saved = Array.isArray(result)
+    ? (result as T[])
+    : Array.isArray((result as { rows?: T[] })?.rows)
+      ? ((result as { rows?: T[] }).rows as T[])
+      : [];
+  const written = savedCountFromResponse((result ?? null) as never);
   if (!Number.isFinite(written)) {
     throw new ServerWriteError(
       "The database did not say how many rows it saved. Reload and check before retrying.",

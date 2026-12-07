@@ -140,6 +140,9 @@ function UnitsPage() {
   const [sortKey, setSortKey] = useState<SortKey>("code");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // 4,822 rows in one table is slow and reads as broken. The table pages; the
+  // summary above it always counts the whole scope, so the two agree.
+  const [pageIndex, setPageIndex] = useState(0);
   const [bulkStatus, setBulkStatus] = useState<Unit["status"] | "keep">("keep");
   const [bulkPricePercent, setBulkPricePercent] = useState("");
   const [formOpen, setFormOpen] = useState(false);
@@ -245,6 +248,8 @@ function UnitsPage() {
       headerRow,
     ],
   );
+
+  const UNIT_PAGE_SIZE = 50;
 
   const visibleUnits = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -858,6 +863,17 @@ function UnitsPage() {
     await router.invalidate();
   }
 
+  const pageCount = Math.max(1, Math.ceil(visibleUnits.length / UNIT_PAGE_SIZE));
+  const safePageIndex = Math.min(pageIndex, pageCount - 1);
+  const pageRows = useMemo(
+    () =>
+      visibleUnits.slice(
+        safePageIndex * UNIT_PAGE_SIZE,
+        safePageIndex * UNIT_PAGE_SIZE + UNIT_PAGE_SIZE,
+      ),
+    [visibleUnits, safePageIndex],
+  );
+
   const allVisibleSelected =
     visibleUnits.length > 0 && visibleUnits.every((unit) => selectedIds.includes(unit.id));
 
@@ -1002,6 +1018,7 @@ function UnitsPage() {
         <Select
           onValueChange={(value) => {
             setProjectId(value);
+            setPageIndex(0);
             setBuildingFilter("all");
             setEditingUnit(null);
             setSelectedIds([]);
@@ -1031,13 +1048,22 @@ function UnitsPage() {
           <Input
             aria-label="Search units"
             className="pl-9"
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPageIndex(0);
+            }}
             placeholder="Search unit code, floor, finishing"
             value={search}
           />
         </div>
 
-        <Select onValueChange={setBuildingFilter} value={buildingFilter}>
+        <Select
+          onValueChange={(value) => {
+            setBuildingFilter(value);
+            setPageIndex(0);
+          }}
+          value={buildingFilter}
+        >
           <SelectTrigger aria-label="Filter by building" className="w-40">
             <SelectValue placeholder="All buildings" />
           </SelectTrigger>
@@ -1051,7 +1077,13 @@ function UnitsPage() {
           </SelectContent>
         </Select>
 
-        <Select onValueChange={setStatusFilter} value={statusFilter}>
+        <Select
+          onValueChange={(value) => {
+            setStatusFilter(value);
+            setPageIndex(0);
+          }}
+          value={statusFilter}
+        >
           <SelectTrigger aria-label="Filter by availability" className="w-40">
             <SelectValue />
           </SelectTrigger>
@@ -1828,7 +1860,7 @@ function UnitsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/80">
-              {visibleUnits.map((unit) => {
+              {pageRows.map((unit) => {
                 const building = projectBuildings.find((item) => item.id === unit.building_id);
                 const effectiveTypeId = unit.building_type_id ?? building?.building_type_id ?? null;
                 const effectiveType = projectBuildingTypes.find(
@@ -2003,6 +2035,41 @@ function UnitsPage() {
               })}
             </tbody>
           </table>
+          {visibleUnits.length > UNIT_PAGE_SIZE ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/80 px-4 py-3 text-xs text-muted-foreground">
+              <span>
+                Showing {(safePageIndex * UNIT_PAGE_SIZE + 1).toLocaleString()}–
+                {Math.min(
+                  (safePageIndex + 1) * UNIT_PAGE_SIZE,
+                  visibleUnits.length,
+                ).toLocaleString()}{" "}
+                of {visibleUnits.length.toLocaleString()} units
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  disabled={safePageIndex === 0}
+                  onClick={() => setPageIndex((index) => Math.max(0, index - 1))}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Previous
+                </Button>
+                <span>
+                  Page {(safePageIndex + 1).toLocaleString()} of {pageCount.toLocaleString()}
+                </span>
+                <Button
+                  disabled={safePageIndex >= pageCount - 1}
+                  onClick={() => setPageIndex((index) => Math.min(pageCount - 1, index + 1))}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {!visibleUnits.length ? (
             <div className="py-14 text-center">
               <Warehouse aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />

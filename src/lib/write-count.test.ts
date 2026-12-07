@@ -14,6 +14,11 @@ describe("the count a write reports", () => {
     expect(savedCountFromResponse({ ok: true, rows: [{}, {}, {}] })).toBe(3);
   });
 
+  it("counts a bare rows array, which is what the request helper returns", () => {
+    // request() unwraps {ok, rows} to the array before the caller sees it.
+    expect(savedCountFromResponse([{}, {}, {}])).toBe(3);
+  });
+
   it("prefers an explicit count when the server sends one", () => {
     expect(savedCountFromResponse({ rows: [{}, {}], written: 2 })).toBe(2);
   });
