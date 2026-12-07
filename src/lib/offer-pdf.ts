@@ -388,6 +388,17 @@ function ellipsize(doc: jsPDF, text: string, maxWidth: number): string {
  */
 let drawPlaceholderFrames = true;
 
+/**
+ * Where a spread's copy goes. A spread with an image prints its copy in the right-hand
+ * column; a spread with no image is a text page, so the copy takes the full width. The
+ * layout comes from whether the image exists, never from which spread it is.
+ */
+function copyColumn(page: PageFormat, hasImage: boolean): { x: number; w: number } {
+  if (!hasImage) return { x: 14, w: page.w - 28 };
+  const x = page.w / 2 + 8;
+  return { x, w: page.w - 14 - x };
+}
+
 function drawImageOrArchitecturalFrame(
   doc: jsPDF,
   img: LoadedImage | null | undefined,
@@ -917,9 +928,10 @@ function drawStudioStaticSpread(
       );
       // With no render to show, the copy is the page: it takes the full width instead of
       // sitting in half a spread next to white space.
+      const overviewCol = copyColumn(page, Boolean(overviewImg));
       const textOnly = !overviewImg;
-      const copyX = textOnly ? leftX : rightX;
-      const copyW = textOnly ? page.w - 28 : rightW;
+      const copyX = overviewCol.x;
+      const copyW = overviewCol.w;
       doc.setFont("helvetica", "bold");
       doc.setFontSize(9);
       doc.setTextColor(...brandColor);
@@ -1050,9 +1062,11 @@ function drawStudioStaticSpread(
         "Unnumbered master plan next to neighboring developments & road connections",
         "06 · Access & Mobility",
       );
+      const accessImg = assets.unnumberedMasterImg ?? assets.masterImg;
+      const accessCol = copyColumn(page, Boolean(accessImg));
       drawImageOrArchitecturalFrame(
         doc,
-        assets.unnumberedMasterImg ?? assets.masterImg,
+        accessImg,
         leftX,
         frameY,
         leftW,
@@ -1066,7 +1080,7 @@ function drawStudioStaticSpread(
 
       doc.setFillColor(...SURFACE);
       doc.setDrawColor(...BORDER);
-      doc.roundedRect(rightX, frameY, rightW, 24, 2, 2, "FD");
+      doc.roundedRect(accessCol.x, frameY, accessCol.w, 24, 2, 2, "FD");
       // The brochure lists routes, not gates. Four dedicated gates are in no document
       // the developer published, so the card only claims a gate count the operator entered.
       const gateCount = Number(dossier.entry_points_count);
@@ -1074,35 +1088,35 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8);
       doc.setTextColor(...brandColor);
-      doc.text(hasGateCount ? "ENTRY POINTS" : "ACCESS ROUTES", rightX + 5, frameY + 8);
+      doc.text(hasGateCount ? "ENTRY POINTS" : "ACCESS ROUTES", accessCol.x + 5, frameY + 8);
       if (hasGateCount) {
         doc.setFont("times", "bold");
         doc.setFontSize(18);
         doc.setTextColor(...INK);
-        doc.text(`${gateCount} Dedicated Gates`, rightX + 5, frameY + 18);
+        doc.text(`${gateCount} Dedicated Gates`, accessCol.x + 5, frameY + 18);
       } else {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9);
         doc.setTextColor(...INK);
         const routeLines = doc.splitTextToSize(
           (dossier as unknown as Record<string, unknown>)["access_routes_note"] as string || DEVELOPER_PARAGRAPHS.accessRoutes.text,
-          rightW - 10,
+          accessCol.w - 10,
         ) as string[];
-        doc.text(routeLines, rightX + 5, frameY + 16);
+        doc.text(routeLines, accessCol.x + 5, frameY + 16);
         doc.setFontSize(6.8);
         doc.setTextColor(...MUTED);
-        doc.text(DEVELOPER_PARAGRAPHS.accessRoutes.source, rightX + 5, frameY + 18 + routeLines.length * 4);
+        doc.text(DEVELOPER_PARAGRAPHS.accessRoutes.source, accessCol.x + 5, frameY + 18 + routeLines.length * 4);
       }
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
       const roadItems = readStringArray(dossier.access_roads);
-      if (roadItems.length > 0) doc.text("CONNECTED ROADS & ACCESS POINTS", rightX, frameY + 34);
+      if (roadItems.length > 0) doc.text("CONNECTED ROADS & ACCESS POINTS", accessCol.x, frameY + 34);
       const nextY = drawBulletList(
         doc,
         roadItems,
-        rightX,
+        accessCol.x,
         frameY + 41,
         rightW,
         brandColor,
@@ -1195,9 +1209,11 @@ function drawStudioStaticSpread(
         "Commercial hub and waterfront food & beverage outlets",
         "08 · Work & Dining",
       );
+      const bdImg = slotImg(dossier.business_dining_image_path);
+      const bdCol = copyColumn(page, Boolean(bdImg));
       drawImageOrArchitecturalFrame(
         doc,
-        slotImg(dossier.business_dining_image_path),
+        bdImg,
         leftX,
         frameY,
         leftW,
@@ -1208,12 +1224,12 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text("BUSINESS PARK", rightX, frameY + 6);
+      doc.text("BUSINESS PARK", bdCol.x, frameY + 6);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9.2);
       doc.setTextColor(...INK);
-      const bpLines = doc.splitTextToSize(dossier.business_park_text || "", rightW) as string[];
-      doc.text(bpLines, rightX, frameY + 13);
+      const bpLines = doc.splitTextToSize(dossier.business_park_text || "", bdCol.w) as string[];
+      doc.text(bpLines, bdCol.x, frameY + 13);
 
       const fbY = frameY + 20 + bpLines.length * 4.8;
       doc.setFont("helvetica", "bold");
@@ -1221,11 +1237,11 @@ function drawStudioStaticSpread(
       doc.setTextColor(...brandColor);
       // A heading with nothing under it is a hole in a client document.
       if ((dossier.fb_outlets || "").trim()) {
-        doc.text("FOOD & BEVERAGE OUTLETS", rightX, fbY);
+        doc.text("FOOD & BEVERAGE OUTLETS", bdCol.x, fbY);
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9.2);
         doc.setTextColor(...INK);
-        doc.text(dossier.fb_outlets || "", rightX, fbY + 7, { maxWidth: rightW });
+        doc.text(dossier.fb_outlets || "", bdCol.x, fbY + 7, { maxWidth: bdCol.w });
       }
       break;
     }
@@ -1238,9 +1254,11 @@ function drawStudioStaticSpread(
         "Curated entertainment outlets & leisure pavilion",
         "09 · Leisure & Culture",
       );
+      const entImg = slotImg(dossier.entertainment_image_path);
+      const entCol = copyColumn(page, Boolean(entImg));
       drawImageOrArchitecturalFrame(
         doc,
-        slotImg(dossier.entertainment_image_path),
+        entImg,
         leftX,
         frameY,
         leftW,
@@ -1251,23 +1269,23 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text("ENTERTAINMENT AREA", rightX, frameY + 6);
+      doc.text("ENTERTAINMENT AREA", entCol.x, frameY + 6);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9.2);
       doc.setTextColor(...INK);
-      const eaLines = doc.splitTextToSize(dossier.entertainment_area_text || "", rightW) as string[];
-      doc.text(eaLines, rightX, frameY + 13);
+      const eaLines = doc.splitTextToSize(dossier.entertainment_area_text || "", entCol.w) as string[];
+      doc.text(eaLines, entCol.x, frameY + 13);
 
       const outY = frameY + 20 + eaLines.length * 4.8;
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
       if ((dossier.entertainment_outlets || "").trim()) {
-        doc.text("VENUES & OUTLETS", rightX, outY);
+        doc.text("VENUES & OUTLETS", entCol.x, outY);
         doc.setFont("helvetica", "normal");
         doc.setFontSize(9.2);
         doc.setTextColor(...INK);
-        doc.text(dossier.entertainment_outlets || "", rightX, outY + 7, { maxWidth: rightW });
+        doc.text(dossier.entertainment_outlets || "", entCol.x, outY + 7, { maxWidth: entCol.w });
       }
       break;
     }
