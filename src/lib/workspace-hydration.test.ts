@@ -131,3 +131,17 @@ describe("staying fresh without looping", () => {
     expect(fetchWorkspace).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("a refresh while a write is in flight", () => {
+  it("waits rather than replacing the store under the write", async () => {
+    const { beginWrite, endWrite } = await import("@/lib/workspace-write");
+    await store.ensureWorkspaceHydrated();
+    beginWrite();
+    await store.refreshWorkspace(0);
+    // The write owns the state it is about to save; the refresh is skipped.
+    expect(fetchWorkspace).toHaveBeenCalledTimes(1);
+    endWrite();
+    await store.refreshWorkspace(0);
+    expect(fetchWorkspace).toHaveBeenCalledTimes(2);
+  });
+});

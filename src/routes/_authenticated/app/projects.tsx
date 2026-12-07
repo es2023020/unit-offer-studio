@@ -22,6 +22,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { createUploadGate } from "@/lib/upload-gate";
+import { saveBrochurePages } from "@/lib/brochure-save";
 import {
   deleteWhere,
   hasServerSession,
@@ -639,23 +640,11 @@ function ProjectsPage() {
    */
   const uploadGate = useRef(createUploadGate());
 
-  async function persistBrochurePages(projectId: string) {
-    if (!(await hasServerSession())) return;
-    const rows = listBrochurePages().filter((page) => page.project_id === projectId);
-    if (!rows.length) return;
-    // One request clears the old set and writes the new one. Two calls from here
-    // could interleave with a second upload and leave zero rows; the server does
-    // both in order and answers with the count it read back.
-    const result = await replaceRowsForProject(
-      "brochure_pages",
-      projectId,
-      rows as unknown as Array<Record<string, unknown>>,
-    );
-    if (result.written !== rows.length) {
-      throw new Error(
-        `The database kept ${result.written} of ${rows.length} brochure pages. Reload the project and check before uploading again.`,
-      );
-    }
+  async function persistBrochurePages(projectId: string, rows: BrochurePage[]) {
+    // The pages are passed in, captured before any await: reading them from the
+    // store here let a refresh empty the list mid-upload. One request clears the
+    // old set and writes the new one, and the count comes back from the database.
+    await saveBrochurePages(projectId, rows as unknown as Array<Record<string, unknown>>);
   }
 
   async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
@@ -704,13 +693,15 @@ function ProjectsPage() {
             });
           }
           replaceBrochurePages(projectId, rows);
-          await persistBrochurePages(projectId);
+          const pagesForServer = listBrochurePages().filter((page) => page.project_id === projectId);
+          await persistBrochurePages(projectId, pagesForServer);
         } else {
           for (const imageFile of files) {
             const path = await uploadProjectAsset(projectId, "brochure-pages", imageFile);
             addBrochurePage(projectId, path);
           }
-          await persistBrochurePages(projectId);
+          const pagesForServer = listBrochurePages().filter((page) => page.project_id === projectId);
+          await persistBrochurePages(projectId, pagesForServer);
         }
         setNotice(
           files.length === 1 ? "Brochure page added." : `${files.length} brochure pages ready.`,
@@ -759,7 +750,8 @@ function ProjectsPage() {
       } else {
         replaceBrochurePages(projectId, rows);
       }
-      await persistBrochurePages(projectId);
+      const pagesForServer = listBrochurePages().filter((page) => page.project_id === projectId);
+      await persistBrochurePages(projectId, pagesForServer);
       await saveProjectPatch(projectId, { brochure_pdf_path: originalPath });
       if (await hasServerSession()) {
         await updateRow("projects", projectId, { brochure_pdf_path: originalPath });

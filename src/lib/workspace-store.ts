@@ -4,6 +4,7 @@ import {
   type PaymentScheduleRow,
 } from "@/lib/offer-engine";
 import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
+import { writesPending } from "@/lib/workspace-write";
 import {
   deleteSupabaseStorageAsset,
   getSupabaseClient,
@@ -1592,6 +1593,10 @@ let lastRefreshAt = 0;
  */
 export async function refreshWorkspace(minIntervalMs = 30_000): Promise<void> {
   if (!isSupabaseConfigured()) return;
+  // A write in flight owns the state it is about to save. Replacing the store now
+  // would discard it: the brochure upload put three pages in the store, a refresh
+  // ran during its await, and the pages were gone before they were written.
+  if (writesPending()) return;
   const now = Date.now();
   if (now - lastRefreshAt < minIntervalMs) return;
   lastRefreshAt = now;

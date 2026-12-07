@@ -8,6 +8,29 @@
  */
 import { getSupabaseClient } from "@/lib/supabase";
 
+/**
+ * How many writes this tab has in flight.
+ *
+ * A refresh that replaces the store while a write is halfway through can throw
+ * away state that has not been saved yet - that is how a brochure upload lost its
+ * pages: the refresh landed between "pages in the store" and "pages in the
+ * database". A refresh is skipped while a write is in flight rather than allowed
+ * to overwrite it.
+ */
+let writesInFlight = 0;
+
+export function beginWrite(): void {
+  writesInFlight += 1;
+}
+
+export function endWrite(): void {
+  writesInFlight = Math.max(0, writesInFlight - 1);
+}
+
+export function writesPending(): boolean {
+  return writesInFlight > 0;
+}
+
 export class SessionExpiredError extends Error {
   constructor(message = "Your session has expired. Sign in again.") {
     super(message);
@@ -45,6 +68,7 @@ async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELE
   if (!token) throw new SessionExpiredError();
 
   let response: Response;
+  beginWrite();
   try {
     response = await fetch(path, {
       method,
@@ -52,6 +76,7 @@ async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELE
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
+    endWrite();
     throw new ServerWriteError("Could not reach the server. Nothing was saved.", 0);
   }
 
@@ -59,6 +84,7 @@ async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELE
     | { ok?: boolean; rows?: unknown; error?: string; message?: string }
     | null;
 
+  endWrite();
   if (!response.ok) {
     if (response.status === 401 || payload?.error === "session_expired") {
       throw new SessionExpiredError(payload?.message ?? undefined);
