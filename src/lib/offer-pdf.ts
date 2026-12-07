@@ -1767,6 +1767,7 @@ function drawUnitMasterPlanPage(
 ) {
   const projectName = readText(snapshot.project, "name") || "Property Offer";
   const currency = readText(snapshot.project, "currency") || "USD";
+  const rawUnit = snapshot.unit as unknown as Record<string, unknown>;
   drawSpreadSpine(doc, page);
   // A page cannot claim a numbered plan the project does not have. Palm Hills
   // publishes none, so a real offer was asserting a document that does not exist.
@@ -1800,8 +1801,9 @@ function drawUnitMasterPlanPage(
     }
   }
 
-  // The callout takes the full width when there is no plan to sit beside, and its height
-  // grows with the cells it actually prints, so nothing is ever drawn on top of it.
+  // The callout takes the full width when there is no plan to sit beside. The page is laid
+  // out from the bottom up: the footer strip and the blocks under the callout are reserved
+  // first, and the callout gets what is left. Nothing is ever drawn below the footer.
   const specCells = (
     [
       ["Building", `Building ${snapshot.building.code}`],
@@ -1809,17 +1811,35 @@ function drawUnitMasterPlanPage(
       ["Door Number", snapshot.unit.unitNumber || ""],
       ["Total Area", `${snapshot.unit.area} m²`],
       ["Bedrooms", String(snapshot.unit.bedrooms)],
+      ["Bathrooms", rawUnit["bathrooms"] ? String(rawUnit["bathrooms"]) : ""],
+      ["Terrace", rawUnit["terrace_area"] ? `${rawUnit["terrace_area"]} m²` : ""],
       ["Finishing", snapshot.unit.finishing || ""],
       ["Delivery", snapshot.unit.deliveryPeriod || ""],
       ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
     ] as Array<[string, string]>
   ).filter(([, value]) => String(value ?? "").trim().length > 0);
 
+  const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
+  const amenityLines = amenity
+    ? (doc.splitTextToSize(amenity.text, page.w - 40) as string[])
+    : [];
+  const amenityHeight = amenity ? amenityLines.length * 4.2 + 8 : 0;
+
+  const planPageNumber = printedPageNumbers.get("access");
+  const noteText = !masterImg && planPageNumber
+    ? `The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page ${planPageNumber}.`
+    : "";
+  const noteLines = noteText ? (doc.splitTextToSize(noteText, page.w - 40) as string[]) : [];
+  const noteHeight = noteLines.length > 0 ? noteLines.length * 4.2 + 6 : 0;
+
   const panelX = masterImg ? page.w / 2 + 8 : 14;
   const panelW = masterImg ? page.w - 14 - panelX : page.w - 28;
   const panelY = 36;
   const specRows = Math.ceil(specCells.length / 2);
-  const panelH = 32 + specRows * 17 + 6;
+  const panelNeeded = 32 + specRows * 17 + 6;
+  const panelAvailable = contentBottom(page) - amenityHeight - noteHeight - panelY - 4;
+  const panelH = Math.max(60, Math.min(panelNeeded, panelAvailable));
+
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
   doc.roundedRect(panelX, panelY, panelW, panelH, 2, 2, "FD");
@@ -1847,36 +1867,28 @@ function drawUnitMasterPlanPage(
     doc.text(snapshot.building.code, pinPoint.x, pinPoint.y + 1.1, { align: "center" });
   }
 
-  // Everything below the callout flows from where the callout ends.
-  let cursorY = panelY + panelH + 10;
-
-  if (!masterImg) {
+  // Blocks under the callout are stacked from the bottom of the safe area upwards, each
+  // with its own band, so no block can land on another.
+  const amenityTop = contentBottom(page) - amenityHeight;
+  const noteTop = amenityTop - noteHeight;
+  if (noteLines.length > 0) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.4);
     doc.setTextColor(...MUTED);
-    const note = doc.splitTextToSize(
-      "The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page 6.",
-      panelW - 12,
-    ) as string[];
-    doc.text(note, panelX + 6, cursorY);
-    cursorY += note.length * 4.2 + 6;
+    doc.text(noteLines, panelX, noteTop + 4);
   }
-
-  // What the district itself includes, in the developer's sentence, with its page.
-  const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
   if (amenity) {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.6);
     doc.setTextColor(...INK);
-    const lines = doc.splitTextToSize(amenity.text, panelW - 12) as string[];
-    doc.text(lines, panelX + 6, cursorY);
+    doc.text(amenityLines, panelX, amenityTop);
     doc.setFontSize(6.8);
     doc.setTextColor(...MUTED);
     doc.text(
       `Quoted from the developer's brochure: ${amenity.source}`,
-      panelX + 6,
-      cursorY + lines.length * 4.2 + 4,
-      { maxWidth: panelW - 12 },
+      panelX,
+      amenityTop + amenityLines.length * 4.2 + 4,
+      { maxWidth: page.w - 28 },
     );
   }
 }
@@ -2214,7 +2226,11 @@ function drawExtraCostsBlock(
     // column and once as an entered cost. Any entered club charge is dropped when the
     // unit carries one, because printing it twice reads as two separate fees.
     ...normaliseExtraCosts(snapshot.extraCosts).filter(
-      (cost) => !(clubFee > 0 && /club/i.test(cost.label)) && cost.label !== clubLabel,
+      (cost) =>
+        !(clubFee > 0 && /club/i.test(cost.label)) &&
+        cost.label !== clubLabel &&
+        // The maintenance deposit prints once: the calculated line, or the entered one.
+        !(maintenanceAmount > 0 && /maintenance/i.test(cost.label)),
     ),
   ];
   if (costs.length === 0) return;
@@ -2506,6 +2522,18 @@ let printedSpreadTotal = 23;
  */
 let sequenceShrank = false;
 
+/**
+ * Where each spread actually landed in this document. A cross-reference to another page
+ * is computed from this, never from the sequence index: the client copy drops spreads, so
+ * "the master plan is on page 6" was naming a page that does not exist.
+ */
+const printedPageNumbers = new Map<string, number>();
+
+/** The last baseline anything may be drawn on. The footer strip sits below it. */
+function contentBottom(page: PageFormat): number {
+  return page.h - 22;
+}
+
 export async function buildOfferPdfDocument(
   offer: OfferRecord,
   snapshot: OfferSnapshotInput,
@@ -2633,8 +2661,12 @@ export async function buildOfferPdfDocument(
   printedSpreadTotal = printedPlan.length;
   sequenceShrank = printedSpreadTotal !== pagePlan.length;
 
+  printedPageNumbers.clear();
   for (const entry of printedPlan) {
     openPage();
+    if (entry.kind === "studio_spread") {
+      printedPageNumbers.set(entry.slotKey, doc.getNumberOfPages());
+    }
     const spreadLabel = fullProposal
       ? `Spread ${printedPlan.indexOf(entry) + 1} / ${printedSpreadTotal}`
       : undefined;

@@ -56,6 +56,11 @@ export type OfferUnit = {
   /** Club membership charged outside the unit price, as the price list states it. */
   clubFee?: number | null;
   clubFeeLabel?: string | null;
+  /** What the floor plan states about the unit itself, when the sheet carries it. */
+  bathrooms?: number | null;
+  terraceArea?: number | null;
+  dressingRoom?: string | null;
+  roomDimensions?: Array<{ room: string; dimensions: string }> | null;
   /** The price split the developer states, when the price list splits it. */
   basePrice?: number | null;
   finishingPrice?: number | null;

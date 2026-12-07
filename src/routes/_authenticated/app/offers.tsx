@@ -2449,6 +2449,10 @@ function toOfferUnit(unit: Unit): OfferUnit {
     clubFeeLabel: unit.club_fee_label ?? null,
     basePrice: unit.base_price ?? null,
     finishingPrice: unit.finishing_price ?? null,
+    bathrooms: unit.bathrooms ?? null,
+    terraceArea: unit.terrace_area ?? null,
+    dressingRoom: unit.dressing_room ?? null,
+    roomDimensions: unit.room_dimensions ?? null,
   };
 }
 
