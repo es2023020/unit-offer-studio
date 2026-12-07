@@ -144,7 +144,19 @@ export async function signUpWithSupabaseAuth(
     options: { data: { name: name?.trim() || "" } },
   });
   if (error || !data.user) {
-    throw new Error(error?.message ?? "Could not create Supabase account.");
+    const message = error?.message ?? "";
+    // Supabase reports a refused insert into auth.users as this generic line.
+    // Here it means the invitation trigger said no, and the user needs to know
+    // that an invitation is what is missing rather than that the site is broken.
+    if (/database error saving new user/i.test(message)) {
+      throw new Error(
+        "Sign-ups are invitation-only. Ask an administrator for an invitation to this company, then create the account with the same email address.",
+      );
+    }
+    if (/already registered|already been registered/i.test(message)) {
+      throw new Error("That email already has an account. Sign in instead.");
+    }
+    throw new Error(message || "Could not create Supabase account.");
   }
   // No session means the project requires the confirmation link to be clicked
   // before the account can sign in. Saying so here is the difference between a
