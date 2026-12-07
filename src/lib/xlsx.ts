@@ -60,9 +60,15 @@ function readCentralDirectory(bytes: Uint8Array): ZipEntry[] {
 async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
   const stream = new DecompressionStream("deflate-raw");
   const writer = stream.writable.getWriter();
-  void writer.write(new Uint8Array(data) as unknown as BufferSource);
-  void writer.close();
+  // Write and read at the same time, and wait for the write to finish before
+  // returning. Firing the write and closing without waiting truncates the entry
+  // in some browsers, which turned a readable sheet into "no rows"; waiting for
+  // the write before anything reads stalls on backpressure.
+  const finished = writer
+    .write(new Uint8Array(data) as unknown as BufferSource)
+    .then(() => writer.close());
   const buffer = await new Response(stream.readable).arrayBuffer();
+  await finished;
   return new Uint8Array(buffer);
 }
 

@@ -754,6 +754,8 @@ export type CombinedSheet = {
   sheetNames: string[];
   /** True when a synthetic Sheet column was added, so the sheet name is the project. */
   usedSheetColumn: boolean;
+  /** Zero-based row the header was found on in the sheet with the most rows. */
+  headerRow: number;
 };
 
 export const SHEET_COLUMN = "Sheet";
@@ -769,11 +771,19 @@ export const SHEET_COLUMN = "Sheet";
  */
 export function combineSheets(sheets: SheetInput[]): CombinedSheet {
   const usable = sheets.filter((sheet) => sheet.rows.some((row) => row.some((cell) => cell)));
-  if (!usable.length) return { headers: [], rows: [], sheetNames: [], usedSheetColumn: false };
+  if (!usable.length) {
+    return { headers: [], rows: [], sheetNames: [], usedSheetColumn: false, headerRow: 0 };
+  }
   const multi = usable.length > 1;
   const headerSet: string[] = [];
+  let headerRowOfLargest = 0;
+  let largestRowCount = -1;
   const perSheet = usable.map((sheet) => {
     const headerRow = detectHeaderRow(sheet.rows);
+    if (sheet.rows.length > largestRowCount) {
+      largestRowCount = sheet.rows.length;
+      headerRowOfLargest = headerRow;
+    }
     const headers = (sheet.rows[headerRow] ?? []).map((cell) => (cell ?? "").trim());
     const dataRows = normalizeRows(sheet.rows.slice(headerRow + 1), headers.length);
     for (const header of headers) {
@@ -797,5 +807,11 @@ export function combineSheets(sheets: SheetInput[]): CombinedSheet {
       rows.push(cells);
     }
   }
-  return { headers, rows, sheetNames: usable.map((sheet) => sheet.name), usedSheetColumn: multi };
+  return {
+    headers,
+    rows,
+    sheetNames: usable.map((sheet) => sheet.name),
+    usedSheetColumn: multi,
+    headerRow: headerRowOfLargest,
+  };
 }

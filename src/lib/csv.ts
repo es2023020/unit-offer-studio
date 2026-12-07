@@ -114,12 +114,24 @@ export async function parseSpreadsheetWorkbook(file: File): Promise<WorkbookShee
     // leave the entry sizes in a data descriptor, which the library's unzip
     // refuses even though the file is valid.
     const { readXlsxSheets } = await import("@/lib/xlsx");
-    const buffer = await file.arrayBuffer();
-    const sheets = await readXlsxSheets(buffer);
-    return sheets.map((sheet) => ({
-      name: sheet.name,
-      rows: sheet.rows.map((row) => row.map((cell) => (cell ?? "").trim())),
-    }));
+    try {
+      const buffer = await file.arrayBuffer();
+      const sheets = await readXlsxSheets(buffer);
+      const mapped = sheets
+        .map((sheet) => ({
+          name: sheet.name,
+          rows: sheet.rows.map((row) => row.map((cell) => (cell ?? "").trim())),
+        }))
+        .filter((sheet) => sheet.rows.some((row) => row.some((cell) => cell)));
+      if (mapped.length) return mapped;
+    } catch (cause) {
+      // Fall through to the library reader: a workbook this reader cannot open is
+      // still worth trying the other way round rather than telling the user the
+      // file has no data.
+      console.warn("Own xlsx reader failed, trying the library reader", cause);
+    }
+    const parsed = await parseSpreadsheetFile(file);
+    return [{ name: file.name, rows: [parsed.headers, ...parsed.rows] }];
   }
   const parsed = await parseSpreadsheetFile(file);
   return [{ name: file.name, rows: [parsed.headers, ...parsed.rows] }];

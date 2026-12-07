@@ -272,7 +272,12 @@ function UnitsPage() {
       const foundHeaders = combined.headers;
       const dataRows = combined.rows;
       if (!foundHeaders.length || !dataRows.length) {
-        setError("That availability sheet does not contain a header row and unit data.");
+        const rowCount = sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
+        setError(
+          `Read ${sheets.length} sheet${sheets.length === 1 ? "" : "s"} and ${rowCount} row${
+            rowCount === 1 ? "" : "s"
+          }, but found no header row with unit data in them.`,
+        );
         return;
       }
       setHeaderRow(0);
@@ -285,6 +290,11 @@ function UnitsPage() {
       setRows(dataRows);
       setMapping(suggestMapping(foundHeaders));
       setCsvOpen(true);
+      setNotice(
+        `Read ${sheets.length} sheet${sheets.length === 1 ? "" : "s"} · header on row ${
+          combined.headerRow + 1
+        } · ${dataRows.length} unit rows`,
+      );
     } catch (cause) {
       setError(
         cause instanceof Error
