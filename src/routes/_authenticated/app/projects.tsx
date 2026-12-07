@@ -352,12 +352,24 @@ function ProjectsPage() {
     if (!activeProject) return;
     setError("");
     setNotice("");
-    await saveProjectDelete(activeProject.id);
-    setConfirmDeleteProject(false);
-    setEditOpen(false);
-    setSelectedId("");
-    setNotice("Project deleted.");
-    await router.invalidate();
+    setBusy(true);
+    try {
+      const result = await saveProjectDelete(activeProject.id);
+      setConfirmDeleteProject(false);
+      setEditOpen(false);
+      setSelectedId("");
+      const files = result?.objectsRemoved ?? 0;
+      setNotice(
+        `Project deleted${files ? ` with ${files} file${files === 1 ? "" : "s"}` : ""}.`,
+      );
+      await router.invalidate();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "That project was not deleted. Try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function uploadMasterPlan(file: File | undefined) {

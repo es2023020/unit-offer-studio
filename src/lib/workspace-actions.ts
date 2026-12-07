@@ -24,7 +24,13 @@ import type { Unit } from "@/lib/workspace-store";
 
 type NewUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 type Plan = ReturnType<typeof duplicatePaymentPlan>;
-import { deleteRow, hasServerSession, persistRows, updateRow } from "@/lib/workspace-write";
+import {
+  deleteProjectCascade,
+  deleteRow,
+  hasServerSession,
+  persistRows,
+  updateRow,
+} from "@/lib/workspace-write";
 
 async function persist(table: string, rows: Array<Record<string, unknown>>) {
   if (!(await hasServerSession())) return;
@@ -62,9 +68,13 @@ export async function saveProjectPatch(id: string, values: Record<string, unknow
   await patch("projects", id, values);
 }
 
-export async function saveProjectDelete(id: string): Promise<void> {
+export async function saveProjectDelete(id: string): Promise<{ objectsRemoved: number; orphansRemoved: number; storageError: string | null }> {
+  // Server first: the project's rows and its files are removed there, and only
+  // once that has happened is it forgotten here. A failure keeps the project on
+  // screen instead of pretending it went.
+  const result = await deleteProjectCascade(id);
   deleteProject(id);
-  await remove("projects", id);
+  return result;
 }
 
 export async function savePlanPatch(id: string, values: Record<string, unknown>): Promise<void> {

@@ -132,3 +132,16 @@ export async function persistIfSignedIn<T extends Record<string, unknown>>(
 export async function deleteRow(table: string, id: string): Promise<void> {
   await request("/api/workspace/write", "DELETE", { table, id });
 }
+
+/**
+ * Delete a project and everything under it: its rows, its files, and any files
+ * earlier deletes left behind. The server owns the whole operation, so a project
+ * only disappears locally once the database and the bucket agree it is gone.
+ */
+export async function deleteProjectCascade(projectId: string): Promise<{
+  objectsRemoved: number;
+  orphansRemoved: number;
+  storageError: string | null;
+}> {
+  return await request("/api/projects/delete", "POST", { projectId });
+}
