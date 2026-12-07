@@ -4,11 +4,17 @@
  * fails so the screen can say the change was not saved.
  */
 import {
+  createBuilding,
+  createBuildingType,
   createUnits,
+  deleteBuilding,
+  deleteBuildingType,
   deletePaymentPlan,
   deleteProject,
   deleteUnit,
   duplicatePaymentPlan,
+  updateBuilding,
+  updateBuildingType,
   updatePaymentPlan,
   updateProject,
   updateUnit,
@@ -74,4 +80,39 @@ export async function savePlanDuplicate(id: string): Promise<Plan> {
   const copy = duplicatePaymentPlan(id);
   await persist("payment_plans", [copy as unknown as Record<string, unknown>]);
   return copy;
+}
+
+export async function saveNewBuilding(projectId: string, code: string) {
+  const created = createBuilding(projectId, code);
+  await persist("buildings", [created as unknown as Record<string, unknown>]);
+  return created;
+}
+
+export async function saveBuildingPatch(id: string, values: Record<string, unknown>): Promise<void> {
+  updateBuilding(id, values as never);
+  await patch("buildings", id, values);
+}
+
+export async function saveBuildingDelete(id: string): Promise<void> {
+  deleteBuilding(id);
+  await remove("buildings", id);
+}
+
+export async function saveNewBuildingType(values: Parameters<typeof createBuildingType>[0]) {
+  const created = createBuildingType(values);
+  await persist("building_types", [created as unknown as Record<string, unknown>]);
+  return created;
+}
+
+export async function saveBuildingTypePatch(
+  id: string,
+  values: Record<string, unknown>,
+): Promise<void> {
+  updateBuildingType(id, values as never);
+  await patch("building_types", id, values);
+}
+
+export async function saveBuildingTypeDelete(id: string): Promise<void> {
+  deleteBuildingType(id);
+  await remove("building_types", id);
 }

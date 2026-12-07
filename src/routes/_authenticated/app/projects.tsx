@@ -22,7 +22,14 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { hasServerSession, persistIfSignedIn, persistRows, updateRow } from "@/lib/workspace-write";
-import { saveProjectDelete, saveProjectPatch } from "@/lib/workspace-actions";
+import {
+  saveBuildingDelete,
+  saveBuildingTypePatch,
+  saveNewBuilding,
+  saveNewBuildingType,
+  saveProjectDelete,
+  saveProjectPatch,
+} from "@/lib/workspace-actions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -745,7 +752,7 @@ function ProjectsPage() {
               pages.length === 1 ? makeUniqueName(baseName) : makeUniqueName(`${baseName} Page ${i + 1}`);
             const imgFile = new File([pageBlob], `${label}.png`, { type: "image/png" });
             const path = await uploadProjectAsset(activeProject.id, "floor-plans", imgFile);
-            const created = createBuildingType({
+            const created = await saveNewBuildingType({
               project_id: activeProject.id,
               name: label,
               specifications: [
@@ -756,13 +763,13 @@ function ProjectsPage() {
                 },
               ],
             });
-            updateBuildingType(created.id, { floor_plan_path: path });
+            await saveBuildingTypePatch(created.id, { floor_plan_path: path });
             createdCount += 1;
           }
         } else if (file.type.startsWith("image/")) {
           const label = makeUniqueName(baseName);
           const path = await uploadProjectAsset(activeProject.id, "floor-plans", file);
-          const created = createBuildingType({
+          const created = await saveNewBuildingType({
             project_id: activeProject.id,
             name: label,
             specifications: [
@@ -773,7 +780,7 @@ function ProjectsPage() {
               },
             ],
           });
-          updateBuildingType(created.id, { floor_plan_path: path });
+          await saveBuildingTypePatch(created.id, { floor_plan_path: path });
           createdCount += 1;
         }
       }
@@ -868,7 +875,7 @@ function ProjectsPage() {
       for (const code of extractedSetup.buildings ?? []) {
         const clean = code.trim();
         if (clean && !existingBuildingCodes.has(clean.toLowerCase())) {
-          createBuilding(activeProject.id, clean);
+          await saveNewBuilding(activeProject.id, clean);
           existingBuildingCodes.add(clean.toLowerCase());
           addedBuildings += 1;
         }
@@ -879,7 +886,7 @@ function ProjectsPage() {
       for (const item of extractedSetup.buildingTypes ?? []) {
         const clean = item.name.trim();
         if (clean && !existingTypeNames.has(clean.toLowerCase())) {
-          createBuildingType({
+          await saveNewBuildingType({
             project_id: activeProject.id,
             name: clean,
             specifications: [
@@ -961,7 +968,7 @@ function ProjectsPage() {
     if (!activeProject) return;
     setError("");
     try {
-      const created = createBuilding(activeProject.id, newBuilding);
+      const created = await saveNewBuilding(activeProject.id, newBuilding);
       setNewBuilding("");
       setSelectedBuildingId(created.id);
       setNotice(`Building ${created.code} added. Click the master plan to place its pin.`);
@@ -974,7 +981,7 @@ function ProjectsPage() {
   async function handleDeleteBuilding(buildingId: string) {
     setError("");
     try {
-      deleteBuilding(buildingId);
+      await saveBuildingDelete(buildingId);
       if (selectedBuildingId === buildingId) setSelectedBuildingId("");
       setNotice("Building removed.");
       await router.invalidate();
@@ -988,7 +995,7 @@ function ProjectsPage() {
     if (!activeProject || !newType.trim()) return;
     setError("");
     try {
-      createBuildingType({
+      await saveNewBuildingType({
         project_id: activeProject.id,
         name: newType,
         specifications: [
@@ -1025,7 +1032,7 @@ function ProjectsPage() {
         });
       }
       const path = await uploadProjectAsset(type.project_id, "floor-plans", assetFile);
-      updateBuildingType(type.id, { floor_plan_path: path });
+      await saveBuildingTypePatch(type.id, { floor_plan_path: path });
       setNotice(`${type.name} floor plan updated.`);
       await router.invalidate();
     } catch (cause) {
