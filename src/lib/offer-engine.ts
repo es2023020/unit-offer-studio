@@ -248,10 +248,23 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
     });
   });
 
+  // The rounding remainder belongs to the last instalment in the series, not to the
+  // last row on the page. A handover row sits last by date but is a share of its own,
+  // and giving it the remainder broke the arithmetic whenever the plan put handover
+  // at the bottom of the table.
+  let remainderTarget = -1;
+  for (let index = rawInstallments.length - 1; index >= 0; index -= 1) {
+    if (!rawInstallments[index]!.deliveryMilestone) {
+      remainderTarget = index;
+      break;
+    }
+  }
+  if (remainderTarget < 0) remainderTarget = rawInstallments.length - 1;
+
   let paid = 0;
   const principal = rawInstallments.map((installment, index) => {
     const amount =
-      index === rawInstallments.length - 1
+      index === remainderTarget
         ? roundMoney(planPrice - paid)
         : Math.ceil(installment.rawAmount);
     if (amount < 0) {
@@ -273,19 +286,28 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
         : unit.listPrice + unit.garagePrice;
   const maintenanceAmount = Math.ceil((maintenanceBase * unit.maintenancePercent) / 100);
 
-  const installments = rawInstallments.map((installment, index) => {
+  const series = rawInstallments.map((installment, index) => {
     const garageAmount = garage[index] ?? 0;
+    const amount = principal[index] ?? 0;
     return {
       number: index + 1,
       label: installment.label,
       date: installment.date,
-      percentage: installment.percentage,
-      amount: principal[index] ?? 0,
+      // Derived from what is actually charged, not typed: a repeating percentage
+      // (100/3) cannot be entered in a two-decimal field, and the amount is the
+      // figure that has to be right.
+      percentage:
+        planPrice > 0 ? Math.round((amount / planPrice) * 10_000) / 100 : installment.percentage,
+      amount,
       garageAmount,
-      totalAmount: roundMoney((principal[index] ?? 0) + garageAmount),
+      totalAmount: roundMoney(amount + garageAmount),
       deliveryMilestone: installment.deliveryMilestone,
     };
   });
+
+  // Display follows the calendar. The series above keeps its own order so the
+  // arithmetic is decided before anything is sorted.
+  const installments = [...series].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
   return {
     planPrice,

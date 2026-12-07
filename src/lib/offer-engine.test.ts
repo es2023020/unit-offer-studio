@@ -342,3 +342,81 @@ describe("the plan's own frequency decides the dates", () => {
     ).toThrow("does not state how often");
   });
 });
+
+describe("the remainder and the display order", () => {
+  it("gives the rounding remainder to the last instalment, not to the handover row", () => {
+    // A 0% handover row sits last by date but is its own share. The remainder used
+    // to land on it because it was last in display order, which broke the sum.
+    const plan = samplePlan({
+      startDate: "2027-01-15",
+      monthsBetweenInstallments: 3,
+      scheduleRows: [
+        {
+          label: "Down payment",
+          percentage: 10,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: false,
+          timingMode: "immediate",
+        },
+        {
+          label: "Instalments",
+          percentage: 90,
+          installments: 3,
+          remainder: false,
+          deliveryMilestone: false,
+          timingMode: "sequence",
+        },
+        {
+          label: "Handover",
+          percentage: 0,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: true,
+          timingMode: "sequence",
+        },
+      ],
+    });
+    const calculation = buildPaymentSchedule(sampleUnit({ listPrice: 1_000_003 }), plan);
+    const handover = calculation.installments.find((row) => row.deliveryMilestone);
+    expect(handover?.amount).toBe(0);
+    const sum = calculation.installments.reduce((total, row) => total + row.amount, 0);
+    expect(sum).toBe(calculation.planPrice);
+  });
+
+  it("lists the schedule by date, whatever order the plan was written in", () => {
+    const plan = samplePlan({
+      startDate: "2027-01-15",
+      monthsBetweenInstallments: 3,
+      scheduleRows: [
+        {
+          label: "Handover",
+          percentage: 20,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: true,
+          timingMode: "sequence",
+        },
+        {
+          label: "Down payment",
+          percentage: 10,
+          installments: 1,
+          remainder: false,
+          deliveryMilestone: false,
+          timingMode: "immediate",
+        },
+        {
+          label: "Instalments",
+          percentage: 70,
+          installments: 2,
+          remainder: false,
+          deliveryMilestone: false,
+          timingMode: "sequence",
+        },
+      ],
+    });
+    const calculation = buildPaymentSchedule(sampleUnit(), plan);
+    const dates = calculation.installments.map((row) => row.date);
+    expect([...dates].sort()).toEqual(dates);
+  });
+});
