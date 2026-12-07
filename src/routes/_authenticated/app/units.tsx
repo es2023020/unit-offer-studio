@@ -35,6 +35,23 @@ import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
 import { objectsToCsvDocument, parseSpreadsheetFile } from "@/lib/csv";
 import {
+  deleteRow,
+  hasServerSession,
+  persistRows,
+  updateRow,
+} from "@/lib/workspace-write";
+import {
+  IMPORT_FIELDS as importFields,
+  buildImportPlan,
+  detectHeaderRow,
+  emptyMapping,
+  normalizeRows,
+  suggestMapping,
+  type ImportField,
+  type ImportMapping,
+  type PreparedUnit,
+} from "@/lib/unit-import";
+import {
   formatCurrency,
   formatDate,
   signedAssetUrl,
@@ -61,27 +78,6 @@ import {
   updateUnit,
 } from "@/lib/workspace-store";
 
-const importFields = [
-  { key: "code", label: "Unit code", required: true },
-  { key: "building", label: "Building", required: true },
-  { key: "building_type", label: "Floor-plan type", required: false },
-  { key: "floor", label: "Floor", required: false },
-  { key: "unit_number", label: "Unit number", required: false },
-  { key: "area", label: "Area", required: true },
-  { key: "bedrooms", label: "Bedrooms", required: false },
-  { key: "finishing", label: "Finishing", required: false },
-  { key: "delivery_period", label: "Delivery period", required: false },
-  { key: "status", label: "Availability", required: false },
-  { key: "list_price", label: "List price", required: true },
-  { key: "garage_price", label: "Garage price", required: false },
-  { key: "price_valid_until", label: "Price valid until", required: false },
-  { key: "maintenance_percent", label: "Maintenance %", required: false },
-  { key: "maintenance_base", label: "Maintenance base", required: false },
-] as const;
-
-type ImportField = (typeof importFields)[number]["key"];
-type ImportMapping = Record<ImportField, string>;
-type PreparedUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 type SortKey = "code" | "area" | "list_price" | "status";
 type SortDir = "asc" | "desc";
 
@@ -137,6 +133,8 @@ function UnitsPage() {
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<ImportMapping>(() => emptyMapping());
+  const [headerRow, setHeaderRow] = useState(0);
+  const [removeMissing, setRemoveMissing] = useState(false);
   const [newFloorPlanPath, setNewFloorPlanPath] = useState<string | null>(null);
   const [editFloorPlanPath, setEditFloorPlanPath] = useState<string | null>(null);
   const [aiImportText, setAiImportText] = useState("");
@@ -183,18 +181,28 @@ function UnitsPage() {
     [buildingTypes, project?.id],
   );
 
-  const importCheck = useMemo(
+  const plan = useMemo(
     () =>
-      validateRows(
+      buildImportPlan({
         rows,
         headers,
         mapping,
-        project?.id ?? "",
-        projectBuildings,
-        projectBuildingTypes,
-        projectUnits,
-      ),
-    [rows, headers, mapping, project?.id, projectBuildings, projectBuildingTypes, projectUnits],
+        projectId: project?.id ?? "",
+        buildings: projectBuildings,
+        buildingTypes: projectBuildingTypes,
+        existingUnits: projectUnits,
+        headerRow,
+      }),
+    [
+      rows,
+      headers,
+      mapping,
+      project?.id,
+      projectBuildings,
+      projectBuildingTypes,
+      projectUnits,
+      headerRow,
+    ],
   );
 
   const visibleUnits = useMemo(() => {
@@ -246,14 +254,21 @@ function UnitsPage() {
     setNotice("");
     try {
       const parsed = await parseSpreadsheetFile(file);
-      if (!parsed.headers.length || !parsed.rows.length) {
+      // Sheets usually open with a title, a date and a blank line before the real
+      // header, so find the header row instead of assuming the first one.
+      const table = [parsed.headers, ...parsed.rows];
+      const headerRow = detectHeaderRow(table);
+      const foundHeaders = (table[headerRow] ?? []).map((cell) => cell.trim());
+      const dataRows = normalizeRows(table.slice(headerRow + 1), foundHeaders.length);
+      if (!foundHeaders.length || !dataRows.length) {
         setError("That availability sheet does not contain a header row and unit data.");
         return;
       }
       setCsvName(file.name);
-      setHeaders(parsed.headers);
-      setRows(parsed.rows);
-      setMapping(suggestMapping(parsed.headers));
+      setHeaderRow(headerRow);
+      setHeaders(foundHeaders);
+      setRows(dataRows);
+      setMapping(suggestMapping(foundHeaders));
       setCsvOpen(true);
     } catch (cause) {
       setError(
@@ -555,20 +570,55 @@ function UnitsPage() {
   }
 
   async function importUnits() {
-    if (!project || !importCheck.ready.length) return;
+    if (!project) return;
+    const hasWork = plan.added.length || plan.changed.length || (removeMissing && plan.missing.length);
+    if (!hasWork) return;
     setError("");
     setNotice("");
     setBusy(true);
     try {
-      const inserted = createUnits(importCheck.ready);
+      const inserted = plan.added.length ? createUnits(plan.added) : [];
+      for (const change of plan.changed) {
+        updateUnit(change.unitId, change.patch);
+      }
+      const removed = removeMissing ? plan.missing : [];
+      for (const unit of removed) deleteUnit(unit.id);
+
+      // The database is the record: nothing here counts as imported until it is
+      // written there, and a failure is shown rather than reported as success.
+      if (await hasServerSession()) {
+        if (inserted.length) {
+          await persistRows("units", inserted as unknown as Array<Record<string, unknown>>);
+        }
+        for (const change of plan.changed) {
+          await updateRow("units", change.unitId, change.patch as Record<string, unknown>);
+        }
+        for (const unit of removed) {
+          await deleteRow("units", unit.id);
+        }
+      }
+
       setCsvOpen(false);
       setCsvName("");
       setHeaders([]);
       setRows([]);
-      setNotice(`Imported ${inserted.length} unit${inserted.length === 1 ? "" : "s"}.`);
+      setRemoveMissing(false);
+      setNotice(
+        [
+          inserted.length ? `${inserted.length} added` : null,
+          plan.changed.length ? `${plan.changed.length} updated` : null,
+          removed.length ? `${removed.length} removed` : null,
+        ]
+          .filter(Boolean)
+          .join(", ") + ".",
+      );
       await router.invalidate();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not import units.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The sheet was not applied. Nothing was saved to the database.",
+      );
     } finally {
       setBusy(false);
     }
@@ -1307,38 +1357,108 @@ function UnitsPage() {
               </div>
               <div className="flex flex-wrap gap-5 border-y border-border py-3 text-sm tabular-nums">
                 <span>
-                  <strong>{importCheck.ready.length}</strong> ready to import
+                  <strong>{plan.added.length}</strong> new
+                </span>
+                <span>
+                  <strong>{plan.changed.length}</strong> changed
+                </span>
+                <span className={plan.missing.length ? "text-amber-700" : "text-muted-foreground"}>
+                  <strong>{plan.missing.length}</strong> not in sheet
+                </span>
+                <span className="text-muted-foreground">
+                  <strong>{plan.unchanged}</strong> unchanged
                 </span>
                 <span
-                  className={
-                    importCheck.issues.length ? "text-destructive" : "text-muted-foreground"
-                  }
+                  className={plan.issues.length ? "text-destructive" : "text-muted-foreground"}
                 >
-                  <strong>{importCheck.issues.length}</strong> need attention
+                  <strong>{plan.issues.length}</strong> need attention
                 </span>
               </div>
-              {importCheck.issues.length ? (
+
+              {plan.issues.length ? (
                 <ul className="max-h-36 space-y-1 overflow-y-auto text-sm text-destructive">
-                  {importCheck.issues.slice(0, 12).map((issue) => (
-                    <li key={issue}>
-                      Row {issue.split(":")[0]}: {issue.slice(issue.indexOf(":") + 2)}
-                    </li>
+                  {plan.issues.slice(0, 12).map((issue) => (
+                    <li key={issue}>{issue}</li>
                   ))}
-                  {importCheck.issues.length > 12 ? (
-                    <li>And {importCheck.issues.length - 12} more rows need attention.</li>
+                  {plan.issues.length > 12 ? (
+                    <li>And {plan.issues.length - 12} more rows need attention.</li>
                   ) : null}
                 </ul>
               ) : null}
+
+              {plan.changed.length ? (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold">Changes to existing units</h3>
+                  <div className="max-h-56 divide-y divide-border/80 overflow-y-auto rounded-lg border border-border/80">
+                    {plan.changed.map((change) => (
+                      <div className="px-3 py-2 text-sm" key={change.unitId}>
+                        <p className="font-medium">{change.code}</p>
+                        <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                          {change.changes.map((field) => (
+                            <li key={String(field.key)} className="tabular-nums">
+                              {field.label}: <span className="line-through">{field.from}</span>{" "}
+                              → <span className="text-foreground">{field.to}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {plan.added.length ? (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold">New units</h3>
+                  <p className="max-h-32 overflow-y-auto text-xs text-muted-foreground">
+                    {plan.added
+                      .slice(0, 60)
+                      .map((unit) => unit.code)
+                      .join(", ")}
+                    {plan.added.length > 60 ? ` and ${plan.added.length - 60} more` : ""}
+                  </p>
+                </div>
+              ) : null}
+
+              {plan.missing.length ? (
+                <div className="space-y-2 rounded-lg border border-amber-400/50 bg-amber-50/60 px-3 py-2.5">
+                  <label className="flex items-start gap-2 text-sm">
+                    <input
+                      checked={removeMissing}
+                      className="mt-0.5"
+                      onChange={(event) => setRemoveMissing(event.target.checked)}
+                      type="checkbox"
+                    />
+                    <span>
+                      Remove the {plan.missing.length} unit
+                      {plan.missing.length === 1 ? "" : "s"} this sheet no longer lists
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {plan.missing
+                          .slice(0, 12)
+                          .map((unit) => unit.code)
+                          .join(", ")}
+                        {plan.missing.length > 12 ? ` and ${plan.missing.length - 12} more` : ""}
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              ) : null}
+
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setCsvOpen(false)} type="button" variant="outline">
                   Cancel
                 </Button>
                 <Button
-                  disabled={busy || !importCheck.ready.length}
+                  disabled={
+                    busy ||
+                    (!plan.added.length &&
+                      !plan.changed.length &&
+                      !(removeMissing && plan.missing.length))
+                  }
                   onClick={() => void importUnits()}
                   type="button"
                 >
-                  {busy ? "Importing…" : `Import ${importCheck.ready.length} units`}
+                  {busy ? "Applying…" : "Apply to units"}
                 </Button>
               </div>
             </>
@@ -1699,9 +1819,6 @@ function parseMaintenanceBase(raw: string): Unit["maintenance_base"] {
   return "list_plus_garage";
 }
 
-function emptyMapping(): ImportMapping {
-  return Object.fromEntries(importFields.map((field) => [field.key, ""])) as ImportMapping;
-}
 
 function normalizeHeader(header: string): string {
   return header.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -1740,142 +1857,7 @@ function SortableHeader({
   );
 }
 
-function suggestMapping(headers: string[]): ImportMapping {
-  const aliases: Record<ImportField, string[]> = {
-    code: ["code", "unitcode", "unit", "unitid"],
-    building: ["building", "buildingcode", "block"],
-    building_type: ["buildingtype", "floorplantype", "unittype", "type", "layout"],
-    floor: ["floor", "level"],
-    unit_number: ["unitnumber", "number", "door"],
-    area: ["area", "sqm", "m2", "size"],
-    bedrooms: ["bedrooms", "bedroom", "beds"],
-    finishing: ["finishing", "finish"],
-    delivery_period: ["deliveryperiod", "delivery", "handover"],
-    status: ["status", "availability"],
-    list_price: ["listprice", "price", "unitprice"],
-    garage_price: ["garageprice", "parkingprice"],
-    price_valid_until: ["pricevaliduntil", "validuntil", "pricevalidity"],
-    maintenance_percent: ["maintenancepercent", "maintenance", "hoa"],
-    maintenance_base: ["maintenancebase", "maintbase", "maintenancebasis"],
-  };
-  const mapping = emptyMapping();
-  for (const field of importFields) {
-    const candidate = headers.find((header) =>
-      aliases[field.key].includes(normalizeHeader(header)),
-    );
-    if (candidate) mapping[field.key] = candidate;
-  }
-  return mapping;
-}
 
-function validateRows(
-  rows: string[][],
-  headers: string[],
-  mapping: ImportMapping,
-  projectId: string,
-  buildings: Building[],
-  buildingTypes: BuildingType[],
-  existingUnits: Unit[],
-): { ready: PreparedUnit[]; issues: string[] } {
-  const ready: PreparedUnit[] = [];
-  const issues: string[] = [];
-  const buildingLookup = new Map(
-    buildings.map((building) => [building.code.toLowerCase(), building.id]),
-  );
-  const typeLookup = new Map(buildingTypes.map((item) => [item.name.toLowerCase(), item.id]));
-  const seenCodes = new Set(existingUnits.map((unit) => unit.code.toLowerCase()));
-  const read = (row: string[], field: ImportField) => {
-    const header = mapping[field];
-    const index = headers.indexOf(header);
-    return index < 0 ? "" : (row[index] ?? "");
-  };
-
-  rows.forEach((row, index) => {
-    const line = index + 2;
-    const code = read(row, "code").trim();
-    const buildingCode = read(row, "building").trim();
-    const typeName = read(row, "building_type").trim();
-    const area = Number(read(row, "area").replace(/,/g, ""));
-    const price = Number(read(row, "list_price").replace(/[,$\s]/g, ""));
-    const rowIssues: string[] = [];
-    if (!code) rowIssues.push("unit code is missing");
-    if (!buildingCode) rowIssues.push("building is missing");
-    if (!Number.isFinite(area) || area <= 0) rowIssues.push("area is missing or invalid");
-    if (!Number.isFinite(price) || price <= 0) rowIssues.push("list price is missing or invalid");
-    const buildingId = buildingLookup.get(buildingCode.toLowerCase());
-    if (buildingCode && !buildingId) rowIssues.push(`unknown building “${buildingCode}”`);
-    let buildingTypeId: string | null = null;
-    if (typeName) {
-      const matchedTypeId = typeLookup.get(typeName.toLowerCase());
-      if (!matchedTypeId) {
-        rowIssues.push(`unknown floor-plan type “${typeName}”`);
-      } else {
-        buildingTypeId = matchedTypeId;
-      }
-    }
-    if (code && seenCodes.has(code.toLowerCase())) rowIssues.push(`duplicate unit code “${code}”`);
-    const statusText = read(row, "status").trim().toLowerCase();
-    const statusAliases: Record<string, Unit["status"]> = {
-      available: "available",
-      open: "available",
-      reserved: "reserved",
-      sold: "sold",
-    };
-    const status: Unit["status"] | undefined = statusText ? statusAliases[statusText] : "available";
-    if (!status) rowIssues.push(`unknown availability “${statusText}”`);
-
-    const baseText = read(row, "maintenance_base")
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_+]/g, "");
-    const baseAliases: Record<string, Unit["maintenance_base"]> = {
-      list_plus_garage: "list_plus_garage",
-      listplusgarage: "list_plus_garage",
-      "list+garage": "list_plus_garage",
-      list_price: "list_price",
-      listprice: "list_price",
-      list: "list_price",
-      plan_price: "plan_price",
-      planprice: "plan_price",
-      discounted: "plan_price",
-      discountedunitprice: "plan_price",
-    };
-    const maintenanceBase: Unit["maintenance_base"] | undefined = baseText
-      ? baseAliases[baseText]
-      : "list_plus_garage";
-    if (!maintenanceBase) {
-      rowIssues.push(`unknown maintenance base “${read(row, "maintenance_base").trim()}”`);
-    }
-
-    if (rowIssues.length || !buildingId || !status || !maintenanceBase) {
-      issues.push(`${line}: ${rowIssues.join(", ")}`);
-      return;
-    }
-    seenCodes.add(code.toLowerCase());
-    ready.push({
-      project_id: projectId,
-      building_id: buildingId,
-      building_type_id: buildingTypeId,
-      code,
-      floor: read(row, "floor").trim(),
-      unit_number: read(row, "unit_number").trim(),
-      area,
-      bedrooms: Math.max(0, Number(read(row, "bedrooms").trim()) || 0),
-      finishing: read(row, "finishing").trim(),
-      delivery_period: read(row, "delivery_period").trim(),
-      status,
-      list_price: price,
-      garage_price: Math.max(0, Number(read(row, "garage_price").replace(/[,$\s]/g, "")) || 0),
-      price_valid_until: read(row, "price_valid_until").trim() || null,
-      maintenance_percent: Math.max(
-        0,
-        Number(read(row, "maintenance_percent").replace(/[%\s]/g, "")) || 0,
-      ),
-      maintenance_base: maintenanceBase,
-    });
-  });
-  return { ready, issues };
-}
 
 function escapeCsvCell(value: string): string {
   if (/[,"\n\r]/.test(value)) {
