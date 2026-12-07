@@ -1979,6 +1979,23 @@ function drawExtraCostsBlock(
   doc.text(captionLines, x + 6, y + 1);
 }
 
+/**
+ * The footer on a page the payment table overflowed onto.
+ *
+ * It names the spread it belongs to and which continuation it is, and it drops the
+ * "/ 23" total: a 50-row plan is 25 pages, and the page a reader is holding should
+ * not be told the document is 23 pages long.
+ */
+export function continuationLabel(
+  spreadLabel: string | undefined,
+  position: number,
+  total: number,
+): string {
+  const spread = spreadLabel ? spreadLabel.replace(/\s*\/\s*\d+\s*$/, "") : "";
+  const continuation = `Payment schedule, continued ${position} of ${total}`;
+  return spread ? `${spread} · ${continuation}` : continuation;
+}
+
 function drawPaymentPlanSpread(
   doc: jsPDF,
   page: PageFormat,
@@ -1988,7 +2005,13 @@ function drawPaymentPlanSpread(
   label: string,
   brandColor: RgbTuple,
   deliveryTint: RgbTuple,
+  spreadLabel?: string,
 ) {
+  // A 50-row plan legitimately runs past its spread. The continuation pages say so
+  // in their own footer ("continued 2 of 3") and the counter keeps naming the
+  // spread, so the document never claims to be 23 pages when it is 25.
+  const continuationPages: number[] = [];
+  const firstPage = doc.getCurrentPageInfo().pageNumber;
   const currency = readText(snapshot.project, "currency") || "USD";
   const subtitle =
     label === "A"
@@ -2054,8 +2077,8 @@ function drawPaymentPlanSpread(
   y = drawTableHeader(y);
   for (const row of calculation.installments) {
     if (y > page.h - 26) {
-      drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
       doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+      continuationPages.push(doc.getCurrentPageInfo().pageNumber);
       drawSpreadTitle(
         doc,
         page,
@@ -2120,6 +2143,24 @@ function drawPaymentPlanSpread(
     14,
     y,
   );
+
+  // Footers last, once the page count is known. The spread keeps its own label and
+  // each continuation says which one it is, so a reader can tell where they are and
+  // the document never claims to be 23 pages when it is 25.
+  const total = continuationPages.length + 1;
+  doc.setPage(firstPage);
+  drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor, spreadLabel);
+  continuationPages.forEach((pageNumber, index) => {
+    doc.setPage(pageNumber);
+    drawGeneratedFooter(
+      doc,
+      page,
+      currentOfferRef.offer,
+      brandColor,
+      continuationLabel(spreadLabel, index + 2, total),
+    );
+  });
+  doc.setPage(doc.getNumberOfPages());
 }
 
 // Mutable ref so the paginated table helper can stamp footers on overflow
@@ -2285,8 +2326,8 @@ export async function buildOfferPdfDocument(
             entry.label,
             brandColor,
             deliveryTint,
+            spreadLabel,
           );
-          drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
         }
         break;
       }
