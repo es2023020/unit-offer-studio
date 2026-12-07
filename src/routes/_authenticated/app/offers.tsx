@@ -204,6 +204,13 @@ function OffersPage() {
   );
   const selectedUnit = projectUnits.find((unit) => unit.id === unitId) ?? projectUnits[0] ?? null;
 
+  // An offer must never outlive the price it quotes, so its validity starts from the
+  // unit's own price validity (30 days when the unit has none) and cannot run past it.
+  const unitPriceValidUntil = selectedUnit?.price_valid_until ?? null;
+  useEffect(() => {
+    setValidUntil(unitPriceValidUntil ?? addDaysIso(offerDate, 30));
+  }, [selectedUnit?.id]);
+
   useEffect(() => {
     setUnitId((current) =>
       projectUnits.some((unit) => unit.id === current) ? current : (projectUnits[0]?.id ?? ""),
@@ -312,6 +319,12 @@ function OffersPage() {
     }
     if (!offerDate || validUntil < offerDate) {
       setError("The offer expiry date must be on or after the offer date.");
+      return;
+    }
+    if (unitPriceValidUntil && validUntil > unitPriceValidUntil) {
+      setError(
+        `This unit's price is only held until ${formatDate(unitPriceValidUntil)}. Set Valid through to that date or earlier.`,
+      );
       return;
     }
     const unitErrors = validateUnitForOffer(toOfferUnit(selectedUnit), offerDate);
@@ -1021,15 +1034,23 @@ function OffersPage() {
                   value={offerDate}
                 />
               </Field>
-              <Field label="Valid through">
+              <div className="space-y-2">
+                <Label htmlFor="offer-valid-until">Valid through</Label>
                 <Input
+                  id="offer-valid-until"
+                  max={unitPriceValidUntil ?? undefined}
                   name="valid_until"
                   onChange={(event) => setValidUntil(event.target.value)}
                   required
                   type="date"
                   value={validUntil}
                 />
-              </Field>
+                <p className="text-xs text-muted-foreground">
+                  {unitPriceValidUntil
+                    ? `This unit's price is only held until ${formatDate(unitPriceValidUntil)}, so the offer cannot run past it.`
+                    : "This unit has no price validity, so the offer defaults to 30 days from the offer date."}
+                </p>
+              </div>
               <div className="space-y-2 sm:col-span-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Label htmlFor="offer-proposal-note">Proposal note</Label>
