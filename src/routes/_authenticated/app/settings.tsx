@@ -464,6 +464,7 @@ function SettingsPage() {
                     ? "Availability, brochures, payment plans, and offers sync to your Supabase project."
                     : "Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to .env and apply supabase/migrations/20261206000000_unit_offer_studio_full.sql."}
                 </p>
+                <BackendStatusLine />
               </div>
               {isSupabaseConfigured() ? (
                 <Button
@@ -741,5 +742,45 @@ function SettingsPage() {
         )}
       </section>
     </div>
+  );
+}
+
+/**
+ * What the server itself can see: whether the backend is configured and whether
+ * the database answers. The browser cannot tell a missing variable from a
+ * database that is down, so the server answers instead.
+ */
+function BackendStatusLine() {
+  const [status, setStatus] = React.useState<
+    { configured: boolean; databaseReachable: boolean; aiConfigured: boolean } | null
+  >(null);
+  const [failed, setFailed] = React.useState(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    fetch("/api/backend-status", { headers: { accept: "application/json" } })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("bad status"))))
+      .then((payload) => {
+        if (!cancelled) setStatus(payload);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const text = failed
+    ? "Server check unavailable."
+    : !status
+      ? "Checking the server\u2026"
+      : status.configured
+        ? status.databaseReachable
+          ? "Server sees a configured backend and the database answers."
+          : "Server has backend credentials but the database did not answer."
+        : "Server has no backend credentials yet, so everything stays in this browser.";
+  return (
+    <p className="mt-1 text-muted-foreground" data-testid="backend-status-line">
+      {text}
+    </p>
   );
 }

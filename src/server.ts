@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { readBackendStatus } from "./lib/backend-status.server";
 import { handleOpenRouterRequest } from "./lib/openrouter.server";
 
 type ServerEntry = {
@@ -54,6 +55,12 @@ export default {
       const url = new URL(request.url);
       if (url.pathname.startsWith("/api/openrouter/")) {
         return await handleOpenRouterRequest(request);
+      }
+      if (url.pathname === "/api/backend-status") {
+        const status = await readBackendStatus();
+        return new Response(JSON.stringify(status), {
+          headers: { "content-type": "application/json", "cache-control": "no-store" },
+        });
       }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
