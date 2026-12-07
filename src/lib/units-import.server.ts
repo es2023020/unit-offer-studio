@@ -252,7 +252,12 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
   }
 
   const company = encodeURIComponent(caller.companyId);
-  const [projects, buildings, buildingTypes, units] = await Promise.all([
+  let projects: Awaited<ReturnType<typeof restAll<{ id: string; name: string }>>>;
+  let buildings: Array<Record<string, unknown>>;
+  let buildingTypes: Array<Record<string, unknown>>;
+  let units: Array<Record<string, unknown>>;
+  try {
+  [projects, buildings, buildingTypes, units] = await Promise.all([
     restAll<{ id: string; name: string }>(
       cfg,
       `projects?company_id=eq.${company}&select=id,name&order=id`,
@@ -274,6 +279,17 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
       "units",
     ),
   ]);
+  } catch (cause) {
+    // A read that could not be completed is reported as itself: planning against
+    // a partial table would re-import rows that already exist.
+    return jsonResponse(
+      {
+        error: "read_failed",
+        message: cause instanceof Error ? cause.message : "Could not read the current units.",
+      },
+      500,
+    );
+  }
 
   const effectiveMapping = mapping ?? suggestMapping(combined.headers);
   // A mapping that names a column this file does not have is no mapping at all:

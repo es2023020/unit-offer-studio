@@ -173,3 +173,69 @@ describe("server-side sheet import", () => {
     expect(((await response.json()) as { error: string }).error).toBe("no_rows");
   });
 });
+
+describe("reading the company's existing rows before planning", () => {
+  it("pages past the first thousand units instead of planning against a prefix", async () => {
+    // PostgREST caps a response at 1,000 rows and says so with Content-Range.
+    // A dedupe against the first page would re-import the other 400 units.
+    const ranges: string[] = [];
+    const all = Array.from({ length: 1400 }, (_, index) => ({
+      id: `unit-${index}`,
+      project_id: PROJECT,
+      code: `EXISTING-${index}`,
+    }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+      if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+      if (url.includes("/rest/v1/projects") && method === "GET") return json([]);
+      if (url.includes("/rest/v1/buildings") && method === "GET") return json([]);
+      if (url.includes("/rest/v1/building_types") && method === "GET") return json([]);
+      if (url.includes("/rest/v1/units") && method === "GET") {
+        const range = headers["Range"] ?? headers["range"] ?? "";
+        ranges.push(range);
+        const [from, to] = range.split("-").map(Number);
+        const slice = all.slice(from, (to ?? 0) + 1);
+        return new Response(JSON.stringify(slice), {
+          status: 206,
+          headers: {
+            "content-type": "application/json",
+            "content-range": `${from}-${(to ?? 0)}/${all.length}`,
+          },
+        });
+      }
+      if (method === "POST") return json([{ id: "created-1" }]);
+      return json([]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await handleUnitsImport(request(csv(2)));
+    expect(response.status).toBe(200);
+    expect(ranges).toEqual(["0-999", "1000-1999"]);
+  });
+
+  it("refuses to plan against a partial read", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+      if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+      if (url.includes("/rest/v1/units") && method === "GET") {
+        return new Response(JSON.stringify([{ id: "unit-0", project_id: PROJECT, code: "EXISTING-0" }]), {
+          status: 206,
+          headers: { "content-type": "application/json", "content-range": "0-0/1400" },
+        });
+      }
+      if (method === "GET") return json([]);
+      return json([{ id: "created-1" }]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await handleUnitsImport(request(csv(2)));
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    const body = (await response.json()) as { message?: string };
+    expect(body.message ?? "").toMatch(/partial read|Read 1 of 1400/i);
+  });
+});
