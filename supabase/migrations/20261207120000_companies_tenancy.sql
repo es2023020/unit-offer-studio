@@ -204,6 +204,8 @@ drop policy if exists "Admins can manage member roles" on public.user_roles;
 
 drop policy if exists "Team can view projects" on public.projects;
 drop policy if exists "Admins manage projects" on public.projects;
+drop policy if exists "Members read own company projects" on public.projects;
+drop policy if exists "Company admins write projects" on public.projects;
 create policy "Members read own company projects" on public.projects
   for select to authenticated using (public.is_member(company_id));
 create policy "Company admins write projects" on public.projects
