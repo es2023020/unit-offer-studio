@@ -13,7 +13,9 @@
 --
 --   company_a and company_b are any two unused uuids; the test creates the
 --   companies itself and removes them again. user_a and user_b must already
---   exist in auth.users, because memberships references it.
+--   exist in auth.users, because memberships references it, and must not belong
+--   to a company yet: memberships allows one company per account, so the test
+--   makes their memberships itself and would collide with an existing one.
 --
 --   Run it as the database owner (postgres) or a superuser. It switches to the
 --   authenticated role to act as each user, because a superuser bypasses row
@@ -65,6 +67,18 @@ begin;
 -- it is rolled back at the end.
 create table public.tenancy_test_results (assertion text not null);
 grant insert, select on public.tenancy_test_results to authenticated;
+
+-- The two users must arrive without a company: memberships allows one company
+-- per account, so a user who already belongs somewhere cannot be set up twice.
+select (count(*) = 0)::int as ok
+  from public.memberships
+ where user_id in (:'user_a'::uuid, :'user_b'::uuid) \gset
+\if :ok
+\else
+  \echo 'ERROR: user_a or user_b already belongs to a company.'
+  \echo '       Supply two users with no membership; the test makes their memberships itself.'
+  do $$ begin raise exception 'tenancy_isolation: supplied users already belong to a company'; end $$;
+\endif
 
 -- Refuse to run in a session where RLS would not apply.
 select (pg_has_role(current_user, 'authenticated', 'member'))::int as can_switch \gset
