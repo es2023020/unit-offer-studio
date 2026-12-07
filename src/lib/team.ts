@@ -51,6 +51,11 @@ export function listTeam(): Promise<TeamList> {
   return call<TeamList>("/api/team/members", "GET");
 }
 
+/** Invite an address by email. No password is chosen here; the link sets one. */
+export function inviteByEmail(input: { email: string; name?: string }): Promise<{ invited: string }> {
+  return call("/api/team/invites", "POST", input);
+}
+
 export function createAgent(input: {
   email: string;
   password: string;

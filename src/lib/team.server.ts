@@ -352,6 +352,91 @@ async function handleFirstAdmin(request: Request, cfg: SupabaseConfig): Promise<
   return jsonResponse({ company_id: companyRow.id, user_id: account.userId, email, role: "admin" });
 }
 
+/**
+ * A signed-in admin invites someone by email. The account is not created here: Supabase
+ * sends the magic link, and the invitation row this writes is what the sign-up trigger
+ * consumes to give the new account its company and role. No password crosses this route,
+ * and there is no public sign-up - an address without an invitation gets nowhere.
+ */
+async function handleInviteByEmail(
+  request: Request,
+  cfg: SupabaseConfig,
+  caller: Caller,
+): Promise<Response> {
+  if (caller.role !== "admin") {
+    return jsonResponse(
+      { error: "not_allowed", message: "Only an administrator can invite people." },
+      403,
+    );
+  }
+  const body = await readJson(request);
+  const email = text(body["email"]).toLowerCase();
+  const name = text(body["name"]);
+  if (!EMAIL_PATTERN.test(email)) return badRequest("A real email address is needed.");
+
+  const invitation = await serviceRest(cfg, "project_invites", "POST", {
+    company_id: caller.companyId,
+    email,
+    role: "agent",
+    invited_by: caller.id,
+    expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  const row = Array.isArray(invitation.data)
+    ? (invitation.data[0] as Invitation | undefined)
+    : undefined;
+  if (!invitation.ok || !row?.id) {
+    return jsonResponse(
+      {
+        error: "invite_failed",
+        message: messageFrom(invitation.data, "The invitation could not be written."),
+      },
+      400,
+    );
+  }
+
+  const origin = new URL(request.url).origin;
+  const sent = await fetch(`${cfg.url}/auth/v1/invite`, {
+    method: "POST",
+    headers: {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      email,
+      data: { name: name || email.split("@")[0] },
+      redirect_to: `${origin}/app`,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+
+  if (!sent || !sent.ok) {
+    // No email went out, so no invitation may sit there waiting to be claimed.
+    await serviceRest(cfg, `project_invites?id=eq.${row.id}`, "DELETE");
+    const detail = sent ? await sent.text().catch(() => "") : "";
+    return jsonResponse(
+      {
+        error: "invite_failed",
+        message: `The invitation email could not be sent.${detail ? ` ${detail.slice(0, 200)}` : ""}`,
+      },
+      502,
+    );
+  }
+
+  await recordAudit(
+    { url: cfg.url, serviceKey: cfg.serviceKey },
+    caller.companyId,
+    { id: caller.id, email: caller.email },
+    {
+      action: "invite.sent",
+      entityType: "membership",
+      entityId: row.id,
+      summary: `Invited ${email} to the company.`,
+    },
+  );
+  return jsonResponse({ invited: email });
+}
+
 /** A signed-in admin creates an agent in their own company. */
 async function handleCreateAgent(
   request: Request,
@@ -556,6 +641,9 @@ export async function handleTeamRequest(request: Request): Promise<Response> {
 
   if (path === "/api/team/members" && request.method === "GET") {
     return handleMembers(cfg, caller);
+  }
+  if (path === "/api/team/invites" && request.method === "POST") {
+    return handleInviteByEmail(request, cfg, caller);
   }
   if (path === "/api/team/agents" && request.method === "POST") {
     return handleCreateAgent(request, cfg, caller);
