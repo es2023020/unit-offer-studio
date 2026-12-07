@@ -1903,8 +1903,8 @@ function drawPaymentComparisonFallbackSpread(
   drawSpreadTitle(
     doc,
     page,
-    "Payment Plan B · Standard List Comparison",
-    `Unit ${snapshot.unit.code} · Alternative full-settlement reference`,
+    "Standard List Price",
+    `Unit ${snapshot.unit.code} · Comparison with the full-settlement price`,
     "21 · Per-Offer Payment Summary",
   );
   const leftX = 14;
@@ -1927,7 +1927,9 @@ function drawPaymentComparisonFallbackSpread(
         ["Plan Name", firstPlan.plan.name],
         ["Discount", `${firstPlan.plan.discountPercent}%`],
         ["Unit Price", formatCurrency(firstPlan.calculation.planPrice, currency)],
-        ["Garage", formatCurrency(firstPlan.calculation.garagePrice, currency)],
+        ...(firstPlan.calculation.garagePrice > 0
+          ? ([["Garage", formatCurrency(firstPlan.calculation.garagePrice, currency)]] as Array<[string, string]>)
+          : []),
         ["Maintenance", formatCurrency(firstPlan.calculation.maintenanceAmount, currency)],
         ["Scheduled payments", scheduleCounts(firstPlan.calculation.installments)],
       ],
@@ -1948,17 +1950,24 @@ function drawPaymentComparisonFallbackSpread(
   // Where the developer splits the price, print it split: base plus finishing is
   // the figure beside it. Where there is no split, the single figure stands alone.
   const split = priceBreakdown(snapshot.unit);
+  // A zero line is noise dressed as information, the same rule as the garage column
+  // on the schedule: a unit with no garage has nothing to say about a garage price.
+  const garage = snapshot.unit.garagePrice > 0;
   const referenceRows: Array<[string, string]> = split
     ? [
         ["Base Price", formatCurrency(split.base, currency)],
         ["Finishing", formatCurrency(split.finishing, currency)],
         ["Standard List Price", formatCurrency(split.total, currency)],
-        ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
+        ...(garage ? [["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)] as [string, string]] : []),
       ]
     : [
         ["Standard List Price", formatCurrency(snapshot.unit.listPrice, currency)],
-        ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
-        ["Combined List + Garage", formatCurrency(snapshot.unit.listPrice + snapshot.unit.garagePrice, currency)],
+        ...(garage
+          ? ([
+              ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
+              ["Combined List + Garage", formatCurrency(snapshot.unit.listPrice + snapshot.unit.garagePrice, currency)],
+            ] as Array<[string, string]>)
+          : []),
         ["Maintenance Base", `${snapshot.unit.maintenancePercent}%`],
       ];
   drawSpecCells(doc, referenceRows, rightX + 6, 54, rightW - 12, 2);
