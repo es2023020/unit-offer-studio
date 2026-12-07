@@ -295,6 +295,16 @@ function UnitsPage() {
   const summaryCurrency = scopeCurrencies[0] ?? "EGP";
   const summaryMixedCurrencies = scopeCurrencies.length > 1;
 
+  // A unit's price is in its own project's currency, which matters as soon as the
+  // table can show more than one project at a time.
+  const currencyByProject = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of projects) map.set(item.id, item.currency);
+    return map;
+  }, [projects]);
+  const unitCurrency = (unit: { project_id: string }): string =>
+    currencyByProject.get(unit.project_id) ?? summaryCurrency;
+
   const availableUnits = projectUnits.filter((u) => u.status === "available");
   const reservedCount = projectUnits.filter((u) => u.status === "reserved").length;
   const soldCount = projectUnits.filter((u) => u.status === "sold").length;
@@ -1761,7 +1771,10 @@ function UnitsPage() {
         </div>
       ) : null}
 
-      {project ? (
+      {/* The table follows the same scope as the summary above it: with All
+          projects chosen it lists every unit, so a total and an empty list can
+          never appear together. */}
+      {project || showingAllProjects ? (
         <div className="overflow-x-auto rounded-xl border border-border/80 bg-card shadow-[0_1px_2px_rgba(16,32,26,0.04)]">
           <table className="w-full min-w-[960px] text-left text-sm">
             <thead className="border-b border-border/80 bg-muted/50 text-xs font-medium text-muted-foreground">
@@ -1874,11 +1887,11 @@ function UnitsPage() {
                       ) : null}
                     </td>
                     <td className="px-4 py-3.5 font-medium tabular-nums">
-                      {formatCurrency(unit.list_price, project.currency)}
+                      {formatCurrency(unit.list_price, unitCurrency(unit))}
                     </td>
                     <td className="px-4 py-3.5 text-muted-foreground tabular-nums">
                       {unit.garage_price > 0
-                        ? formatCurrency(unit.garage_price, project.currency)
+                        ? formatCurrency(unit.garage_price, unitCurrency(unit))
                         : "—"}
                     </td>
                     <td className="px-4 py-3.5 text-muted-foreground tabular-nums">
@@ -1924,7 +1937,7 @@ function UnitsPage() {
                             variant="outline"
                           >
                             <Link
-                              search={{ projectId: project.id, unitId: unit.id }}
+                              search={{ projectId: unit.project_id, unitId: unit.id }}
                               to="/app/offers"
                             >
                               Create offer

@@ -1,6 +1,10 @@
 import * as React from "react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { createOfferOnServer, updateOfferOnServer } from "@/lib/offers-write";
+import {
+  approveOfferOnServer,
+  createOfferOnServer,
+  updateOfferOnServer,
+} from "@/lib/offers-write";
 import { hasServerSession } from "@/lib/workspace-write";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
@@ -73,6 +77,7 @@ import {
 import {
   buildOffer,
   commitOffer,
+  refreshWorkspace,
   deleteOffer,
   getCurrentUser,
   getWorkspaceSettings,
@@ -588,14 +593,32 @@ function OffersPage() {
     decision: "approved" | "rejected",
     reason?: string,
   ) {
-    const updated = reviewOfferApproval(offerId, decision, reason);
-    if (preview?.id === updated.id) setPreview(updated);
+    setError("");
+    setNotice("");
+    const held = offers.find((offer) => offer.id === offerId) ?? preview;
+    // An approval is a write, not a repaint. It used to change the badge locally
+    // and send nothing: the screen said Sent, a reload said Pending Approval, and
+    // the database had never heard of the decision.
+    if (await hasServerSession()) {
+      try {
+        await approveOfferOnServer(offerId, decision, reason);
+        await refreshWorkspace(0);
+        await router.invalidate();
+      } catch (cause) {
+        setError(
+          cause instanceof Error ? cause.message : "That decision was not saved.",
+        );
+        return;
+      }
+    } else {
+      const updated = reviewOfferApproval(offerId, decision, reason);
+      if (preview?.id === updated.id) setPreview(updated);
+    }
     setNotice(
       decision === "approved"
-        ? `Offer for ${updated.client_name} approved.`
-        : `Offer for ${updated.client_name} rejected.`,
+        ? `Offer for ${held?.client_name ?? "the client"} approved.`
+        : `Offer for ${held?.client_name ?? "the client"} rejected.`,
     );
-    void router.invalidate();
   }
 
   async function handleDownloadPdf() {

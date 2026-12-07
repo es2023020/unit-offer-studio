@@ -102,3 +102,61 @@ describe("an offer created by an agent", () => {
     expect(body.error).toBeUndefined();
   });
 });
+
+describe("an approval decision", () => {
+  it("is a write that names the decision, not a repaint", async () => {
+    // Clicking Approve used to change the badge locally and send nothing.
+    const posted: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "admin@test" });
+        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+        if (url.includes("/rest/v1/rpc/review_offer_approval") && method === "POST") {
+          posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return json({ id: "offer-1", approval_status: "approved" });
+        }
+        if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
+        return json([]);
+      }),
+    );
+    const response = await handleOffersWrite(
+      new Request("https://app.test/api/offers/approve", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({ offerId: "offer-1", decision: "approved", reason: "within cap" }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(posted[0]?.["_offer_id"]).toBe("offer-1");
+    expect(posted[0]?.["_decision"]).toBe("approved");
+    expect(posted[0]?.["_reason"]).toBe("within cap");
+  });
+
+  it("leaves the row alone when the database refuses the decision", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "admin@test" });
+        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+        if (url.includes("/rest/v1/rpc/review_offer_approval")) {
+          return json({ message: "not allowed" }, 403);
+        }
+        return json([]);
+      }),
+    );
+    const response = await handleOffersWrite(
+      new Request("https://app.test/api/offers/approve", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({ offerId: "offer-1", decision: "approved" }),
+      }),
+    );
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe("write_failed");
+  });
+});
