@@ -15,6 +15,14 @@
 -- Shape kept deliberately small: one company per account, two roles (admin,
 -- agent), no per-project permissions, no cross-company sharing.
 --
+-- Editing rules on offers: while an offer is held for approval its author keeps
+-- editing the client, unit, pricing and notes, so a typo never has to wait for
+-- an admin. What a non-admin cannot change, on any offer, is the approval
+-- (status, reason, approver), the price validity date while the offer is held,
+-- the company, and the offer number, which is server-assigned. Admins are
+-- otherwise unrestricted. This is enforced in guard_offer_update(), not by
+-- blocking the row, so the rest of the edit still saves.
+--
 -- Safe to re-run: tables use IF NOT EXISTS, columns use IF NOT EXISTS, every
 -- policy and trigger is dropped by name before it is created, and functions use
 -- CREATE OR REPLACE. The one destructive step (backfilling company_id on any
@@ -238,6 +246,7 @@ drop policy if exists "Admins can remove offers" on public.offers;
 drop policy if exists "Members read own company offers" on public.offers;
 drop policy if exists "Members create own company offers" on public.offers;
 drop policy if exists "Authors update own offers until held" on public.offers;
+drop policy if exists "Authors update own offers" on public.offers;
 drop policy if exists "Company admins delete offers" on public.offers;
 
 create policy "Members read own company offers" on public.offers
@@ -245,29 +254,26 @@ create policy "Members read own company offers" on public.offers
 create policy "Members create own company offers" on public.offers
   for insert to authenticated
   with check (public.is_member(company_id) and created_by = (select auth.uid()));
-create policy "Authors update own offers until held" on public.offers
+-- The author keeps the row for the whole lifecycle, held or not; which columns
+-- they may change is decided by guard_offer_update(), not by this policy.
+create policy "Authors update own offers" on public.offers
   for update to authenticated
   using (
     public.has_company_role(company_id, 'admin')
-    or (
-      public.is_member(company_id)
-      and created_by = (select auth.uid())
-      and approval_status <> 'pending_approval'
-    )
+    or (public.is_member(company_id) and created_by = (select auth.uid()))
   )
   with check (
     public.has_company_role(company_id, 'admin')
-    or (
-      public.is_member(company_id)
-      and created_by = (select auth.uid())
-      and approval_status <> 'pending_approval'
-    )
+    or (public.is_member(company_id) and created_by = (select auth.uid()))
   );
 create policy "Company admins delete offers" on public.offers
   for delete to authenticated using (public.has_company_role(company_id, 'admin'));
 
--- A row can never move to another company, and only a company admin (or the
--- server, where auth.uid() is null) can change an approval.
+-- A row can never move to another company, and an offer number is never
+-- rewritten by a client. Beyond that a non-admin may not touch the approval
+-- fields, and may not move the price validity date while the offer is held.
+-- auth.uid() is null when the server itself writes, which is how the approval
+-- function and the importer get through.
 create or replace function public.guard_offer_update()
 returns trigger
 language plpgsql
@@ -278,14 +284,30 @@ begin
   if new.company_id is distinct from old.company_id then
     raise exception 'An offer cannot move to another company';
   end if;
+
+  if new.offer_number is distinct from old.offer_number then
+    raise exception 'An offer number is assigned by the server and cannot be changed';
+  end if;
+
+  if (select auth.uid()) is null then
+    return new;
+  end if;
+
+  if public.has_company_role(old.company_id, 'admin') then
+    return new;
+  end if;
+
   if new.approval_status is distinct from old.approval_status
      or new.approval_reason is distinct from old.approval_reason
      or new.approved_by is distinct from old.approved_by then
-    if (select auth.uid()) is not null
-       and not public.has_company_role(old.company_id, 'admin') then
-      raise exception 'Only a company admin can change an offer approval';
-    end if;
+    raise exception 'Only a company admin can change an offer approval';
   end if;
+
+  if old.approval_status = 'pending_approval'
+     and new.valid_until is distinct from old.valid_until then
+    raise exception 'The price validity date of a held offer can only be changed by a company admin';
+  end if;
+
   return new;
 end $$;
 
