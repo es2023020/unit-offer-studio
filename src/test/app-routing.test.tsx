@@ -252,7 +252,9 @@ describe("Workspace store, PDF generation & backup workflow", () => {
       ],
     };
     const longSchedulePdfDoc = await buildOfferPdfDocument(acceptedOffer, longScheduleSnapshot, {});
-    expect(longSchedulePdfDoc.getNumberOfPages()).toBeGreaterThan(4);
+    // A long schedule is set in columns on its own page, so more instalments no longer
+    // add pages: forty payments print on the one schedule page.
+    expect(longSchedulePdfDoc.getNumberOfPages()).toBe(4);
 
     // Verify full async JSON export / import round-trip preserves settings, offers, and binary assets
     updateWorkspaceSettings({ companyName: "Custom Brokerage" });

@@ -274,15 +274,16 @@ describe("buildOfferPdfDocument", () => {
     expect(doc.getNumberOfPages()).toBe(7);
   });
 
-  it("matches the document page size to the brochure orientation", async () => {
+  it("prints every page at A4 landscape, whatever shape the brochure pages are", async () => {
     const snapshot = makeSnapshot(brochurePages());
     const doc = await buildOfferPdfDocument(offer, snapshot, makeAssetUrls(), options);
     doc.setPage(1);
     const width = doc.internal.pageSize.getWidth();
     const height = doc.internal.pageSize.getHeight();
-    expect(width).toBeGreaterThan(height); // landscape spread like the brochure
+    // A4 landscape, fixed. A brochure page is a plate letterboxed inside it, never the
+    // page itself, so the document size no longer follows the first brochure image.
     expect(width).toBeCloseTo(297, 0);
-    expect(height).toBeCloseTo(198, 0);
+    expect(height).toBeCloseTo(210, 0);
   });
 
   it("falls back to a generated summary cover without brochure pages", async () => {
@@ -292,7 +293,7 @@ describe("buildOfferPdfDocument", () => {
     expect(doc.getNumberOfPages()).toBe(5);
   });
 
-  it("paginates long payment schedules", async () => {
+  it("keeps a long payment schedule on its own page instead of paginating it", async () => {
     const snapshot = makeSnapshot(brochurePages());
     const longPlan = snapshot.plans[1]!;
     longPlan.calculation.installments = Array.from({ length: 80 }, (_, i) => ({
@@ -306,7 +307,9 @@ describe("buildOfferPdfDocument", () => {
       deliveryMilestone: i === 79,
     }));
     const doc = await buildOfferPdfDocument(offer, snapshot, makeAssetUrls(), options);
-    expect(doc.getNumberOfPages()).toBeGreaterThan(7);
+    // The schedule prints in columns on one page, so an eighty-instalment plan adds no
+    // continuation page: the document keeps the same page count as the short plan.
+    expect(doc.getNumberOfPages()).toBe(7);
   });
 
   it("generates all 23 two-page spreads with unnumbered Page 6, named hotel brand Page 7, room specs Page 19, and fixed Page 22", async () => {
