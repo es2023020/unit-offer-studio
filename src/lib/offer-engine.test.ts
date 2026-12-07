@@ -4,6 +4,7 @@ import {
   buildPaymentSchedule,
   calculateOfferFinancialSummary,
   createOfferSnapshot,
+  recalculateSnapshot,
   evaluateDiscountApproval,
   offerSetupIssues,
   validatePaymentPlan,
@@ -418,5 +419,27 @@ describe("the remainder and the display order", () => {
     const calculation = buildPaymentSchedule(sampleUnit(), plan);
     const dates = calculation.installments.map((row) => row.date);
     expect([...dates].sort()).toEqual(dates);
+  });
+});
+
+describe("opening an offer saved before the schedule model changed", () => {
+  it("recomputes the schedule from the plan the offer already holds", () => {
+    const plan = samplePlan({ monthsBetweenInstallments: 3, frequency: "quarterly" });
+    const snapshot = createOfferSnapshot({
+      project: { name: "Badya", currency: "EGP" },
+      unit: sampleUnit({ listPrice: 1_000_003 }),
+      building: { id: "b1", code: "B1", master_plan_x: null, master_plan_y: null },
+      buildingType: null,
+      includedBrochurePages: [],
+      plans: [{ plan, calculation: buildPaymentSchedule(sampleUnit({ listPrice: 1_000_003 }), plan) }],
+    });
+    // A stored schedule that no longer matches the plan - as an old offer's would.
+    snapshot.plans[0]!.calculation = {
+      ...snapshot.plans[0]!.calculation,
+      installments: [],
+    };
+    const reopened = recalculateSnapshot(snapshot);
+    expect(reopened.plans[0]!.calculation.installments.length).toBeGreaterThan(0);
+    expect(reopened.plans[0]!.calculation.planPrice).toBe(snapshot.plans[0]!.calculation.planPrice);
   });
 });

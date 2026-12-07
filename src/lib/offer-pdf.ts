@@ -1587,10 +1587,13 @@ function drawUnitMasterPlanPage(
   const projectName = readText(snapshot.project, "name") || "Property Offer";
   const currency = readText(snapshot.project, "currency") || "USD";
   drawSpreadSpine(doc, page);
+  // A page cannot claim a numbered plan the project does not have. Palm Hills
+  // publishes none, so a real offer was asserting a document that does not exist.
+  const hasNumberedPlan = Boolean(masterImg);
   drawSpreadTitle(
     doc,
     page,
-    "Your Unit on the Numbered Master Plan",
+    hasNumberedPlan ? "Your Unit on the Numbered Master Plan" : "Your Unit in the Development",
     `${projectName} · Building ${snapshot.building.code} · Unit ${snapshot.unit.code}`,
     "18 · Per-Unit Location Callout",
   );
@@ -1615,6 +1618,8 @@ function drawUnitMasterPlanPage(
       };
     }
   } else {
+    // Say what is true: no numbered plan has been published, and the unnumbered
+    // one is on page 6. No pin either way - there is nothing to pin it to.
     drawImageOrArchitecturalFrame(
       doc,
       null,
@@ -1623,7 +1628,16 @@ function drawUnitMasterPlanPage(
       imageW,
       imageH,
       brandColor,
-      "Numbered Master Plan (Building Pins)",
+      "No numbered site plan published",
+    );
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.4);
+    doc.setTextColor(...MUTED);
+    doc.text(
+      "The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page 6.",
+      imageX,
+      imageY + imageH + 4,
+      { maxWidth: imageW },
     );
   }
 

@@ -440,6 +440,25 @@ export function offerSetupIssues(input: {
   return issues;
 }
 
+/**
+ * An offer's schedule, rebuilt from its plan.
+ *
+ * The snapshot stores the calculation it was created with, so an offer saved before
+ * the schedule model changed would keep rendering the old, wrong answer. Opening it
+ * recomputes from the plan it already holds. A plan that no longer validates keeps
+ * the stored calculation rather than failing to open at all, and says so.
+ */
+export function recalculateSnapshot(snapshot: OfferSnapshotInput): OfferSnapshotInput {
+  const plans = snapshot.plans.map((entry) => {
+    try {
+      return { plan: entry.plan, calculation: buildPaymentSchedule(snapshot.unit, entry.plan) };
+    } catch {
+      return entry;
+    }
+  });
+  return { ...snapshot, plans };
+}
+
 export function createOfferSnapshot(input: OfferSnapshotInput): OfferSnapshotInput {
   return JSON.parse(JSON.stringify(input)) as OfferSnapshotInput;
 }

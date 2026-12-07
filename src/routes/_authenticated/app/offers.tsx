@@ -1,4 +1,5 @@
 import * as React from "react";
+import { recalculateSnapshot } from "@/lib/offer-engine";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   approveOfferOnServer,
@@ -257,7 +258,10 @@ function OffersPage() {
     });
   }, [project?.id, projectUnits, projectPlans]);
 
-  const previewSnapshot = preview ? preview.snapshot : null;
+  // An offer stores the schedule it was created with. Recomputing from the plan it
+  // already holds means an old offer renders the corrected model rather than the
+  // wrong answer it was saved with.
+  const previewSnapshot = preview ? recalculateSnapshot(preview.snapshot) : null;
   const previewPaths = useMemo(
     () => (previewSnapshot ? collectAssetPaths(previewSnapshot) : []),
     [previewSnapshot],
@@ -664,7 +668,7 @@ function OffersPage() {
       );
       const filename = await downloadOfferPdf(
         offerRecord,
-        { ...offerRecord.snapshot, fullProposal: true },
+        { ...recalculateSnapshot(offerRecord.snapshot), fullProposal: true },
         urls,
       );
       setNotice(`Downloaded ${filename}.`);
