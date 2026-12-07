@@ -9,13 +9,13 @@ const building: Building = {
   code: "A",
   name: "Building A",
   created_at: "2026-01-01",
-} as Building;
+} as unknown as Building;
 const type: BuildingType = {
   id: "t1",
   project_id: "p1",
   name: "Type 1",
   created_at: "2026-01-01",
-} as BuildingType;
+} as unknown as BuildingType;
 
 function unit(overrides: Partial<Unit>): Unit {
   return {

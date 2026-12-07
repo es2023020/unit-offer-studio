@@ -22,6 +22,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { hasServerSession, persistIfSignedIn, persistRows, updateRow } from "@/lib/workspace-write";
+import { saveProjectDelete, saveProjectPatch } from "@/lib/workspace-actions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -317,7 +318,7 @@ function ProjectsPage() {
       const statusRaw = String(form.get("status") ?? activeProject.status);
       const status: Project["status"] =
         statusRaw === "active" || statusRaw === "archived" ? statusRaw : "setup";
-      updateProject(activeProject.id, {
+      await saveProjectPatch(activeProject.id, {
         name: String(form.get("name") ?? "").trim(),
         developer_name: String(form.get("developer_name") ?? "").trim(),
         location: String(form.get("location") ?? "").trim(),
@@ -344,7 +345,7 @@ function ProjectsPage() {
     if (!activeProject) return;
     setError("");
     setNotice("");
-    deleteProject(activeProject.id);
+    await saveProjectDelete(activeProject.id);
     setConfirmDeleteProject(false);
     setEditOpen(false);
     setSelectedId("");
@@ -374,7 +375,7 @@ function ProjectsPage() {
         });
       }
       const path = await uploadProjectAsset(activeProject.id, "master-plan", assetFile);
-      updateProject(activeProject.id, { master_plan_path: path });
+      await saveProjectPatch(activeProject.id, { master_plan_path: path });
       setNotice("Master plan uploaded. Select a building and click the plan to place its pin.");
       await router.invalidate();
     } catch (cause) {
@@ -386,7 +387,7 @@ function ProjectsPage() {
 
   async function clearMasterPlan() {
     if (!activeProject) return;
-    updateProject(activeProject.id, { master_plan_path: null });
+    await saveProjectPatch(activeProject.id, { master_plan_path: null });
     setNotice("Numbered master plan removed.");
     await router.invalidate();
   }
@@ -413,7 +414,7 @@ function ProjectsPage() {
         });
       }
       const path = await uploadProjectAsset(activeProject.id, "unnumbered-master-plan", assetFile);
-      updateProject(activeProject.id, { unnumbered_master_plan_path: path });
+      await saveProjectPatch(activeProject.id, { unnumbered_master_plan_path: path });
       setNotice("Unnumbered master plan uploaded for Spread 06 (Access).");
       await router.invalidate();
     } catch (cause) {
@@ -429,7 +430,7 @@ function ProjectsPage() {
 
   async function clearUnnumberedMasterPlan() {
     if (!activeProject) return;
-    updateProject(activeProject.id, { unnumbered_master_plan_path: null });
+    await saveProjectPatch(activeProject.id, { unnumbered_master_plan_path: null });
     setNotice("Unnumbered master plan removed.");
     await router.invalidate();
   }
@@ -456,7 +457,7 @@ function ProjectsPage() {
         });
       }
       const path = await uploadProjectAsset(activeProject.id, "logo", assetFile);
-      updateProject(activeProject.id, { logo_path: path });
+      await saveProjectPatch(activeProject.id, { logo_path: path });
       setNotice("Developer logo updated.");
       await router.invalidate();
     } catch (cause) {
@@ -470,7 +471,7 @@ function ProjectsPage() {
 
   async function clearLogo() {
     if (!activeProject) return;
-    updateProject(activeProject.id, { logo_path: null });
+    await saveProjectPatch(activeProject.id, { logo_path: null });
     setNotice("Developer logo removed.");
     await router.invalidate();
   }
@@ -496,7 +497,7 @@ function ProjectsPage() {
         });
       }
       const path = await uploadProjectAsset(activeProject.id, "project-logo", assetFile);
-      updateProject(activeProject.id, { project_logo_path: path });
+      await saveProjectPatch(activeProject.id, { project_logo_path: path });
       setNotice("Project logo updated for Cover right half.");
       await router.invalidate();
     } catch (cause) {
@@ -510,7 +511,7 @@ function ProjectsPage() {
 
   async function clearProjectLogo() {
     if (!activeProject) return;
-    updateProject(activeProject.id, { project_logo_path: null });
+    await saveProjectPatch(activeProject.id, { project_logo_path: null });
     setNotice("Project logo removed.");
     await router.invalidate();
   }
@@ -539,7 +540,7 @@ function ProjectsPage() {
       const path = await uploadProjectAsset(activeProject.id, `dossier-${String(field)}`, assetFile);
       const next = { ...dossierDraft, [field]: path };
       setDossierDraft(next);
-      updateProject(activeProject.id, { proposal_dossier: next });
+      await saveProjectPatch(activeProject.id, { proposal_dossier: next });
       setNotice("Spread visual uploaded.");
       await router.invalidate();
     } catch (cause) {
@@ -556,7 +557,7 @@ function ProjectsPage() {
     setNotice("");
     setBusy(true);
     try {
-      updateProject(activeProject.id, { proposal_dossier: dossierDraft });
+      await saveProjectPatch(activeProject.id, { proposal_dossier: dossierDraft });
       setNotice("23-page proposal dossier content saved.");
       await router.invalidate();
     } catch (cause) {
@@ -678,7 +679,7 @@ function ProjectsPage() {
         replaceBrochurePages(activeProject.id, rows);
       }
       await persistBrochurePages(activeProject.id);
-      updateProject(activeProject.id, { brochure_pdf_path: originalPath });
+      await saveProjectPatch(activeProject.id, { brochure_pdf_path: originalPath });
       if (await hasServerSession()) {
         await updateRow("projects", activeProject.id, { brochure_pdf_path: originalPath });
       }
@@ -852,7 +853,7 @@ function ProjectsPage() {
     setError("");
     setBusy(true);
     try {
-      updateProject(activeProject.id, {
+      await saveProjectPatch(activeProject.id, {
         ...(extractedSetup.name ? { name: extractedSetup.name } : {}),
         ...(extractedSetup.developer_name ? { developer_name: extractedSetup.developer_name } : {}),
         ...(extractedSetup.location ? { location: extractedSetup.location } : {}),

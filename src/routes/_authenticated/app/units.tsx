@@ -40,6 +40,7 @@ import {
   persistRows,
   updateRow,
 } from "@/lib/workspace-write";
+import { saveNewUnits, saveUnitDelete, saveUnitPatch } from "@/lib/workspace-actions";
 import {
   IMPORT_FIELDS as importFields,
   buildImportPlan,
@@ -483,7 +484,7 @@ function UnitsPage() {
         throw new Error("Unit code, positive area, and positive list price are required.");
       }
       const rawTypeOverride = String(form.get("building_type_id") ?? "__building_default");
-      const created = createUnits([
+      const created = await saveNewUnits([
         {
           project_id: project.id,
           building_id: buildingId,
@@ -538,7 +539,7 @@ function UnitsPage() {
         throw new Error("Unit code, positive area, and positive list price are required.");
       }
       const rawTypeOverride = String(form.get("building_type_id") ?? "__building_default");
-      updateUnit(editingUnit.id, {
+      await saveUnitPatch(editingUnit.id, {
         building_id: String(form.get("building_id") ?? editingUnit.building_id),
         building_type_id: rawTypeOverride === "__building_default" ? null : rawTypeOverride,
         floor_plan_path: editFloorPlanPath,
@@ -628,7 +629,7 @@ function UnitsPage() {
     setError("");
     setNotice("");
     try {
-      updateUnit(unit.id, { status: parseUnitStatus(status) });
+      await saveUnitPatch(unit.id, { status: parseUnitStatus(status) });
       setNotice(`Updated ${unit.code} availability to ${status}.`);
       await router.invalidate();
     } catch (cause) {
@@ -640,7 +641,7 @@ function UnitsPage() {
     setError("");
     setNotice("");
     try {
-      deleteUnit(unit.id);
+      await saveUnitDelete(unit.id);
       setConfirmDeleteId(null);
       setSelectedIds((curr) => curr.filter((id) => id !== unit.id));
       if (editingUnit?.id === unit.id) setEditingUnit(null);

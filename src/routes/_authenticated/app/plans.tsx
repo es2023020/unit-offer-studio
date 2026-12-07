@@ -21,6 +21,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { persistIfSignedIn } from "@/lib/workspace-write";
+import { savePlanDelete, savePlanDuplicate, savePlanPatch } from "@/lib/workspace-actions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -297,7 +298,7 @@ function PlansPage() {
         applies_to_unit_ids: appliesTo,
       };
       if (editingPlanId) {
-        updatePaymentPlan(editingPlanId, payload);
+        await savePlanPatch(editingPlanId, payload as unknown as Record<string, unknown>);
         setNotice(`Updated payment plan “${payload.name}”.`);
       } else {
         const createdPlan = createPaymentPlan({
@@ -324,7 +325,7 @@ function PlansPage() {
     setError("");
     setNotice("");
     try {
-      const copy = duplicatePaymentPlan(plan.id);
+      const copy = await savePlanDuplicate(plan.id);
       setNotice(`Duplicated “${copy.name}”.`);
       await router.invalidate();
     } catch (cause) {
@@ -336,7 +337,7 @@ function PlansPage() {
     setError("");
     setNotice("");
     try {
-      deletePaymentPlan(plan.id);
+      await savePlanDelete(plan.id);
       setConfirmDeleteId(null);
       if (editingPlanId === plan.id) {
         setFormOpen(false);
