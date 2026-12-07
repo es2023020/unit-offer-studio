@@ -223,6 +223,10 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
   }
   const projectId = String(form.get("projectId") ?? "");
   const removeMissing = String(form.get("removeMissing") ?? "") === "true";
+  // The preview and the import must give the same answer. Both now come from this
+  // route: a preview plans against the same rows and reports the same numbers
+  // without writing anything, so the browser is never the second opinion.
+  const previewOnly = String(form.get("preview") ?? "") === "true";
   let mapping: ImportMapping | null = null;
   const mappingRaw = String(form.get("mapping") ?? "");
   if (mappingRaw) {
@@ -323,6 +327,25 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
     projects: projects ?? [],
     headerRow: combined.headerRow,
   });
+
+  if (previewOnly) {
+    return jsonResponse({
+      ok: true,
+      preview: true,
+      added: plan.added.length,
+      changed: plan.changed.length,
+      removed: removeMissing ? plan.missing.length : 0,
+      unchanged: plan.unchanged,
+      issues: plan.issues.slice(0, 25),
+      issueCount: plan.issues.length,
+      buildingStrategy: plan.buildingStrategy,
+      buildingStrategyNote: plan.buildingStrategyNote,
+      currency: plan.currency,
+      sheets: combined.sheetNames,
+      headerRow: combined.headerRow + 1,
+      written: 0,
+    });
+  }
 
   const createdProjectIds = new Map<string, string>();
   const createdBuildingIds = new Map<string, string>();

@@ -180,90 +180,16 @@ export async function fetchWorkspaceFromSupabase(): Promise<Partial<WorkspaceDat
   };
 }
 
-export function syncProjectToSupabase(project: Project): void {
-  runSupabaseSync((client) => client.from("projects").upsert(project, { onConflict: "id" }));
-}
-
-export function deleteProjectFromSupabase(projectId: string): void {
-  runSupabaseSync((client) => client.from("projects").delete().eq("id", projectId));
-}
-
-export function syncBuildingToSupabase(building: Building): void {
-  runSupabaseSync((client) => client.from("buildings").upsert(building, { onConflict: "id" }));
-}
-
-export function deleteBuildingFromSupabase(buildingId: string): void {
-  runSupabaseSync((client) => client.from("buildings").delete().eq("id", buildingId));
-}
-
-export function syncBuildingTypeToSupabase(type: BuildingType): void {
-  runSupabaseSync((client) => client.from("building_types").upsert(type, { onConflict: "id" }));
-}
-
-export function deleteBuildingTypeFromSupabase(typeId: string): void {
-  runSupabaseSync((client) => client.from("building_types").delete().eq("id", typeId));
-}
-
-export function syncUnitsToSupabase(units: Unit[]): void {
-  if (!units.length) return;
-  runSupabaseSync((client) => client.from("units").upsert(units, { onConflict: "id" }));
-}
-
-export function deleteUnitFromSupabase(unitId: string): void {
-  runSupabaseSync((client) => client.from("units").delete().eq("id", unitId));
-}
-
-export function syncReplaceBrochurePagesToSupabase(projectId: string, pages: BrochurePage[]): void {
-  runSupabaseSync(async (client) => {
-    await client.from("brochure_pages").delete().eq("project_id", projectId);
-    if (pages.length) {
-      await client.from("brochure_pages").insert(pages);
-    }
-  });
-}
-
-export function syncBrochurePagesToSupabase(pages: BrochurePage[]): void {
-  if (!pages.length) return;
-  runSupabaseSync((client) => client.from("brochure_pages").upsert(pages, { onConflict: "id" }));
-}
-
-export function deleteBrochurePageFromSupabase(pageId: string): void {
-  runSupabaseSync((client) => client.from("brochure_pages").delete().eq("id", pageId));
-}
-
-export function syncProjectDocumentToSupabase(doc: ProjectDocument): void {
-  runSupabaseSync((client) => client.from("project_documents").upsert(doc, { onConflict: "id" }));
-}
-
-export function deleteProjectDocumentFromSupabase(docId: string): void {
-  runSupabaseSync((client) => client.from("project_documents").delete().eq("id", docId));
-}
-
-export function syncPaymentPlanToSupabase(plan: PlanRecord): void {
-  runSupabaseSync((client) => client.from("payment_plans").upsert(plan, { onConflict: "id" }));
-}
-
-export function deletePaymentPlanFromSupabase(planId: string): void {
-  runSupabaseSync((client) => client.from("payment_plans").delete().eq("id", planId));
-}
-
-export function syncOfferToSupabase(offer: OfferRecord): void {
-  runSupabaseSync((client) => client.from("offers").upsert(offer, { onConflict: "id" }));
-}
-
-export function deleteOfferFromSupabase(offerId: string): void {
-  runSupabaseSync((client) => client.from("offers").delete().eq("id", offerId));
-}
-
-export function syncInviteToSupabase(invite: ProjectInvite): void {
-  runSupabaseSync((client) => client.from("project_invites").upsert(invite, { onConflict: "id" }));
-}
-
-export function deleteInviteFromSupabase(inviteId: string): void {
-  runSupabaseSync((client) => client.from("project_invites").delete().eq("id", inviteId));
-}
-
-// The audit trail is written on the server, by the route that performs the
-// action, with the caller as its actor. The browser must never insert an audit
-// row: the table refuses the authenticated role (the tenancy migration revoked
-// INSERT), so the only thing a client insert could do is fail silently.
+/**
+ * The client does not write to the database.
+ *
+ * Every mutation goes through /api/*, which derives the company from the caller's
+ * membership and reads back what it wrote. The direct upsert/delete helpers that
+ * used to live here are gone: each one was a doomed round trip whose error read
+ * like a fact about the user's permissions ("Not a member of this company",
+ * "new row violates row-level security policy"), and the fallback then did the
+ * work anyway. If a browser could not write, it could not report a write it never
+ * made either.
+ *
+ * Reads stay: hydration is a legitimate client read, paged and all-or-nothing.
+ */

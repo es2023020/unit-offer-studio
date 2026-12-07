@@ -17,23 +17,7 @@ import {
   uploadSupabaseStorageAsset,
 } from "@/lib/supabase";
 import {
-  deleteBrochurePageFromSupabase,
-  deleteBuildingFromSupabase,
-  deleteBuildingTypeFromSupabase,
-  deleteOfferFromSupabase,
-  deletePaymentPlanFromSupabase,
-  deleteProjectDocumentFromSupabase,
-  deleteProjectFromSupabase,
-  deleteUnitFromSupabase,
   fetchWorkspaceFromSupabase,
-  syncBrochurePagesToSupabase,
-  syncBuildingToSupabase,
-  syncBuildingTypeToSupabase,
-  syncOfferToSupabase,
-  syncPaymentPlanToSupabase,
-  syncProjectDocumentToSupabase,
-  syncReplaceBrochurePagesToSupabase,
-  syncUnitsToSupabase,
 } from "@/lib/supabase-sync";
 import {
   getServerWorkspacePayload,
@@ -2032,7 +2016,6 @@ export function deleteProject(id: string): void {
   data.paymentPlans = data.paymentPlans.filter((p) => p.project_id !== id);
   data.offers = data.offers.filter((o) => o.project_id !== id);
   writeData(data);
-  deleteProjectFromSupabase(id);
   pruneUnreferencedAssets(data, [
     ...collectProjectRecordAssets(targetProject as unknown as Record<string, unknown>),
     ...removedPages.map((p) => p.image_path),
@@ -2071,7 +2054,6 @@ export function createBuilding(projectId: string, code: string): Building {
   };
   data.buildings.push(building);
   writeData(data);
-  syncBuildingToSupabase(building);
   return building;
 }
 
@@ -2090,7 +2072,6 @@ export function updateBuilding(
   };
   data.buildings[index] = updated;
   writeData(data);
-  syncBuildingToSupabase(updated);
   return updated;
 }
 
@@ -2101,7 +2082,6 @@ export function deleteBuilding(id: string): void {
   }
   data.buildings = data.buildings.filter((b) => b.id !== id);
   writeData(data);
-  deleteBuildingFromSupabase(id);
 }
 
 export function listBuildingTypes(): BuildingType[] {
@@ -2135,7 +2115,6 @@ export function createBuildingType(input: {
   };
   data.buildingTypes.push(type);
   writeData(data);
-  syncBuildingTypeToSupabase(type);
   return type;
 }
 
@@ -2154,7 +2133,6 @@ export function updateBuildingType(
   };
   data.buildingTypes[index] = updated;
   writeData(data);
-  syncBuildingTypeToSupabase(updated);
   pruneUnreferencedAssets(data, [current.floor_plan_path]);
   return updated;
 }
@@ -2170,7 +2148,6 @@ export function deleteBuildingType(id: string): void {
   );
   data.buildingTypes = data.buildingTypes.filter((t) => t.id !== id);
   writeData(data);
-  deleteBuildingTypeFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.floor_plan_path]);
 }
 
@@ -2320,7 +2297,6 @@ export function createProjectDocument(
   };
   data.projectDocuments = [doc, ...docs];
   writeData(data);
-  syncProjectDocumentToSupabase(doc);
   return doc;
 }
 
@@ -2330,7 +2306,6 @@ export function deleteProjectDocument(id: string): void {
   const target = docs.find((d) => d.id === id);
   data.projectDocuments = docs.filter((d) => d.id !== id);
   writeData(data);
-  deleteProjectDocumentFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.file_path]);
 }
 
@@ -2367,7 +2342,6 @@ export function deleteBrochurePage(id: string): void {
     }
   }
   writeData(data);
-  deleteBrochurePageFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.image_path]);
 }
 
@@ -2418,7 +2392,6 @@ export function createUnits(items: Array<Omit<Unit, "id" | "created_at" | "updat
   }
   data.units.push(...created);
   writeData(data);
-  syncUnitsToSupabase(created);
   return created;
 }
 
@@ -2446,7 +2419,6 @@ export function updateUnit(
   };
   data.units[index] = updated;
   writeData(data);
-  syncUnitsToSupabase([updated]);
   pruneUnreferencedAssets(data, [current.floor_plan_path]);
   return updated;
 }
@@ -2456,7 +2428,6 @@ export function deleteUnit(id: string): void {
   const target = data.units.find((u) => u.id === id);
   data.units = data.units.filter((u) => u.id !== id);
   writeData(data);
-  deleteUnitFromSupabase(id);
   pruneUnreferencedAssets(data, [target?.floor_plan_path]);
 }
 
@@ -2494,7 +2465,6 @@ export function bulkUpdateUnits(
     return nextUnit;
   });
   writeData(data);
-  syncUnitsToSupabase(changedUnits);
   return updatedCount;
 }
 
@@ -2516,7 +2486,6 @@ export function createPaymentPlan(
   const data = readData();
   data.paymentPlans.unshift(plan);
   writeData(data);
-  syncPaymentPlanToSupabase(plan);
   return plan;
 }
 
@@ -2534,7 +2503,6 @@ export function updatePaymentPlan(
   };
   data.paymentPlans[index] = updated;
   writeData(data);
-  syncPaymentPlanToSupabase(updated);
   return updated;
 }
 
@@ -2552,7 +2520,6 @@ export function duplicatePaymentPlan(id: string): PlanRecord {
   };
   data.paymentPlans.unshift(copy);
   writeData(data);
-  syncPaymentPlanToSupabase(copy);
   return copy;
 }
 
@@ -2560,7 +2527,6 @@ export function deletePaymentPlan(id: string): void {
   const data = readData();
   data.paymentPlans = data.paymentPlans.filter((p) => p.id !== id);
   writeData(data);
-  deletePaymentPlanFromSupabase(id);
 }
 
 // --- Audit Log ---
@@ -2665,7 +2631,6 @@ export function updateOfferStatus(id: string, status: OfferStatus): OfferRecord 
     summary: `Marked offer ${updated.offer_number ?? updated.id.slice(0, 8)} as ${status}`,
   });
   writeData(data);
-  syncOfferToSupabase(updated);
   return updated;
 }
 
@@ -2693,7 +2658,6 @@ export function reviewOfferApproval(
     summary: `${decision === "approved" ? "Approved" : "Rejected"} offer ${updated.offer_number ?? updated.id.slice(0, 8)} for ${updated.client_name}`,
   });
   writeData(data);
-  syncOfferToSupabase(updated);
   return updated;
 }
 
@@ -2702,7 +2666,6 @@ export function deleteOffer(id: string): void {
   const target = data.offers.find((o) => o.id === id);
   data.offers = data.offers.filter((o) => o.id !== id);
   writeData(data);
-  deleteOfferFromSupabase(id);
   if (target) {
     pruneUnreferencedAssets(data, [
       typeof target.snapshot.project["master_plan_path"] === "string"
