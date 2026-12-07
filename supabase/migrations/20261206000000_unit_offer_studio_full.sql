@@ -8,9 +8,22 @@
 --   6. Private Storage Bucket ('unit-offer-assets') with full SELECT/INSERT/UPDATE/DELETE policies
 
 -- Re-runnable: applying this file twice is safe and changes nothing the second
--- time. Every object it creates is guarded (type, tables, functions, policies,
--- trigger) and the bucket insert is already ON CONFLICT DO NOTHING. What it
--- creates is unchanged: same columns, same policy expressions, same objects.
+-- time. Every object it creates is guarded (type, tables, functions, trigger)
+-- and the bucket insert is already ON CONFLICT DO NOTHING.
+--
+-- THIS FILE CREATES NO POLICIES. It turns row level security on for every table
+-- and stops there, which means deny-all: with RLS enabled and no policy, no
+-- client can read or write anything. That is deliberate. Every policy this file
+-- used to create was role-only ("any admin or agent"), and row level security is
+-- permissive across policies, so re-applying this file after the tenancy
+-- migration used to add those old policies back alongside the company ones and
+-- silently reopen every customer's data to every other customer. The policies
+-- now live only in 20261207120000_companies_tenancy.sql, which keys every one of
+-- them on company membership.
+--
+-- Order matters for a fresh database: run this file, then the tenancy file.
+-- Between the two the database is closed to clients, which is the safe direction
+-- to be wrong in.
 
 DO $$
 BEGIN
@@ -46,18 +59,6 @@ $$;
 REVOKE ALL ON FUNCTION public.has_role(uuid, public.app_role) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.has_role(uuid, public.app_role) TO authenticated;
 
-DROP POLICY IF EXISTS "Team can view member roles" ON public.user_roles;
-CREATE POLICY "Team can view member roles" ON public.user_roles
-  FOR SELECT TO authenticated
-  USING (
-    (SELECT auth.uid()) = user_id
-    OR public.has_role((SELECT auth.uid()), 'admin')
-  );
-DROP POLICY IF EXISTS "Admins can manage member roles" ON public.user_roles;
-CREATE POLICY "Admins can manage member roles" ON public.user_roles
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.project_invites (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -71,11 +72,6 @@ CREATE TABLE IF NOT EXISTS public.project_invites (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.project_invites TO authenticated;
 GRANT ALL ON public.project_invites TO service_role;
 ALTER TABLE public.project_invites ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Admins manage team invitations" ON public.project_invites;
-CREATE POLICY "Admins manage team invitations" ON public.project_invites
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.projects (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -104,15 +100,6 @@ CREATE TABLE IF NOT EXISTS public.projects (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.projects TO authenticated;
 GRANT ALL ON public.projects TO service_role;
 ALTER TABLE public.projects ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view projects" ON public.projects;
-CREATE POLICY "Team can view projects" ON public.projects
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Admins manage projects" ON public.projects;
-CREATE POLICY "Admins manage projects" ON public.projects
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.brochure_pages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -129,15 +116,6 @@ CREATE TABLE IF NOT EXISTS public.brochure_pages (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.brochure_pages TO authenticated;
 GRANT ALL ON public.brochure_pages TO service_role;
 ALTER TABLE public.brochure_pages ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view brochure pages" ON public.brochure_pages;
-CREATE POLICY "Team can view brochure pages" ON public.brochure_pages
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Admins manage brochure pages" ON public.brochure_pages;
-CREATE POLICY "Admins manage brochure pages" ON public.brochure_pages
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.building_types (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -156,15 +134,6 @@ CREATE TABLE IF NOT EXISTS public.building_types (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.building_types TO authenticated;
 GRANT ALL ON public.building_types TO service_role;
 ALTER TABLE public.building_types ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view building types" ON public.building_types;
-CREATE POLICY "Team can view building types" ON public.building_types
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Admins manage building types" ON public.building_types;
-CREATE POLICY "Admins manage building types" ON public.building_types
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.buildings (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -180,15 +149,6 @@ CREATE TABLE IF NOT EXISTS public.buildings (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.buildings TO authenticated;
 GRANT ALL ON public.buildings TO service_role;
 ALTER TABLE public.buildings ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view buildings" ON public.buildings;
-CREATE POLICY "Team can view buildings" ON public.buildings
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Admins manage buildings" ON public.buildings;
-CREATE POLICY "Admins manage buildings" ON public.buildings
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.units (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -223,15 +183,6 @@ CREATE TABLE IF NOT EXISTS public.units (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.units TO authenticated;
 GRANT ALL ON public.units TO service_role;
 ALTER TABLE public.units ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view units" ON public.units;
-CREATE POLICY "Team can view units" ON public.units
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Admins manage units" ON public.units;
-CREATE POLICY "Admins manage units" ON public.units
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.project_documents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -246,15 +197,6 @@ CREATE TABLE IF NOT EXISTS public.project_documents (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.project_documents TO authenticated;
 GRANT ALL ON public.project_documents TO service_role;
 ALTER TABLE public.project_documents ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view project documents" ON public.project_documents;
-CREATE POLICY "Team can view project documents" ON public.project_documents
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Admins manage project documents" ON public.project_documents;
-CREATE POLICY "Admins manage project documents" ON public.project_documents
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.payment_plans (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -276,15 +218,6 @@ CREATE TABLE IF NOT EXISTS public.payment_plans (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.payment_plans TO authenticated;
 GRANT ALL ON public.payment_plans TO service_role;
 ALTER TABLE public.payment_plans ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view payment plans" ON public.payment_plans;
-CREATE POLICY "Team can view payment plans" ON public.payment_plans
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Admins manage payment plans" ON public.payment_plans;
-CREATE POLICY "Admins manage payment plans" ON public.payment_plans
-  FOR ALL TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.offers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -313,32 +246,6 @@ CREATE TABLE IF NOT EXISTS public.offers (
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.offers TO authenticated;
 GRANT ALL ON public.offers TO service_role;
 ALTER TABLE public.offers ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Team can view offers" ON public.offers;
-CREATE POLICY "Team can view offers" ON public.offers
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'));
-DROP POLICY IF EXISTS "Team can create offers" ON public.offers;
-CREATE POLICY "Team can create offers" ON public.offers
-  FOR INSERT TO authenticated
-  WITH CHECK (
-    created_by = (SELECT auth.uid())
-    AND (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'))
-  );
-DROP POLICY IF EXISTS "Team can update own offers or admins update any" ON public.offers;
-CREATE POLICY "Team can update own offers or admins update any" ON public.offers
-  FOR UPDATE TO authenticated
-  USING (
-    public.has_role((SELECT auth.uid()), 'admin')
-    OR (created_by = (SELECT auth.uid()) AND public.has_role((SELECT auth.uid()), 'agent'))
-  )
-  WITH CHECK (
-    public.has_role((SELECT auth.uid()), 'admin')
-    OR (created_by = (SELECT auth.uid()) AND public.has_role((SELECT auth.uid()), 'agent'))
-  );
-DROP POLICY IF EXISTS "Admins can remove offers" ON public.offers;
-CREATE POLICY "Admins can remove offers" ON public.offers
-  FOR DELETE TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'));
 
 CREATE TABLE IF NOT EXISTS public.audit_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -353,16 +260,6 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
 GRANT SELECT, INSERT ON public.audit_logs TO authenticated;
 GRANT ALL ON public.audit_logs TO service_role;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Admins can view audit logs" ON public.audit_logs;
-CREATE POLICY "Admins can view audit logs" ON public.audit_logs
-  FOR SELECT TO authenticated
-  USING (public.has_role((SELECT auth.uid()), 'admin'));
-DROP POLICY IF EXISTS "Team can insert audit logs" ON public.audit_logs;
-CREATE POLICY "Team can insert audit logs" ON public.audit_logs
-  FOR INSERT TO authenticated
-  WITH CHECK (
-    public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent')
-  );
 
 CREATE OR REPLACE FUNCTION public.assign_user_role()
 RETURNS trigger
@@ -416,23 +313,3 @@ INSERT INTO storage.buckets (id, name, public)
 VALUES ('unit-offer-assets', 'unit-offer-assets', false)
 ON CONFLICT (id) DO NOTHING;
 
-DROP POLICY IF EXISTS "Team can view private project assets" ON storage.objects;
-CREATE POLICY "Team can view private project assets" ON storage.objects
-  FOR SELECT TO authenticated
-  USING (
-    bucket_id = 'unit-offer-assets'
-    AND (public.has_role((SELECT auth.uid()), 'admin') OR public.has_role((SELECT auth.uid()), 'agent'))
-  );
-DROP POLICY IF EXISTS "Admins upload project assets" ON storage.objects;
-CREATE POLICY "Admins upload project assets" ON storage.objects
-  FOR INSERT TO authenticated
-  WITH CHECK (bucket_id = 'unit-offer-assets' AND public.has_role((SELECT auth.uid()), 'admin'));
-DROP POLICY IF EXISTS "Admins update project assets" ON storage.objects;
-CREATE POLICY "Admins update project assets" ON storage.objects
-  FOR UPDATE TO authenticated
-  USING (bucket_id = 'unit-offer-assets' AND public.has_role((SELECT auth.uid()), 'admin'))
-  WITH CHECK (bucket_id = 'unit-offer-assets' AND public.has_role((SELECT auth.uid()), 'admin'));
-DROP POLICY IF EXISTS "Admins remove project assets" ON storage.objects;
-CREATE POLICY "Admins remove project assets" ON storage.objects
-  FOR DELETE TO authenticated
-  USING (bucket_id = 'unit-offer-assets' AND public.has_role((SELECT auth.uid()), 'admin'));
