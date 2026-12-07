@@ -1,6 +1,7 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
 import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
 import { priceBreakdown } from "@/lib/price-breakdown";
+import { poolsWording, renderDisclaimer } from "@/lib/render-labels";
 import { slotHasSourcedContent } from "@/lib/proposal-sourced";
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { stripTemplateCopy } from "@/lib/dossier-sources";
@@ -351,6 +352,34 @@ function drawSpreadTitle(
   doc.line(14, 26, page.w - 14, 26);
 }
 
+// One disclaimer line per page, however many renders the page carries.
+const disclaimedPages = new WeakMap<jsPDF, Set<number>>();
+
+function drawRenderDisclaimerOnce(doc: jsPDF) {
+  const pageNumber = doc.getCurrentPageInfo().pageNumber;
+  let seen = disclaimedPages.get(doc);
+  if (!seen) {
+    seen = new Set<number>();
+    disclaimedPages.set(doc, seen);
+  }
+  if (seen.has(pageNumber)) return;
+  seen.add(pageNumber);
+  const height = doc.internal.pageSize.getHeight();
+  const width = doc.internal.pageSize.getWidth();
+  doc.setFont("helvetica", "italic");
+  doc.setFontSize(7);
+  doc.setTextColor(...MUTED);
+  doc.text(renderDisclaimer(), width - 14, height - 15, { align: "right" });
+}
+
+/** Text that fits the width, ending in an ellipsis rather than cut mid-word. */
+function ellipsize(doc: jsPDF, text: string, maxWidth: number): string {
+  if (doc.getTextWidth(text) <= maxWidth) return text;
+  let cut = text;
+  while (cut.length > 1 && doc.getTextWidth(`${cut}…`) > maxWidth) cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}…`;
+}
+
 function drawImageOrArchitecturalFrame(
   doc: jsPDF,
   img: LoadedImage | null | undefined,
@@ -376,6 +405,8 @@ function drawImageOrArchitecturalFrame(
       sized.w,
       sized.h,
     );
+    // The developer's own condition on their renders: illustrative, not to scale.
+    drawRenderDisclaimerOnce(doc);
   } else {
     doc.setFillColor(...tint);
     doc.setDrawColor(...BORDER);
@@ -1237,13 +1268,20 @@ function drawStudioStaticSpread(
     }
 
     case "pools_gym": {
-      drawSpreadTitle(
-        doc,
-        page,
-        "Pools & Fitness Studio",
-        "Year-round swimming pools, wellness & training facilities",
-        "11 · Clubhouse Wellness",
+      // The title and the label describe what is actually on this spread. A pool
+      // photograph and no fitness content makes it "Pools", not "Pools & Fitness".
+      const gymContent = Boolean(
+        (typeof dossier.pools_gym_text === "string" &&
+          /gym|fitness|training|weights|cardio/i.test(dossier.pools_gym_text)) ||
+          readStringArray(dossier.pools_gym_highlights).some((item) =>
+            /gym|fitness|training|weights|cardio/i.test(item),
+          ),
       );
+      const wording = poolsWording({
+        hasGymContent: gymContent,
+        hasPoolImage: Boolean(dossier.pools_gym_image_path),
+      });
+      drawSpreadTitle(doc, page, wording.title, wording.subtitle, "11 · Clubhouse Wellness");
       drawImageOrArchitecturalFrame(
         doc,
         slotImg(dossier.pools_gym_image_path),
@@ -1252,12 +1290,12 @@ function drawStudioStaticSpread(
         leftW,
         frameH,
         brandColor,
-        "Swimming Pools & Gym Render",
+        wording.label,
       );
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text("AQUATICS & FITNESS", rightX, frameY + 6);
+      doc.text(wording.heading, rightX, frameY + 6);
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9.4);
       doc.setTextColor(...INK);
@@ -1610,7 +1648,8 @@ function drawUnitMasterPlanPage(
   );
 
   const imageW = page.w / 2 - 22;
-  const imageH = page.h - 48;
+  // Room for the notice under the frame, so it never collides with the footer.
+  const imageH = page.h - 60;
   const imageX = 14;
   const imageY = 32;
 
@@ -1747,14 +1786,26 @@ function drawFloorPlanPage(
   let ty = 34;
 
   const rawUnit = snapshot.unit as unknown as Record<string, unknown>;
-  const terraceVal = rawUnit["terrace_area"] ?? snapshot.buildingType?.["terrace_area"];
+  // The snapshot's unit carries camelCase keys; the dossier-era reads used snake_case,
+  // so every field printed a dash while the data sat there. Read both.
+  const readAny = (source: unknown, ...keys: string[]): unknown => {
+    const record = (source ?? {}) as Record<string, unknown>;
+    for (const key of keys) if (record[key] !== undefined && record[key] !== null) return record[key];
+    return undefined;
+  };
+  const terraceVal =
+    readAny(rawUnit, "terraceArea", "terrace_area") ??
+    readAny(snapshot.buildingType, "terraceArea", "terrace_area");
   // The column holds whatever the sheet had: text, a boolean, or nothing. Printing
   // it raw put "true" in front of a client, and the old fallback invented a room
   // the data never claimed.
   const dressingVal = describeFeature(
-    rawUnit["dressing_room"] ?? snapshot.buildingType?.["dressing_room"],
+    readAny(rawUnit, "dressingRoom", "dressing_room") ??
+      readAny(snapshot.buildingType, "dressingRoom", "dressing_room"),
   );
-  const bathroomsVal = rawUnit["bathrooms"] ?? snapshot.buildingType?.["bathrooms"];
+  const bathroomsVal =
+    readAny(rawUnit, "bathrooms", "bathroomCount") ??
+    readAny(snapshot.buildingType, "bathrooms", "bathroomCount");
 
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
@@ -1781,11 +1832,9 @@ function drawFloorPlanPage(
   ty += 23;
 
   // Room dimensions table
-  const rawRooms =
-    (Array.isArray(rawUnit["room_dimensions"]) ? rawUnit["room_dimensions"] : null) ??
-    (Array.isArray(snapshot.buildingType?.["room_dimensions"])
-      ? snapshot.buildingType?.["room_dimensions"]
-      : null);
+  const unitRooms = readAny(rawUnit, "roomDimensions", "room_dimensions");
+  const typeRooms = readAny(snapshot.buildingType, "roomDimensions", "room_dimensions");
+  const rawRooms = (Array.isArray(unitRooms) ? unitRooms : null) ?? (Array.isArray(typeRooms) ? typeRooms : null);
   const rooms = (Array.isArray(rawRooms) ? rawRooms : []) as RoomDimension[];
   if (rooms.length > 0) {
     doc.setFont("helvetica", "bold");
@@ -2139,21 +2188,23 @@ function drawPaymentPlanSpread(
   let y = 32;
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
-  doc.rect(14, y, page.w - 28, 11, "FD");
+  doc.rect(14, y, page.w - 28, 15, "FD");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(10.5);
+  doc.setFontSize(10);
   doc.setTextColor(...INK);
-  doc.text(plan.name, 17, y + 7);
+  // The name gets its own line and its own width: a long plan name used to run into
+  // the summary printed on the same baseline.
+  doc.text(ellipsize(doc, plan.name, page.w - 34), 17, y + 6.4);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.2);
   doc.setTextColor(...MUTED);
   doc.text(
     `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}  ·  ${scheduleSummary(calculation.installments)}${frequencyNote(plan)}`,
-    page.w - 17,
-    y + 7,
-    { align: "right" },
+    17,
+    y + 11.6,
+    { maxWidth: page.w - 34 },
   );
-  y += 13;
+  y += 17;
 
   const tableW = page.w - 28;
   // A unit with no garage showed a column of dashes and a garage total of 0.00,
@@ -2198,6 +2249,7 @@ function drawPaymentPlanSpread(
   };
 
   y = drawTableHeader(y);
+  let printedRows = 0;
   for (const row of calculation.installments) {
     if (y > page.h - 26) {
       doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
@@ -2223,7 +2275,9 @@ function drawPaymentPlanSpread(
     doc.setFont("helvetica", row.deliveryMilestone ? "bold" : "normal");
     doc.setFontSize(8.2);
     doc.setTextColor(...INK);
-    doc.text(String(row.number), cols.num, y + 4.8);
+    // Numbered in print order: the handover row used to take number 2 and print
+    // further down, so the column read 1, 3, 4, 5.
+    doc.text(row.deliveryMilestone ? "H/O" : String(printedRows + 1), cols.num, y + 4.8);
     // Derived at render, not carried from the row: an offer saved before the label
     // fix still holds "Quarterly instalment 1-16 39/48" in its snapshot, and that
     // must not reach a client because the stored row was never rebuilt.
@@ -2246,6 +2300,7 @@ function drawPaymentPlanSpread(
     doc.setFont("helvetica", "bold");
     doc.text(formatCurrency(row.totalAmount, currency), cols.total, y + 4.8, { align: "right" });
     y += 7;
+    if (!row.deliveryMilestone) printedRows += 1;
   }
 
   const sumPrincipal = calculation.installments.reduce((s, r) => s + r.amount, 0);
