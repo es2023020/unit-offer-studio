@@ -1,6 +1,7 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
+import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
-import { scheduleSummary } from "@/lib/schedule-labels";
+import { scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
 import { jsPDF } from "jspdf";
 
@@ -1892,7 +1893,7 @@ function drawPaymentComparisonFallbackSpread(
         ["Unit Price", formatCurrency(firstPlan.calculation.planPrice, currency)],
         ["Garage", formatCurrency(firstPlan.calculation.garagePrice, currency)],
         ["Maintenance", formatCurrency(firstPlan.calculation.maintenanceAmount, currency)],
-        ["Installments", String(firstPlan.calculation.installments.length)],
+        ["Scheduled payments", scheduleCounts(firstPlan.calculation.installments)],
       ],
       leftX + 6,
       54,
@@ -1921,6 +1922,61 @@ function drawPaymentComparisonFallbackSpread(
     rightW - 12,
     2,
   );
+  drawExtraCostsBlock(doc, page, snapshot, currency, brandColor);
+}
+
+/**
+ * Costs the developer charges that sit outside the unit price.
+ *
+ * The 320,000 EGP club membership had no place on the page, so it either vanished
+ * from the document or looked as if the unit price covered it. This block carries
+ * those figures and states in the same breath that they are not part of the price
+ * or the schedule above.
+ */
+function drawExtraCostsBlock(
+  doc: jsPDF,
+  page: PageFormat,
+  snapshot: OfferSnapshotInput,
+  currency: string,
+  brandColor: RgbTuple,
+) {
+  const costs = normaliseExtraCosts(snapshot.extraCosts);
+  if (costs.length === 0) return;
+
+  const x = 14;
+  const width = page.w - 28;
+  const rowsTop = 108;
+  const rowHeight = 7;
+  const captionLines = doc.splitTextToSize(extraCostsCaption(), width - 12) as string[];
+  const height = 10 + costs.length * rowHeight + captionLines.length * 4 + 4;
+
+  doc.setFillColor(...SURFACE);
+  doc.setDrawColor(...BORDER);
+  doc.roundedRect(x, rowsTop, width, height, 2, 2, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...brandColor);
+  doc.text("CHARGED SEPARATELY BY THE DEVELOPER", x + 6, rowsTop + 8);
+
+  let y = rowsTop + 16;
+  doc.setFontSize(8.5);
+  for (const cost of costs) {
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(...INK);
+    doc.text(cost.label, x + 6, y);
+    doc.setFont("helvetica", "normal");
+    doc.text(formatCurrency(cost.amount, currency), x + width - 6, y, { align: "right" });
+    if (cost.note) {
+      doc.setTextColor(...MUTED);
+      doc.text(cost.note, x + 6, y + 3.6);
+    }
+    y += rowHeight;
+  }
+
+  doc.setFont("helvetica", "italic");
+  doc.setFontSize(7.5);
+  doc.setTextColor(...MUTED);
+  doc.text(captionLines, x + 6, y + 1);
 }
 
 function drawPaymentPlanSpread(

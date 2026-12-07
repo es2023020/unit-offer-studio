@@ -22,6 +22,8 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { ExtraCostsEditor } from "@/components/extra-costs-editor";
+import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -151,6 +153,7 @@ function OffersPage() {
   const [agentName, setAgentName] = useState("");
   const [agentContact, setAgentContact] = useState("");
   const [offerNote, setOfferNote] = useState("");
+  const [extraCosts, setExtraCosts] = useState<ExtraCost[]>([]);
   const [offerDate, setOfferDate] = useState(todayIsoDate());
   const [validUntil, setValidUntil] = useState(
     addDaysIso(todayIsoDate(), settings.defaultOfferValidityDays),
@@ -454,6 +457,7 @@ function OffersPage() {
           (page) => page.project_id === project.id && page.include_in_offer,
         ),
         plans: schedules,
+        extraCosts: normaliseExtraCosts(extraCosts),
       });
 
       const draft = buildOffer({
@@ -1197,6 +1201,12 @@ function OffersPage() {
               </div>
             </div>
 
+            <ExtraCostsEditor
+              currency={project ? readText(project as unknown as Record<string, unknown>, "currency") || "EGP" : "EGP"}
+              onChange={setExtraCosts}
+              value={extraCosts}
+            />
+
             {project && setupIssues.length ? (
               <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">
                 <p className="text-sm font-medium text-amber-900">
@@ -1319,6 +1329,18 @@ function OffersPage() {
                           {formatCurrency(offer.snapshot.unit.listPrice, currency)} ·{" "}
                           {formatDate(offer.created_at)}
                         </p>
+                        {normaliseExtraCosts(offer.snapshot.extraCosts).length ? (
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            Charged separately:{" "}
+                            {normaliseExtraCosts(offer.snapshot.extraCosts)
+                              .map(
+                                (cost) =>
+                                  `${cost.label} ${formatCurrency(cost.amount, currency)}`,
+                              )
+                              .join(" · ")}{" "}
+                            (not part of the unit price)
+                          </p>
+                        ) : null}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <Button

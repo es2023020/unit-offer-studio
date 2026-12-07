@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanRowLabel, installmentLabel, scheduleSummary } from "@/lib/schedule-labels";
+import { cleanRowLabel, installmentLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 
 describe("payment row labels", () => {
   it("drops the range left over from a split that no longer exists", () => {
@@ -43,5 +43,29 @@ describe("the plan's size", () => {
 
   it("says nothing rather than zero when there is no schedule", () => {
     expect(scheduleSummary([])).toBe("No payments scheduled");
+  });
+});
+
+describe("a plan's size, stated the way a client reads it", () => {
+  it("separates the down payment and the handover from the instalments", () => {
+    const rows = [
+      { label: "Down payment (1.5% on signing)" },
+      { label: "Handover milestone - no payment due", deliveryMilestone: true },
+      ...Array.from({ length: 48 }, () => ({ label: "Quarterly instalment" })),
+    ];
+    expect(scheduleSummary(rows)).toBe(
+      "50 scheduled payments  ·  1 down payment  ·  48 instalments  ·  1 handover payment",
+    );
+  });
+});
+
+describe("the short count for a cell", () => {
+  it("fits on one line and still separates the kinds of payment", () => {
+    const rows = [
+      { label: "Down payment (1.5% on signing)" },
+      { label: "Handover milestone - no payment due", deliveryMilestone: true },
+      ...Array.from({ length: 48 }, () => ({ label: "Quarterly instalment" })),
+    ];
+    expect(scheduleCounts(rows)).toBe("50 payments · 1 down · 48 instalments · 1 handover");
   });
 });

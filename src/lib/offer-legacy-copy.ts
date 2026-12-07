@@ -32,6 +32,20 @@ const INVENTED_STRINGS = [
   "gate 4 — dedicated hospitality & retail service entry (south avenue)",
 ];
 
+/**
+ * Brand names, domains and numbers that only the old template produced. These are
+ * matched anywhere in a string: a saved dossier held the brand inside a title
+ * ("Vespera Grand Hotel & Residences Serviced Residences") and inside a sentence,
+ * so exact matching let both through and page 22 kept printing an invented hotel.
+ * Place names and whole sentences stay exact, because a real project may write
+ * "Cairo International Airport" and that is the admin's own words.
+ */
+const INVENTED_SUBSTRINGS = [
+  "vespera grand hotel & residences",
+  "northline-developments.example",
+  "developer.example",
+];
+
 const INVENTED_HOTLINES = new Set(["19840"]);
 const INVENTED_HEADLINES = [/^elevated waterfront living in /i, /^crafted living at /i];
 
@@ -48,6 +62,7 @@ export function isInventedText(value: unknown): boolean {
   if (!text) return false;
   const lower = text.toLowerCase();
   if (INVENTED_STRINGS.includes(lower)) return true;
+  if (INVENTED_SUBSTRINGS.some((needle) => lower.includes(needle))) return true;
   if (INVENTED_HOTLINES.has(lower)) return true;
   return INVENTED_HEADLINES.some((pattern) => pattern.test(text));
 }

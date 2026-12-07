@@ -1,3 +1,4 @@
+import type { ExtraCost } from "@/lib/offer-extra-costs";
 import { monthsBetween, type PaymentFrequency } from "@/lib/payment-frequency";
 import { installmentLabel } from "@/lib/schedule-labels";
 
@@ -78,6 +79,8 @@ export type OfferSnapshotInput = {
   buildingType: Record<string, unknown> | null;
   includedBrochurePages: Array<Record<string, unknown>>;
   plans: Array<{ plan: PaymentPlan; calculation: PaymentCalculation }>;
+  /** Costs the developer charges outside the unit price: club, parking, deposit. */
+  extraCosts?: ExtraCost[];
   fullProposal?: boolean;
   /** Setup gaps the offer was created without. Shown with the offer, never on the client PDF. */
   setupWarnings?: string[];

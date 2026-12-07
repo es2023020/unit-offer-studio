@@ -2,6 +2,23 @@ import { describe, expect, it } from "vitest";
 
 import { isInventedText, stripInventedCopy } from "@/lib/offer-legacy-copy";
 
+describe("invented copy hidden inside a longer string", () => {
+  it("blanks a title and a sentence that carry the invented hotel brand", () => {
+    const saved = stripInventedCopy({
+      branded_apartments_title: "Vespera Grand Hotel & Residences Serviced Residences",
+      branded_apartments_text:
+        "Vespera Grand Hotel & Residences, the branded apartments combine private residential ownership with five-star hospitality management.",
+    });
+    expect(saved.branded_apartments_title).toBe("");
+    expect(saved.branded_apartments_text).toBe("");
+  });
+
+  it("keeps a real airport the admin typed themselves", () => {
+    const saved = stripInventedCopy({ location_text: "12 minutes from Cairo International Airport." });
+    expect(saved.location_text).toBe("12 minutes from Cairo International Airport.");
+  });
+});
+
 describe("the copy the old template invented", () => {
   it("recognises the strings that shipped to a real client", () => {
     expect(isInventedText("Vespera Grand Hotel & Residences")).toBe(true);

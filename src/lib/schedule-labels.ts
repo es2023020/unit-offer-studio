@@ -36,13 +36,41 @@ export function installmentLabel(rowLabel: string, index: number, count: number)
  * The plan's size, stated honestly: how many payments in total, and how many of
  * them are instalments after the down payment and before handover.
  */
-export function scheduleSummary(rows: Array<{ deliveryMilestone?: boolean }>): string {
+export function scheduleSummary(
+  rows: Array<{ deliveryMilestone?: boolean; label?: string }>,
+): string {
   const total = rows.length;
   if (!total) return "No payments scheduled";
   const handover = rows.filter((row) => row.deliveryMilestone).length;
-  const instalments = total - handover;
-  const parts = [`${total} scheduled ${total === 1 ? "payment" : "payments"}`];
-  parts.push(`${instalments} ${instalments === 1 ? "instalment" : "instalments"}`);
-  if (handover) parts.push(`${handover} handover ${handover === 1 ? "payment" : "payments"}`);
+  const downPayment = rows.filter(
+    (row) => !row.deliveryMilestone && /down\s*payment/i.test(row.label ?? ""),
+  ).length;
+  const instalments = total - handover - downPayment;
+  const plural = (count: number, one: string, many: string) =>
+    `${count} ${count === 1 ? one : many}`;
+  const parts = [plural(total, "scheduled payment", "scheduled payments")];
+  if (downPayment) parts.push(plural(downPayment, "down payment", "down payments"));
+  if (instalments) parts.push(plural(instalments, "instalment", "instalments"));
+  if (handover) parts.push(plural(handover, "handover payment", "handover payments"));
   return parts.join("  ·  ");
+}
+
+/**
+ * The same count, short enough for a two-column cell. "50 scheduled payments ·
+ * 1 down payment · 48 instalments · 1 handover payment" wraps to four lines and
+ * runs past the box on the summary page, so the cell uses this.
+ */
+export function scheduleCounts(rows: Array<{ deliveryMilestone?: boolean; label?: string }>): string {
+  const total = rows.length;
+  if (!total) return "None";
+  const handover = rows.filter((row) => row.deliveryMilestone).length;
+  const downPayment = rows.filter(
+    (row) => !row.deliveryMilestone && /down\s*payment/i.test(row.label ?? ""),
+  ).length;
+  const instalments = total - handover - downPayment;
+  const parts = [`${total} payments`];
+  if (downPayment) parts.push(`${downPayment} down`);
+  if (instalments) parts.push(`${instalments} instalments`);
+  if (handover) parts.push(`${handover} handover`);
+  return parts.join(" · ");
 }
