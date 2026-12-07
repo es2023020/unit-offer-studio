@@ -44,6 +44,55 @@ export function getSupabaseClient(): SupabaseClient | null {
   return cachedClient;
 }
 
+type WorkspaceIdentity = {
+  role: "admin" | "agent";
+  name: string;
+  email: string;
+  companyId: string | null;
+};
+
+/**
+ * Who this account is inside the workspace. After the tenancy migration the
+ * answer lives in public.memberships, which carries the company. public.user_roles
+ * is only read as a fallback, for a database that has not been migrated yet.
+ */
+async function loadWorkspaceIdentity(
+  client: SupabaseClient,
+  userId: string,
+  fallbackEmail: string,
+  fallbackName: string,
+): Promise<WorkspaceIdentity | null> {
+  const membership = await client
+    .from("memberships")
+    .select("role, name, email, company_id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!membership.error && membership.data) {
+    return {
+      role: membership.data.role === "admin" ? "admin" : "agent",
+      name: String(membership.data.name ?? "") || fallbackName,
+      email: String(membership.data.email ?? "") || fallbackEmail,
+      companyId: membership.data.company_id ? String(membership.data.company_id) : null,
+    };
+  }
+
+  const legacy = await client
+    .from("user_roles")
+    .select("role, name, email")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (!legacy.error && legacy.data) {
+    return {
+      role: legacy.data.role === "admin" ? "admin" : "agent",
+      name: String(legacy.data.name ?? "") || fallbackName,
+      email: String(legacy.data.email ?? "") || fallbackEmail,
+      companyId: null,
+    };
+  }
+
+  return null;
+}
+
 export async function signInWithSupabaseAuth(
   email: string,
   password: string,
@@ -59,19 +108,20 @@ export async function signInWithSupabaseAuth(
   if (error || !data.user) {
     throw new Error(error?.message ?? "Invalid email or password.");
   }
-  const { data: roleRow, error: roleError } = await client
-    .from("user_roles")
-    .select("role, name, email")
-    .eq("user_id", data.user.id)
-    .maybeSingle();
-  if (roleError || !roleRow) {
-    throw new Error(roleError?.message ?? "No workspace role assigned to this account.");
+  const identity = await loadWorkspaceIdentity(
+    client,
+    data.user.id,
+    data.user.email || email,
+    data.user.email?.split("@")[0] ?? "Team Member",
+  );
+  if (!identity) {
+    throw new Error("No workspace membership for this account.");
   }
   return {
     id: data.user.id,
-    email: (roleRow.email as string) || data.user.email || email,
-    name: (roleRow.name as string) || (data.user.email?.split("@")[0] ?? "Team Member"),
-    role: roleRow.role === "admin" ? "admin" : "agent",
+    email: identity.email,
+    name: identity.name,
+    role: identity.role,
   };
 }
 
@@ -95,16 +145,17 @@ export async function signUpWithSupabaseAuth(
   if (error || !data.user) {
     throw new Error(error?.message ?? "Could not create Supabase account.");
   }
-  const { data: roleRow } = await client
-    .from("user_roles")
-    .select("role, name, email")
-    .eq("user_id", data.user.id)
-    .maybeSingle();
+  const identity = await loadWorkspaceIdentity(
+    client,
+    data.user.id,
+    data.user.email || email,
+    name?.trim() || (email.split("@")[0] ?? "Team Member"),
+  );
   return {
     id: data.user.id,
-    email: (roleRow?.email as string) || data.user.email || email,
-    name: (roleRow?.name as string) || name?.trim() || (email.split("@")[0] ?? "Team Member"),
-    role: roleRow?.role === "admin" ? "admin" : "agent",
+    email: identity?.email ?? data.user.email ?? email,
+    name: identity?.name ?? name?.trim() ?? (email.split("@")[0] ?? "Team Member"),
+    role: identity?.role ?? "agent",
   };
 }
 
