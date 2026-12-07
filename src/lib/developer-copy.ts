@@ -1,0 +1,110 @@
+/**
+ * The developer's own words, for spreads the operator has not written yet.
+ *
+ * A spread with nothing sourced drops out of the client copy. Where the developer's
+ * brochure says the thing the spread is about, their paragraph belongs on the page
+ * instead - verbatim, with the brochure page printed beside it. Nothing here is
+ * paraphrased, trimmed into a claim, or assembled from a neighbouring spread.
+ */
+import type { StaticSlotKey } from "@/lib/proposal-sequence";
+
+export type DeveloperParagraph = {
+  /** The developer's sentence, exactly as printed. */
+  text: string;
+  /** The brochure page it came from, printed with it. */
+  source: string;
+};
+
+const BADYA = "Badya brochure";
+
+export const DEVELOPER_PARAGRAPHS = {
+  businessPark: {
+    text:
+      "Badya’s Business Park is designed to run businesses without running the environment to the ground. Its innovative, cutting-edge, future-forward design caters to all businesses, whether start-ups or companies with the Fortune 500 accolade.",
+    source: `${BADYA}, p21 - The Business Aspect`,
+  },
+  core: {
+    text:
+      "The Core is where to be and be seen in the heart of downtown Badya. Enjoy the hustle and bustle or entertaining vibes. There are shopping malls, office spaces, cinemas, theaters, mixed-use units, events grounds, a cultural hub, a spa, hotels, boutique shops and restaurants to satisfy just about every craving you could possibly have.",
+    source: `${BADYA}, p16 - The Core`,
+  },
+  sportsClub: {
+    text:
+      "Palm Hills Sports Club in Badya, founded in 2006, is now the largest of its kind in West Cairo. Built on 100 acres in the heart of Badya is your health and wellbeing. So, whether you are a seasoned athlete or a weekend warrior aiming to shed some stones, we have the facilities and the professional trainers to put you on the right path. Another new world to delve into comes from the world-renowned 'Rob Ehrens' who will bring his expertise to run and manage the horse-riding facilities and provide impeccable care to the horses housed there.",
+    source: `${BADYA}, p18 - The West’s Biggest Club`,
+  },
+  medical: {
+    text:
+      "Badya provides a 24-hours, always on-call, fully-functional medical clinic with experienced Doctors and Nurses to tend to your every need. Armed with the latest equipment and analysis in the field of medicine, you can rest assured, you are in the safest hands.",
+    source: `${BADYA}, p19 - The Medical Center`,
+  },
+  parks: {
+    text:
+      "There are 3 distinctly different parks around Badya, Linear, Sports, and Community parks. The community parks will include a vast space of greenery, creating a place for the neighbors to meet to create one community, and will include your daily needs from a small mart, laundry pick-up to ATMs. Each apartment and villa cluster will be home to its own a community park. The Linear Parks promote less motorized transport and will be the highlighting center, of each residential block, interlocked with scenic bike lanes and footpaths to the many others throughout the vast, natural splendor, of Badya. The Sport Parks will feature in every district and offer a gym, swimming pool, multi-purpose courts and a clubhouse for residents to enjoy. After all, at the heart of Badya is your health and wellbeing. For a healthy community cannot thrive without its healthy folk. There is something for everyone form a professional to an amateur.",
+    source: `${BADYA}, p23 - The Parks`,
+  },
+  moonHeightsAmenities: {
+    text:
+      "Moon Heights is adorned with a variety of amenities, ensuring an enriched lifestyle for its residents including; Clubhouse, Outdoor Gym, Padel Court, Community Park, Day Care, Kids Playground.",
+    source: `${BADYA}, p28 - Moon Heights’s Amenities`,
+  },
+} as const satisfies Record<string, DeveloperParagraph>;
+
+/**
+ * Which brochure paragraphs back each spread, and which dossier field they fill when
+ * the operator has not written that field. Order is print order.
+ */
+const SLOT_COPY: Partial<Record<StaticSlotKey, { field: string; paragraph: DeveloperParagraph }[]>> = {
+  facilities: [
+    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
+    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.moonHeightsAmenities },
+  ],
+  business_dining: [
+    { field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark },
+    { field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.core },
+  ],
+  entertainment: [{ field: "entertainment_area_text", paragraph: DEVELOPER_PARAGRAPHS.core }],
+  location: [
+    { field: "location_text", paragraph: DEVELOPER_PARAGRAPHS.parks },
+    { field: "location_text", paragraph: DEVELOPER_PARAGRAPHS.medical },
+  ],
+};
+
+/** True when the brochure itself backs this spread. */
+export function slotHasDeveloperCopy(key: StaticSlotKey): boolean {
+  return Boolean(SLOT_COPY[key]?.length);
+}
+
+export type DeveloperCopyResult = {
+  dossier: Record<string, unknown>;
+  /** Sources printed under the page, one per paragraph actually used. */
+  sources: string[];
+};
+
+/**
+ * Fills the spread's own field from the brochure only when that field is empty, so
+ * the operator's words always win. Paragraphs that share a field are joined by a
+ * blank line, which the page draws as separate paragraphs.
+ */
+export function applyDeveloperCopy(
+  dossier: Record<string, unknown>,
+  key: StaticSlotKey,
+): DeveloperCopyResult {
+  const plan = SLOT_COPY[key];
+  if (!plan?.length) return { dossier, sources: [] };
+  const next = { ...dossier };
+  const sources: string[] = [];
+  const byField = new Map<string, DeveloperParagraph[]>();
+  for (const entry of plan) {
+    const existing = typeof next[entry.field] === "string" ? String(next[entry.field]).trim() : "";
+    if (existing.length > 0) continue;
+    const list = byField.get(entry.field) ?? [];
+    list.push(entry.paragraph);
+    byField.set(entry.field, list);
+  }
+  for (const [field, paragraphs] of byField) {
+    next[field] = paragraphs.map((p) => p.text).join("\n\n");
+    sources.push(...paragraphs.map((p) => p.source));
+  }
+  return { dossier: next, sources };
+}

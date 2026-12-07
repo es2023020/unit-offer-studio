@@ -5,6 +5,7 @@ import { poolsWording, renderDisclaimer } from "@/lib/render-labels";
 import { slotHasSourcedContent } from "@/lib/proposal-sourced";
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { stripTemplateCopy } from "@/lib/dossier-sources";
+import { applyDeveloperCopy } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
@@ -681,7 +682,10 @@ function drawStudioStaticSpread(
   const devEmail = readText(snapshot.project, "developer_email");
   const devPhone = readText(snapshot.project, "developer_phone");
   const disclaimer = readText(snapshot.project, "disclaimer");
-  const dossier = readDossier(snapshot.project);
+  // The brochure's own paragraphs fill a spread the operator has not written yet.
+  const baseDossier = readDossier(snapshot.project);
+  const developerCopy = applyDeveloperCopy(baseDossier, slotKey);
+  const dossier: typeof baseDossier = developerCopy.dossier as typeof baseDossier;
   const hotline = dossier.hotline || devPhone;
   const website = dossier.website;
   // No invented hospitality partner: an unnamed brand prints as a description.
@@ -1621,6 +1625,19 @@ function drawStudioStaticSpread(
       });
       break;
     }
+  }
+
+  // A page carrying the developer's words says which brochure page they came from.
+  if (developerCopy.sources.length > 0) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.8);
+    doc.setTextColor(...MUTED);
+    doc.text(
+      `Quoted from the developer's brochure: ${developerCopy.sources.join(" | ")}`,
+      14,
+      page.h - 14,
+      { maxWidth: page.w - 28 },
+    );
   }
 
   drawGeneratedFooter(doc, page, offer, brandColor, spreadBadge);

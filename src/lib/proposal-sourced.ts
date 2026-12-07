@@ -7,6 +7,7 @@
  * still shows every page so they can see what is missing and fill it.
  */
 import type { StaticSlotKey } from "@/lib/proposal-sequence";
+import { slotHasDeveloperCopy } from "@/lib/developer-copy";
 
 /** The dossier fields each spread draws from: any one of them is enough. */
 const SLOT_FIELDS: Record<StaticSlotKey, string[]> = {
@@ -56,6 +57,8 @@ export function slotHasSourcedContent(
   extra: { projectLogoPath?: string | null; masterPlanPath?: string | null; floorPlanPath?: string | null } = {},
 ): boolean {
   if (key === "cover") return Boolean(extra.projectLogoPath);
+  // The developer's brochure backs these spreads, so their own paragraph is sourced copy.
+  if (slotHasDeveloperCopy(key)) return true;
   if (key === "overview" && extra.masterPlanPath) return true;
   if (key === "floor_plan" as never) return Boolean(extra.floorPlanPath);
   const fields = SLOT_FIELDS[key] ?? [];
