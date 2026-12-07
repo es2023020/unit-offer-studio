@@ -63,6 +63,7 @@ import {
   listUnits,
   updatePaymentPlan,
 } from "@/lib/workspace-store";
+import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 
 const defaultScheduleRows: PaymentScheduleRow[] = [
   {
@@ -105,11 +106,12 @@ export const Route = createFileRoute("/_authenticated/app/plans")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => ({
-    projects: listProjects(),
-    units: listUnits(),
-    plans: listPaymentPlans(),
-  }),
+  loader: async () =>
+    await loadWorkspaceSlice(() => ({
+      projects: listProjects(),
+      units: listUnits(),
+      plans: listPaymentPlans(),
+    })),
   component: PlansPage,
 });
 

@@ -33,6 +33,7 @@ import { UploadDropzone } from "@/components/upload-dropzone";
 import { Textarea } from "@/components/ui/textarea";
 import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
+import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { objectsToCsvDocument, parseSpreadsheetFile, parseSpreadsheetWorkbook } from "@/lib/csv";
 import {
   deleteRow,
@@ -112,12 +113,15 @@ export const Route = createFileRoute("/_authenticated/app/units")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => ({
-    projects: listProjects(),
-    units: listUnits(),
-    buildings: listBuildings(),
-    buildingTypes: listBuildingTypes(),
-  }),
+  // Hydration is awaited here: this page's loader runs in the same pass as the
+  // layout's, and reading the store before it lands snapshots the browser's copy.
+  loader: async () =>
+    await loadWorkspaceSlice(() => ({
+      projects: listProjects(),
+      units: listUnits(),
+      buildings: listBuildings(),
+      buildingTypes: listBuildingTypes(),
+    })),
   component: UnitsPage,
 });
 
@@ -291,7 +295,10 @@ function UnitsPage() {
         );
         return;
       }
-      setHeaderRow(0);
+      // Keep the row the header was actually found on. This was 0, so the browser
+      // planned the file from a different row offset than the server did and the
+      // preview's row numbers disagreed with the rows the server wrote.
+      setHeaderRow(combined.headerRow);
       setImportFile(file);
       setCsvName(
         combined.sheetNames.length > 1

@@ -24,7 +24,13 @@ import {
   offerStatusDotClassFor,
   offerStatusLabel,
 } from "@/lib/offer-status";
-import { listOffers, listPaymentPlans, listProjects, listUnits } from "@/lib/workspace-store";
+import {
+  ensureWorkspaceHydrated,
+  listOffers,
+  listPaymentPlans,
+  listProjects,
+  listUnits,
+} from "@/lib/workspace-store";
 
 export const Route = createFileRoute("/_authenticated/app/")({
   head: () => ({
@@ -44,6 +50,7 @@ export const Route = createFileRoute("/_authenticated/app/")({
     ],
   }),
   loader: async () => {
+    await ensureWorkspaceHydrated();
     const projects = listProjects();
     const units = listUnits();
     const allOffers = listOffers();

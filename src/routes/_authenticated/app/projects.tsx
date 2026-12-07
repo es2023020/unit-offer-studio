@@ -22,6 +22,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { createUploadGate } from "@/lib/upload-gate";
+import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import {
   deleteWhere,
@@ -121,13 +122,14 @@ export const Route = createFileRoute("/_authenticated/app/projects")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => ({
-    projects: listProjects(),
+  loader: async () =>
+    await loadWorkspaceSlice(() => ({
+      projects: listProjects(),
     buildings: listBuildings(),
     buildingTypes: listBuildingTypes(),
     brochurePages: listBrochurePages(),
-    projectDocuments: listProjectDocuments(),
-  }),
+      projectDocuments: listProjectDocuments(),
+    })),
   component: ProjectsPage,
 });
 

@@ -37,6 +37,7 @@ import {
 } from "@/lib/supabase-sync";
 import {
   getServerWorkspacePayload,
+  isServingFromServer,
   setServerWorkspacePayload,
   workspaceSourceMode,
   workspaceSourceModeFor,
@@ -1530,7 +1531,95 @@ export function signOutWorkspace(): void {
  */
 export function applyServerWorkspace(data: WorkspaceData): void {
   setServerWorkspacePayload(data);
+  recordHydrationStep("applied", data);
   emitChange("hydration");
+}
+
+/**
+ * What hydration actually did, in counts, so a wrong screen can be told apart
+ * from a wrong fetch without guessing. Read it in the browser console with
+ * `__uosWorkspaceDebug()`; it is also logged when ?debugStore=1 is in the URL.
+ */
+export type WorkspaceCounts = {
+  projects: number;
+  units: number;
+  buildings: number;
+  buildingTypes: number;
+  brochurePages: number;
+  offers: number;
+};
+
+export type HydrationTrace = {
+  at: string;
+  mode?: string;
+  signedIn?: boolean;
+  fetched?: WorkspaceCounts;
+  applied?: WorkspaceCounts;
+  read?: WorkspaceCounts;
+  failed?: string;
+};
+
+let hydrationTrace: HydrationTrace[] = [];
+
+export function countsOf(data: Partial<WorkspaceData> | null | undefined): WorkspaceCounts {
+  return {
+    projects: data?.projects?.length ?? 0,
+    units: data?.units?.length ?? 0,
+    buildings: data?.buildings?.length ?? 0,
+    buildingTypes: data?.buildingTypes?.length ?? 0,
+    brochurePages: data?.brochurePages?.length ?? 0,
+    offers: data?.offers?.length ?? 0,
+  };
+}
+
+function debugEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (new URLSearchParams(window.location.search).get("debugStore") === "1") return true;
+    return window.localStorage.getItem("uos:debug") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function recordHydrationStep(
+  step: "fetched" | "applied",
+  data: Partial<WorkspaceData> | null,
+  extra: Partial<HydrationTrace> = {},
+): void {
+  const entry: HydrationTrace = { at: new Date().toISOString(), ...extra };
+  entry[step] = countsOf(data);
+  if (step === "applied") entry.read = countsOf(readData());
+  hydrationTrace = [...hydrationTrace.slice(-9), entry];
+  if (debugEnabled() && typeof console !== "undefined") {
+    console.info(`[workspace] hydration ${step}`, entry[step], entry);
+  }
+}
+
+export { isServingFromServer };
+
+export function getHydrationTrace(): HydrationTrace[] {
+  return hydrationTrace;
+}
+
+// A wrong screen has two possible causes and they look identical from outside:
+// rows that never reached the store, or a view that read before they did. This
+// hook answers which one, from the browser console, with counts.
+if (typeof window !== "undefined") {
+  (window as unknown as Record<string, unknown>)["__uosWorkspaceDebug"] = () => ({
+    servingFromServer: isServingFromServer(),
+    hydrated: hydratedThisSession,
+    trace: getHydrationTrace(),
+    readNow: countsOf(readData()),
+    localCopy: (() => {
+      try {
+        const raw = window.localStorage.getItem(DATA_STORAGE_KEY);
+        return raw ? countsOf(JSON.parse(raw) as WorkspaceData) : null;
+      } catch {
+        return null;
+      }
+    })(),
+  });
 }
 
 /**
@@ -1628,7 +1717,11 @@ export async function hydrateFromSupabase(): Promise<boolean> {
     return false;
   }
   const remote = await fetchWorkspaceFromSupabase();
-  if (!remote) return false;
+  if (!remote) {
+    recordHydrationStep("fetched", null, { mode, signedIn, failed: "fetch returned nothing" });
+    return false;
+  }
+  recordHydrationStep("fetched", remote, { mode, signedIn });
   const current = readData();
   if (mode === "server") {
     // Replace, never merge. Merging browser rows into server rows is what made
@@ -1667,6 +1760,7 @@ export async function hydrateFromSupabase(): Promise<boolean> {
     offers: remote.offers ?? current.offers,
     auditLogs: remote.auditLogs ?? current.auditLogs ?? [],
   };
+  recordHydrationStep("applied", merged, { mode, signedIn });
   writeData(merged);
   return true;
 }

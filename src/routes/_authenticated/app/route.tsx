@@ -90,7 +90,16 @@ function AppShell() {
       // covers a mount without a loader run.
       void ensureWorkspaceHydrated();
     }
-    return subscribeWorkspace(sync);
+    // Hydration replaces the store after the page loaders have already run in
+    // that navigation, so their loader data is a snapshot of the browser's copy.
+    // Re-running them once when the database rows land is what makes an imported
+    // project appear without a manual reload. Hydration is once per session, so
+    // this cannot loop.
+    const unsubscribe = subscribeWorkspace((kind) => {
+      sync();
+      if (kind === "hydration") void router.invalidate();
+    });
+    return unsubscribe;
   }, []);
 
   // Freshness without a loop. Hydration itself never invalidates the router, so

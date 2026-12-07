@@ -71,6 +71,48 @@ describe("hydration", () => {
   });
 });
 
+describe("server rows reaching the store", () => {
+  it("keeps every row it was handed, with counts in equal to counts out", async () => {
+    // The live symptom this covers: the API returned 42 projects and the page
+    // showed 3, and nothing said where the other 39 went.
+    const projects = Array.from({ length: 42 }, (_, index) => ({
+      id: `project-${index}`,
+      name: `Development ${index}`,
+      // Imported rows carry only what the sheet had. A row missing the optional
+      // fields must still arrive, not be filtered out.
+      created_at: new Date().toISOString(),
+    }));
+    const units = Array.from({ length: 4822 }, (_, index) => ({
+      id: `unit-${index}`,
+      code: `U-${index}`,
+    }));
+    fetchWorkspace.mockResolvedValueOnce({
+      projects,
+      units,
+      buildings: [],
+      buildingTypes: [],
+      brochurePages: [],
+      projectDocuments: [],
+      paymentPlans: [],
+      offers: [],
+      auditLogs: [],
+      invites: [],
+      users: [],
+    } as never);
+
+    await store.ensureWorkspaceHydrated();
+
+    expect(store.isServingFromServer()).toBe(true);
+    expect(store.listProjects()).toHaveLength(42);
+    expect(store.listUnits()).toHaveLength(4822);
+    const trace = store.getHydrationTrace();
+    expect(trace.filter((entry) => entry.fetched).at(-1)?.fetched?.projects).toBe(42);
+    const applied = trace.filter((entry) => entry.applied).at(-1);
+    expect(applied?.applied?.projects).toBe(42);
+    expect(applied?.read?.projects).toBe(42);
+  });
+});
+
 describe("what a store change is allowed to refresh", () => {
   it("marks hydration's own write as hydration, not a person's edit", () => {
     const kinds: string[] = [];

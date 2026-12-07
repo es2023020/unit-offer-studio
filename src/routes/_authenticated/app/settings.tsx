@@ -53,6 +53,7 @@ import {
   updateWorkspaceSettings,
   type AppRole,
 } from "@/lib/workspace-store";
+import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 
 export const Route = createFileRoute("/_authenticated/app/settings")({
   head: () => ({
@@ -71,13 +72,14 @@ export const Route = createFileRoute("/_authenticated/app/settings")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => ({
-    currentUser: getCurrentUser(),
-    settings: getWorkspaceSettings(),
-    members: listTeamMembers(),
-    invites: listInvites(),
-    auditLogs: listAuditLogs(),
-  }),
+  loader: async () =>
+    await loadWorkspaceSlice(() => ({
+      currentUser: getCurrentUser(),
+      settings: getWorkspaceSettings(),
+      members: listTeamMembers(),
+      invites: listInvites(),
+      auditLogs: listAuditLogs(),
+    })),
   component: SettingsPage,
 });
 

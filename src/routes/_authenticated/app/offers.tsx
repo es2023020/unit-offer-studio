@@ -30,6 +30,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
+import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import {
   addDaysIso,
   formatCurrency,
@@ -109,15 +110,16 @@ export const Route = createFileRoute("/_authenticated/app/offers")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  loader: async () => ({
-    projects: listProjects(),
-    units: listUnits(),
-    buildings: listBuildings(),
-    buildingTypes: listBuildingTypes(),
-    pages: listBrochurePages(),
-    plans: listPaymentPlans(),
-    offers: listOffers(),
-  }),
+  loader: async () =>
+    await loadWorkspaceSlice(() => ({
+      projects: listProjects(),
+      units: listUnits(),
+      buildings: listBuildings(),
+      buildingTypes: listBuildingTypes(),
+      pages: listBrochurePages(),
+      plans: listPaymentPlans(),
+      offers: listOffers(),
+    })),
   component: OffersPage,
 });
 
