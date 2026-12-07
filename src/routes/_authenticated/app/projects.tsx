@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent } from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowDown,
@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { createUploadGate } from "@/lib/upload-gate";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
+import { brochurePagesToSign, stillExists } from "@/lib/project-presence";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import {
   deleteWhere,
@@ -94,6 +95,7 @@ import {
   listBuildings,
   listProjectDocuments,
   listProjects,
+  subscribeWorkspace,
   reorderBrochurePage,
   replaceBrochurePages,
   updateBrochurePage,
@@ -139,6 +141,14 @@ function ProjectsPage() {
   const router = useRouter();
   const role = useCurrentRole();
   const isAdmin = role === "admin";
+  // The store is what the delete updates, so it is the honest answer to "does this
+  // project still exist" while the route's loader data is still catching up.
+  const storeProjectIds = useSyncExternalStore(
+    subscribeWorkspace,
+    () => listProjects().map((project) => project.id).join(","),
+    () => "",
+  );
+  const knownProjectIds = new Set(storeProjectIds ? storeProjectIds.split(",") : []);
 
   const [selectedId, setSelectedId] = useState(searchParams.projectId ?? "");
   const [masterPlanUrl, setMasterPlanUrl] = useState<string | null>(null);
@@ -300,7 +310,7 @@ function ProjectsPage() {
 
   useEffect(() => {
     let active = true;
-    const pagesToLoad = brochurePages.filter((page) => page.project_id === activeProject?.id);
+    const pagesToLoad = brochurePagesToSign(brochurePages, activeProject?.id, knownProjectIds);
     void Promise.all(
       pagesToLoad.map(async (page) => [page.id, await signedAssetUrl(page.image_path)] as const),
     ).then((entries) => {
@@ -310,7 +320,8 @@ function ProjectsPage() {
     return () => {
       active = false;
     };
-  }, [activeProject?.id, brochurePages]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ids that matter
+  }, [activeProject?.id, brochurePages, storeProjectIds]);
 
   async function handleCreateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

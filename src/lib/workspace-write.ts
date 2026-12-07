@@ -7,6 +7,7 @@
  * can offer a sign-in instead of a retry that cannot work.
  */
 import { getSupabaseClient } from "@/lib/supabase";
+import { refreshWorkspace } from "@/lib/workspace-store";
 
 /**
  * How many writes this tab has in flight.
@@ -220,12 +221,35 @@ export async function updateRow<T extends Record<string, unknown>>(
  * a hidden fallback: the caller decides, and a failure throws so the screen can
  * show that nothing was saved.
  */
+export type PersistDeps = {
+  hasSession: () => Promise<boolean>;
+  persist: (table: string, row: Record<string, unknown>) => Promise<unknown>;
+  refresh: (minIntervalMs?: number) => Promise<void>;
+};
+
+/**
+ * Save a row the store already holds, then make the store the server's copy.
+ *
+ * The re-read is the fix for a project that saved and then was not on the page:
+ * a create that lands while hydration is still in flight is written to the store
+ * first and then overwritten by the hydration snapshot, which was read before the
+ * write existed. The row is in the database, the page shows "no projects yet", and
+ * nothing else fires to correct it until a reload. Re-reading after the write
+ * settles - forced, not rate-limited - ends with the store holding what the server
+ * holds.
+ */
 export async function persistIfSignedIn<T extends Record<string, unknown>>(
   table: string,
   row: T,
+  deps: PersistDeps = {
+    hasSession: hasServerSession,
+    persist: persistRow,
+    refresh: refreshWorkspace,
+  },
 ): Promise<void> {
-  if (!(await hasServerSession())) return;
-  await persistRow(table, row);
+  if (!(await deps.hasSession())) return;
+  await deps.persist(table, row);
+  await deps.refresh(0);
 }
 
 export async function deleteRow(table: string, id: string): Promise<void> {

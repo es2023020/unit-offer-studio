@@ -85,6 +85,9 @@ export async function saveProjectDelete(id: string): Promise<{
   // screen instead of pretending it went.
   const result = await deleteProjectCascade(id);
   deleteProject(id);
+  // Same reason as a create: the page must not keep showing what the server has
+  // already removed, and must not keep a project the store no longer has.
+  await refreshWorkspace(0);
   return result;
 }
 
