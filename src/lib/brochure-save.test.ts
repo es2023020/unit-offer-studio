@@ -40,3 +40,4 @@ describe("saving brochure pages", () => {
     expect(d.replace).not.toHaveBeenCalled();
   });
 });
+

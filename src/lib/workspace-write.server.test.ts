@@ -145,3 +145,43 @@ describe("replacing a project's rows in one request", () => {
     expect(postAt).toBeGreaterThan(deleteAt);
   });
 });
+
+describe("creating a payment plan", () => {
+  it("sends the company and the author, which the table requires", async () => {
+    // A plan is required before any offer can be created. The row the browser
+    // builds has no company_id, so the route has to supply it or the insert is
+    // refused and the plan silently never lands.
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+        if (method === "POST" && url.includes("/rest/v1/payment_plans")) {
+          bodies.push(JSON.parse(String(init?.body))[0] as Record<string, unknown>);
+          return json([{ id: "plan-1" }]);
+        }
+        if (method === "GET" && url.includes("/rest/v1/payment_plans")) {
+          return json([{ id: "plan-1" }], 200, { "content-range": "0-0/1" });
+        }
+        if (method === "POST") return json([{ id: "plan-1" }]);
+        return json([]);
+      }),
+    );
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({
+          table: "payment_plans",
+          rows: [{ id: "plan-1", project_id: "proj-1", name: "Probe Plan", schedule: [] }],
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(bodies[0]?.["company_id"]).toBe(COMPANY);
+    expect(bodies[0]?.["name"]).toBe("Probe Plan");
+  });
+});

@@ -147,16 +147,46 @@ export async function persistRows<T extends Record<string, unknown>>(
  * server does both in order and reads the result back, so a half-finished
  * replace cannot exist.
  */
+/**
+ * How many rows a write actually saved.
+ *
+ * The route answers {ok, rows}. Reading `written` straight off that gave
+ * undefined, and the toast told the person their save was uncertain when it was
+ * not: "The database kept undefined of 3 brochure pages." The count is the rows
+ * the server sent back; with neither a count nor rows there is nothing to
+ * report, and that is a failure rather than a zero.
+ */
+export function savedCountFromResponse(
+  result: { rows?: unknown; written?: unknown; ok?: unknown } | null,
+): number {
+  if (typeof result?.written === "number") return result.written;
+  if (Array.isArray(result?.rows)) return result.rows.length;
+  return Number.NaN;
+}
+
 export async function replaceRowsForProject<T extends Record<string, unknown>>(
   table: string,
   projectId: string,
   rows: T[],
 ): Promise<{ rows: T[]; written: number }> {
-  return await request<{ rows: T[]; written: number }>("/api/workspace/write", "POST", {
-    table,
-    rows,
-    replaceProjectId: projectId,
-  });
+  const result = await request<{ rows?: T[]; written?: number; ok?: boolean }>(
+    "/api/workspace/write",
+    "POST",
+    { table, rows, replaceProjectId: projectId },
+  );
+  // The route answers {ok, rows}. Taking `written` on trust read as undefined,
+  // and the toast then told the person their save was uncertain when it was not:
+  // "The database kept undefined of 3 brochure pages." The count is the rows the
+  // server sent back, and if there are none to count the save is not confirmed.
+  const saved = Array.isArray(result?.rows) ? result.rows : [];
+  const written = savedCountFromResponse(result ?? null);
+  if (!Number.isFinite(written)) {
+    throw new ServerWriteError(
+      "The database did not say how many rows it saved. Reload and check before retrying.",
+      502,
+    );
+  }
+  return { rows: saved, written };
 }
 
 export async function updateRow<T extends Record<string, unknown>>(

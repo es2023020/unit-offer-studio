@@ -7,6 +7,7 @@ import { handleOpenRouterRequest } from "./lib/openrouter.server";
 import { handleOffersWrite } from "./lib/offers-write.server";
 import { handleProjectDelete } from "@/lib/project-delete.server";
 import { handleUnitsImport } from "@/lib/units-import.server";
+import { handleStorageOrphans } from "@/lib/storage-orphans.server";
 import { handleTeamRequest } from "./lib/team.server";
 import { handleWorkspaceWrite } from "./lib/workspace-write.server";
 
@@ -79,6 +80,9 @@ export default {
       }
       if (url.pathname === "/api/units/import") {
         return await handleUnitsImport(request);
+      }
+      if (url.pathname === "/api/storage/orphans") {
+        return await handleStorageOrphans(request);
       }
       if (url.pathname === "/api/projects/delete") {
         return await handleProjectDelete(request);

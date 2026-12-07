@@ -1160,6 +1160,13 @@ function PlansPage() {
             <p className="mt-1 text-sm text-muted-foreground">
               Add payment plans to calculate offer installment schedules.
             </p>
+            {isAdmin ? (
+              // A page that says "no payment plans" with no way to make one reads
+              // as a missing feature, and a plan is required before any offer.
+              <Button className="mt-5 whitespace-nowrap" onClick={openNewForm} type="button">
+                <Plus aria-hidden="true" /> New plan
+              </Button>
+            ) : null}
           </div>
         )}
       </section>
