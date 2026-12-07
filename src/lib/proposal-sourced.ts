@@ -64,3 +64,14 @@ export function slotHasSourcedContent(
   const fields = SLOT_FIELDS[key] ?? [];
   return fields.some((field) => hasContent(dossier[field]));
 }
+
+/**
+ * A brochure page whose image did not load must not reach a client as an empty frame.
+ * The operator's draft still shows it, so they can see which upload is missing.
+ */
+export function brochurePageSurvivesClientCopy(
+  mode: "client" | "draft",
+  hasImage: boolean,
+): boolean {
+  return mode === "draft" || hasImage;
+}

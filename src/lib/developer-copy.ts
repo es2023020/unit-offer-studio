@@ -43,6 +43,15 @@ export const DEVELOPER_PARAGRAPHS = {
       "There are 3 distinctly different parks around Badya, Linear, Sports, and Community parks. The community parks will include a vast space of greenery, creating a place for the neighbors to meet to create one community, and will include your daily needs from a small mart, laundry pick-up to ATMs. Each apartment and villa cluster will be home to its own a community park. The Linear Parks promote less motorized transport and will be the highlighting center, of each residential block, interlocked with scenic bike lanes and footpaths to the many others throughout the vast, natural splendor, of Badya. The Sport Parks will feature in every district and offer a gym, swimming pool, multi-purpose courts and a clubhouse for residents to enjoy. After all, at the heart of Badya is your health and wellbeing. For a healthy community cannot thrive without its healthy folk. There is something for everyone form a professional to an amateur.",
     source: `${BADYA}, p23 - The Parks`,
   },
+  introduction: {
+    text:
+      "• BADYA is the first city developed by Palm Hills in partnership with the government.\n\n• BADYA is located in the heart of the new 6th of October city, in a strategic location that links between old and new October city.",
+    source: `${BADYA}, p4 - Introduction`,
+  },
+  accessRoutes: {
+    text: "BADYA is accessible from 4 different routes.",
+    source: `${BADYA}, p5 - BADYA Is Central`,
+  },
   moonHeightsAmenities: {
     text:
       "Moon Heights is adorned with a variety of amenities, ensuring an enriched lifestyle for its residents including; Clubhouse, Outdoor Gym, Padel Court, Community Park, Day Care, Kids Playground.",
@@ -55,6 +64,8 @@ export const DEVELOPER_PARAGRAPHS = {
  * the operator has not written that field. Order is print order.
  */
 const SLOT_COPY: Partial<Record<StaticSlotKey, { field: string; paragraph: DeveloperParagraph }[]>> = {
+  overview: [{ field: "overview_text", paragraph: DEVELOPER_PARAGRAPHS.introduction }],
+  access: [{ field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.accessRoutes }],
   facilities: [
     { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
     { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.moonHeightsAmenities },
@@ -89,9 +100,12 @@ export type DeveloperCopyResult = {
 export function applyDeveloperCopy(
   dossier: Record<string, unknown>,
   key: StaticSlotKey,
+  project?: Record<string, unknown>,
 ): DeveloperCopyResult {
   const plan = SLOT_COPY[key];
   if (!plan?.length) return { dossier, sources: [] };
+  // These are Palm Hills' sentences about Badya. Under another developer they are not ours to print.
+  if (project && !isPalmHills(project)) return { dossier, sources: [] };
   const next = { ...dossier };
   const sources: string[] = [];
   const byField = new Map<string, DeveloperParagraph[]>();
@@ -107,4 +121,18 @@ export function applyDeveloperCopy(
     sources.push(...paragraphs.map((p) => p.source));
   }
   return { dossier: next, sources };
+}
+
+/**
+ * The Moon Heights amenities sentence belongs on the unit page for the developer who
+ * wrote it. It is Palm Hills' own sentence about Badya, so it prints for their
+ * projects and never under another developer's name.
+ */
+function isPalmHills(project: Record<string, unknown>): boolean {
+  return /palm\s*hills/i.test(String(project["developer_name"] ?? ""));
+}
+
+export function developerAmenityLine(project: Record<string, unknown>): DeveloperParagraph | null {
+  if (!isPalmHills(project)) return null;
+  return DEVELOPER_PARAGRAPHS.moonHeightsAmenities;
 }

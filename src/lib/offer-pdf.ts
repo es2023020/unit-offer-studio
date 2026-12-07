@@ -2,10 +2,10 @@ import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
 import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
 import { priceBreakdown } from "@/lib/price-breakdown";
 import { poolsWording, renderDisclaimer } from "@/lib/render-labels";
-import { slotHasSourcedContent } from "@/lib/proposal-sourced";
+import { brochurePageSurvivesClientCopy, slotHasSourcedContent } from "@/lib/proposal-sourced";
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { stripTemplateCopy } from "@/lib/dossier-sources";
-import { applyDeveloperCopy } from "@/lib/developer-copy";
+import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS, developerAmenityLine } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
@@ -684,7 +684,11 @@ function drawStudioStaticSpread(
   const disclaimer = readText(snapshot.project, "disclaimer");
   // The brochure's own paragraphs fill a spread the operator has not written yet.
   const baseDossier = readDossier(snapshot.project);
-  const developerCopy = applyDeveloperCopy(baseDossier, slotKey);
+  const developerCopy = applyDeveloperCopy(
+    baseDossier,
+    slotKey,
+    snapshot.project as unknown as Record<string, unknown>,
+  );
   const dossier: typeof baseDossier = developerCopy.dossier as typeof baseDossier;
   const hotline = dossier.hotline || devPhone;
   const website = dossier.website;
@@ -1048,14 +1052,32 @@ function drawStudioStaticSpread(
       doc.setFillColor(...SURFACE);
       doc.setDrawColor(...BORDER);
       doc.roundedRect(rightX, frameY, rightW, 24, 2, 2, "FD");
+      // The brochure lists routes, not gates. Four dedicated gates are in no document
+      // the developer published, so the card only claims a gate count the operator entered.
+      const gateCount = Number(dossier.entry_points_count);
+      const hasGateCount = Number.isFinite(gateCount) && gateCount > 0;
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8);
       doc.setTextColor(...brandColor);
-      doc.text("ENTRY POINTS", rightX + 5, frameY + 8);
-      doc.setFont("times", "bold");
-      doc.setFontSize(18);
-      doc.setTextColor(...INK);
-      doc.text(`${dossier.entry_points_count ?? 4} Dedicated Gates`, rightX + 5, frameY + 18);
+      doc.text(hasGateCount ? "ENTRY POINTS" : "ACCESS ROUTES", rightX + 5, frameY + 8);
+      if (hasGateCount) {
+        doc.setFont("times", "bold");
+        doc.setFontSize(18);
+        doc.setTextColor(...INK);
+        doc.text(`${gateCount} Dedicated Gates`, rightX + 5, frameY + 18);
+      } else {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.setTextColor(...INK);
+        const routeLines = doc.splitTextToSize(
+          (dossier as unknown as Record<string, unknown>)["access_routes_note"] as string || DEVELOPER_PARAGRAPHS.accessRoutes.text,
+          rightW - 10,
+        ) as string[];
+        doc.text(routeLines, rightX + 5, frameY + 16);
+        doc.setFontSize(6.8);
+        doc.setTextColor(...MUTED);
+        doc.text(DEVELOPER_PARAGRAPHS.accessRoutes.source, rightX + 5, frameY + 18 + routeLines.length * 4);
+      }
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
@@ -1755,6 +1777,22 @@ function drawUnitMasterPlanPage(
     doc.setFontSize(8.5);
     doc.setTextColor(...WHITE);
     doc.text(snapshot.building.code, pinPoint.x, pinPoint.y + 1.1, { align: "center" });
+  }
+
+  // What the district itself includes, in the developer's sentence, with its page.
+  const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
+  if (amenity) {
+    const amenityY = page.h - 58;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.6);
+    doc.setTextColor(...INK);
+    const lines = doc.splitTextToSize(amenity.text, panelW - 12) as string[];
+    doc.text(lines, panelX + 6, amenityY);
+    doc.setFontSize(6.8);
+    doc.setTextColor(...MUTED);
+    doc.text(`Quoted from the developer's brochure: ${amenity.source}`, panelX + 6, amenityY + lines.length * 4.2 + 4, {
+      maxWidth: panelW - 12,
+    });
   }
 }
 
@@ -2490,6 +2528,14 @@ export async function buildOfferPdfDocument(
         droppedSpreads += 1;
         continue;
       }
+    }
+    if (
+      entry.kind === "brochure" &&
+      !brochurePageSurvivesClientCopy(mode, Boolean(brochureImgs[entry.pageIndex]))
+    ) {
+      // A brochure page that failed to load is not a page: drop it like any unsourced spread.
+      droppedSpreads += 1;
+      continue;
     }
     openPage();
     const spreadLabel = fullProposal ? `Spread ${String(entry.slot).padStart(2, "0")} / 23` : undefined;
