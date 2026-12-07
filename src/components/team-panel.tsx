@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import {
   createAgent,
   generatePassword,
+  inviteByEmail,
   listTeam,
   resetAgentPassword,
   setAgentActive,
@@ -28,6 +29,10 @@ export function TeamPanel() {
   const [notice, setNotice] = useState<Notice>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
 
+  // Inviting by email is the normal way in: the person sets their own password
+  // from the link. Creating an account with a password stays available for a
+  // company whose email is not delivering yet, and is one click away.
+  const [addMode, setAddMode] = useState<"invite" | "password">("invite");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState(() => generatePassword());
@@ -60,6 +65,35 @@ export function TeamPanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function handleInvite(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setNotice(null);
+    const address = email.trim();
+    // The form marks the field required, but a submit from code skips that check.
+    if (!address) {
+      setNotice({ kind: "error", text: "Enter the email address to invite." });
+      return;
+    }
+    setBusy(true);
+    try {
+      const invited = await inviteByEmail({ email: address, name: name.trim() });
+      setNotice({
+        kind: "ok",
+        text: `Invitation sent to ${invited.invited}. They choose their own password from the email.`,
+      });
+      setName("");
+      setEmail("");
+      await load();
+    } catch (cause) {
+      setNotice({
+        kind: "error",
+        text: cause instanceof Error ? cause.message : "That invitation was not sent.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,11 +180,14 @@ export function TeamPanel() {
             <Users aria-hidden="true" className="size-4 text-primary" /> Team
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            People who can sign in to this company. Accounts are created here; no email is sent.
+            People who can sign in to this company. An invitation is sent by email, and the person
+            chooses their own password from the link.
           </p>
         </div>
         <span className="text-sm text-muted-foreground tabular-nums">
-          {loading ? "Loading" : `${team?.members.length ?? 0} member${team?.members.length === 1 ? "" : "s"}`}
+          {loading
+            ? "Loading"
+            : `${team?.members.length ?? 0} member${team?.members.length === 1 ? "" : "s"}`}
         </span>
       </div>
 
@@ -183,14 +220,72 @@ export function TeamPanel() {
               <dd className="inline">{handover.password}</dd>
             </div>
           </dl>
-          <Button className="mt-3" onClick={() => setHandover(null)} size="sm" type="button" variant="outline">
+          <Button
+            className="mt-3"
+            onClick={() => setHandover(null)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
             Done
           </Button>
         </div>
       ) : null}
 
-      {isAdmin ? (
-        <form className="flex flex-wrap items-end gap-3" onSubmit={handleCreate}>
+      {isAdmin && addMode === "invite" ? (
+        <form
+          className="flex flex-wrap items-end gap-3"
+          data-testid="invite-form"
+          onSubmit={handleInvite}
+        >
+          <div className="min-w-[160px] flex-1 space-y-1.5">
+            <Label htmlFor="invite-name">Name</Label>
+            <Input
+              id="invite-name"
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Sara Adel"
+              value={name}
+            />
+          </div>
+          <div className="min-w-[200px] flex-1 space-y-1.5">
+            <Label htmlFor="invite-email">Email</Label>
+            <Input
+              id="invite-email"
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="sara@company.com"
+              required
+              type="email"
+              value={email}
+            />
+          </div>
+          <Button className="whitespace-nowrap" disabled={busy} type="submit">
+            {busy ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <UserPlus aria-hidden="true" className="size-4" />
+            )}
+            Send invitation
+          </Button>
+          <button
+            className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            data-testid="use-password-instead"
+            onClick={() => {
+              setAddMode("password");
+              setNotice(null);
+            }}
+            type="button"
+          >
+            Email not arriving? Create the account with a password
+          </button>
+        </form>
+      ) : null}
+
+      {isAdmin && addMode === "password" ? (
+        <form
+          className="flex flex-wrap items-end gap-3"
+          data-testid="password-form"
+          onSubmit={handleCreate}
+        >
           <div className="min-w-[160px] flex-1 space-y-1.5">
             <Label htmlFor="agent-name">Name</Label>
             <Input
@@ -239,6 +334,17 @@ export function TeamPanel() {
             )}
             Create agent
           </Button>
+          <button
+            className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            data-testid="use-invite-instead"
+            onClick={() => {
+              setAddMode("invite");
+              setNotice(null);
+            }}
+            type="button"
+          >
+            Send an invitation instead
+          </button>
         </form>
       ) : null}
 
@@ -255,7 +361,9 @@ export function TeamPanel() {
                 <div className="min-w-0">
                   <p className="font-medium">
                     {member.name || member.email}
-                    {isSelf ? <span className="ml-2 text-xs text-muted-foreground">(You)</span> : null}
+                    {isSelf ? (
+                      <span className="ml-2 text-xs text-muted-foreground">(You)</span>
+                    ) : null}
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                     {member.email} · {member.role === "admin" ? "Administrator" : "Sales agent"} ·
@@ -293,7 +401,9 @@ export function TeamPanel() {
               {resettingId === member.user_id ? (
                 <div className="flex flex-wrap items-end gap-2 rounded-md border border-border bg-muted/30 p-3">
                   <div className="min-w-[200px] flex-1 space-y-1.5">
-                    <Label htmlFor={`reset-${member.user_id}`}>New password for {member.email}</Label>
+                    <Label htmlFor={`reset-${member.user_id}`}>
+                      New password for {member.email}
+                    </Label>
                     <Input
                       id={`reset-${member.user_id}`}
                       onChange={(event) => setResetPassword(event.target.value)}
@@ -325,8 +435,8 @@ export function TeamPanel() {
 
       {isAdmin ? (
         <p className="flex items-center gap-2 border-t border-border/80 pt-3 text-xs text-muted-foreground">
-          <UserCheck aria-hidden="true" className="size-3.5" />
-          A deactivated account cannot sign in; its records stay in the company.
+          <UserCheck aria-hidden="true" className="size-3.5" />A deactivated account cannot sign in;
+          its records stay in the company.
         </p>
       ) : null}
     </section>
