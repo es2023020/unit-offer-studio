@@ -137,7 +137,9 @@ describe("replacing a project's rows in one request", () => {
     expect(((await response.json()) as { written: number }).written).toBe(2);
 
     const order = calls.map((call) => `${call.method} ${call.url.split("/rest/v1/")[1] ?? ""}`);
-    const deleteAt = order.findIndex((entry) => entry.startsWith("DELETE brochure_pages?project_id="));
+    const deleteAt = order.findIndex((entry) =>
+      entry.startsWith("DELETE brochure_pages?project_id="),
+    );
     const postAt = order.findIndex((entry) => entry.startsWith("POST brochure_pages"));
     // The delete is part of the same request and happens first, so no other upload
     // can land between the two.
@@ -248,7 +250,8 @@ describe("creating a payment plan", () => {
         const url = String(input);
         const method = (init?.method ?? "GET").toUpperCase();
         if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
-        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+        if (url.includes("/rest/v1/memberships"))
+          return json([{ company_id: COMPANY, role: "admin" }]);
         if (method === "POST" && url.includes("/rest/v1/payment_plans")) {
           bodies.push(JSON.parse(String(init?.body))[0] as Record<string, unknown>);
           return json([{ id: "plan-1" }]);
@@ -286,7 +289,11 @@ describe("writing as the service role, scoped to the caller's company", () => {
         const url = String(input);
         const method = (init?.method ?? "GET").toUpperCase();
         const headers = (init?.headers ?? {}) as Record<string, string>;
-        calls.push({ method, url, auth: headers["Authorization"] ?? headers["authorization"] ?? "" });
+        calls.push({
+          method,
+          url,
+          auth: headers["Authorization"] ?? headers["authorization"] ?? "",
+        });
         if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
         if (url.includes("/rest/v1/memberships")) {
           return json([{ company_id: COMPANY, role: "admin" }]);
@@ -336,6 +343,44 @@ describe("writing as the service role, scoped to the caller's company", () => {
     const del = calls.find((call) => call.method === "DELETE");
     expect(del?.auth).toBe(`Bearer ${SERVICE}`);
     expect(del?.url).toContain(`company_id=eq.${COMPANY}`);
+  });
+
+  it("refuses an update that matched no row instead of calling it saved", async () => {
+    // Same shape as the offers route: the caller is in one company and the id
+    // belongs to another, so the company-scoped update returns nothing.
+    const calls: Array<{ method: string; url: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ method, url });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: "company-2", role: "admin" }]);
+        }
+        if (method === "PATCH") return json([]);
+        return json([]);
+      }),
+    );
+
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "PATCH",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({
+          table: "projects",
+          id: "proj-other-company",
+          fields: { name: "X" },
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(404);
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe("not_found");
+    const patch = calls.find((call) => call.method === "PATCH");
+    expect(patch?.url).toContain("company_id=eq.company-2");
   });
 
   it("still takes the company from the membership, never from the request body", async () => {

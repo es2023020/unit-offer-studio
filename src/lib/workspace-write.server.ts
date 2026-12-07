@@ -41,7 +41,9 @@ function jsonResponse(body: unknown, status = 200): Response {
 function config(): SupabaseConfig | null {
   const url = (process.env["SUPABASE_URL"] ?? "").trim().replace(/\/+$/, "");
   const anonKey = (
-    process.env["SUPABASE_ANON_KEY"] ?? process.env["SUPABASE_PUBLISHABLE_KEY"] ?? ""
+    process.env["SUPABASE_ANON_KEY"] ??
+    process.env["SUPABASE_PUBLISHABLE_KEY"] ??
+    ""
   ).trim();
   // The audit row is written with the service key: the audit table refuses the
   // signed-in role by design, and a trail that only admins can write is not a
@@ -128,7 +130,9 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
  */
 function friendlyError(body: unknown, fallback: string): string {
   const raw = messageFrom(body, "");
-  const code = (body && typeof body === "object" ? (body as Record<string, unknown>)["code"] : "") as string;
+  const code = (
+    body && typeof body === "object" ? (body as Record<string, unknown>)["code"] : ""
+  ) as string;
   if (code === "23505" || /duplicate key value/i.test(raw)) {
     return "That record already exists. Reload the page and try again.";
   }
@@ -225,6 +229,16 @@ async function rest(
       res.status === 401 || res.status === 403 ? 403 : 400,
     );
   }
+  // An update is scoped to the caller's company, so zero rows back means the row
+  // is not theirs or no longer exists. Reporting "saved" would tell someone their
+  // change landed when nothing was touched. Deletes are deliberately left alone:
+  // replacing a project's rows clears zero rows on the first save of a new project.
+  if (method === "PATCH" && Array.isArray(payload) && payload.length === 0) {
+    return jsonResponse(
+      { error: "not_found", message: "That row is not in your company, or it no longer exists." },
+      404,
+    );
+  }
   return jsonResponse({ ok: true, rows: payload }, 200);
 }
 
@@ -244,7 +258,10 @@ async function countRows(
   ids: string[],
 ): Promise<number | null> {
   if (!ids.length) return 0;
-  const list = ids.slice(0, 500).map((id) => encodeURIComponent(id)).join(",");
+  const list = ids
+    .slice(0, 500)
+    .map((id) => encodeURIComponent(id))
+    .join(",");
   const res = await fetch(`${cfg.url}/rest/v1/${table}?select=id&id=in.(${list})`, {
     headers: {
       apikey: cfg.anonKey,
@@ -339,11 +356,16 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const table = typeof body?.["table"] === "string" ? (body["table"] as string) : "";
   if (!WRITABLE_TABLES.has(table)) {
-    return jsonResponse({ error: "bad_request", message: "That table cannot be written here." }, 400);
+    return jsonResponse(
+      { error: "bad_request", message: "That table cannot be written here." },
+      400,
+    );
   }
 
   if (request.method === "POST") {
-    const rows = Array.isArray(body?.["rows"]) ? (body["rows"] as Array<Record<string, unknown>>) : null;
+    const rows = Array.isArray(body?.["rows"])
+      ? (body["rows"] as Array<Record<string, unknown>>)
+      : null;
     if (!rows?.length) {
       return jsonResponse({ error: "bad_request", message: "Nothing to save." }, 400);
     }
@@ -383,7 +405,10 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
         cleanRow(projectPatch, true),
       );
       if (!patched.ok) {
-        const failure = (await patched.clone().json().catch(() => null)) as {
+        const failure = (await patched
+          .clone()
+          .json()
+          .catch(() => null)) as {
           message?: string;
         } | null;
         return jsonResponse(
@@ -405,7 +430,10 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
         "DELETE",
       );
       if (!cleared.ok) {
-        const failure = (await cleared.clone().json().catch(() => null)) as {
+        const failure = (await cleared
+          .clone()
+          .json()
+          .catch(() => null)) as {
           message?: string;
         } | null;
         return jsonResponse(
@@ -435,9 +463,10 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     });
     const response = await rest(cfg, caller, table, "POST", uniform);
     if (!response.ok) return response;
-    const payload = (await response.clone().json().catch(() => null)) as
-      | { rows?: Array<{ id?: string }> }
-      | null;
+    const payload = (await response
+      .clone()
+      .json()
+      .catch(() => null)) as { rows?: Array<{ id?: string }> } | null;
     const insertedIds = (payload?.rows ?? [])
       .map((row) => row?.id)
       .filter((id): id is string => typeof id === "string");
