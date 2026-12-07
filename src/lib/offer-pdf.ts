@@ -377,11 +377,22 @@ function drawRenderDisclaimerOnce(doc: jsPDF) {
   chromeText(() => doc.text(renderDisclaimer(), width - 14, height - 15, { align: "right" }));
 }
 
-/** Text that fits the width, ending in an ellipsis rather than cut mid-word. */
-function ellipsize(doc: jsPDF, text: string, maxWidth: number): string {
+/**
+ * Text that fits the width, ending in an ellipsis rather than cut mid-word. The trim is
+ * bounded by the string's own length: a width that never satisfies the comparison - zero,
+ * negative, or NaN from a font the browser has not measured yet - would otherwise spin.
+ */
+export function ellipsize(doc: jsPDF, text: string, maxWidth: number): string {
   if (doc.getTextWidth(text) <= maxWidth) return text;
   let cut = text;
-  while (cut.length > 1 && doc.getTextWidth(`${cut}…`) > maxWidth) cut = cut.slice(0, -1);
+  let guard = 0;
+  while (cut.length > 1 && doc.getTextWidth(`${cut}…`) > maxWidth) {
+    cut = cut.slice(0, -1);
+    guard += 1;
+    if (guard > text.length + 1) {
+      throw new Error(`Text trim did not terminate on a ${text.length}-character label at ${maxWidth}mm.`);
+    }
+  }
   return `${cut.trimEnd()}…`;
 }
 
@@ -2678,13 +2689,21 @@ export function assertTextAboveFooter(
   pageHeight: number,
 ): void {
   const limit = pageHeight - 22;
+  const overflows: string[] = [];
   for (const [pageNumber, bottom] of pageBottoms) {
     const glyphBottom = bottom + 3;
     if (!fitsAboveFooter(pageHeight, glyphBottom)) {
-      throw new Error(
-        `Layout overflow: page ${pageNumber} sets text on a baseline at ${bottom.toFixed(1)}mm (glyph bottom ${glyphBottom.toFixed(1)}mm), past the footer line at ${limit.toFixed(1)}mm on a ${pageHeight.toFixed(0)}mm page.`,
+      overflows.push(
+        `page ${pageNumber} sets text on a baseline at ${bottom.toFixed(1)}mm (glyph bottom ${glyphBottom.toFixed(1)}mm)`,
       );
     }
+  }
+  if (overflows.length > 0) {
+    // Every page is named, not just the first: fixing one overflow only to meet the next
+    // wastes a whole round trip.
+    throw new Error(
+      `Layout overflow on a ${pageHeight.toFixed(0)}mm page, past the footer line at ${limit.toFixed(1)}mm: ${overflows.join("; ")}.`,
+    );
   }
 }
 
