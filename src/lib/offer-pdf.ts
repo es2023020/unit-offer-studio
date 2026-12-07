@@ -1,5 +1,6 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
 import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
+import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
@@ -1781,7 +1782,27 @@ function drawFloorPlanPage(
     doc.setTextColor(...brandColor);
     doc.text("ROOM DIMENSIONS", panelX, ty);
     ty += 4;
-    rooms.slice(0, 6).forEach((room) => {
+    // Every dimension the developer published, not the first six. A table showing
+    // six of nine gives the reader no way to know three are missing, so the table
+    // continues onto another page instead of truncating.
+    for (const room of rooms) {
+      if (ty + 6.2 > page.h - 18) {
+        drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
+        doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+        drawSpreadTitle(
+          doc,
+          page,
+          "Architectural Floor Plan & Dimensions (continued)",
+          `Unit ${snapshot.unit.code} · Room dimensions`,
+          "19 · PER-UNIT FLOOR PLAN",
+        );
+        ty = 32;
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8.5);
+        doc.setTextColor(...brandColor);
+        doc.text("ROOM DIMENSIONS (CONTINUED)", panelX, ty);
+        ty += 4;
+      }
       doc.setFillColor(...WHITE);
       doc.setDrawColor(...BORDER);
       doc.rect(panelX, ty, panelW, 6.2, "FD");
@@ -1792,7 +1813,7 @@ function drawFloorPlanPage(
       doc.setFont("helvetica", "bold");
       doc.text(room.dimensions, panelX + panelW - 2.5, ty + 4.3, { align: "right" });
       ty += 6.2;
-    });
+    }
     ty += 6;
   }
 
@@ -1823,7 +1844,19 @@ function drawFloorPlanPage(
   doc.text("Area", colX[1]! + 2, ty + 4.5);
   doc.text("Beds", colX[2]! + 2, ty + 4.5);
   ty += 6.5;
-  rows.slice(0, 6).forEach((row) => {
+  for (const row of rows) {
+    if (ty + 6.5 > page.h - 18) {
+      drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
+      doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+      drawSpreadTitle(
+        doc,
+        page,
+        "Architectural Floor Plan & Dimensions (continued)",
+        `Unit ${snapshot.unit.code} · Specification`,
+        "19 · PER-UNIT FLOOR PLAN",
+      );
+      ty = 32;
+    }
     doc.setFillColor(...WHITE);
     doc.setDrawColor(...BORDER);
     doc.rect(panelX, ty, panelW, 6.5, "FD");
@@ -1834,7 +1867,7 @@ function drawFloorPlanPage(
     doc.text(row[1], colX[1]! + 2, ty + 4.5);
     doc.text(row[2], colX[2]! + 2, ty + 4.5);
     ty += 6.5;
-  });
+  }
 
   ty += 7;
   doc.setFont("helvetica", "bold");
@@ -1940,7 +1973,16 @@ function drawExtraCostsBlock(
   currency: string,
   brandColor: RgbTuple,
 ) {
-  const costs = normaliseExtraCosts(snapshot.extraCosts);
+  const unit = snapshot.unit as unknown as Record<string, unknown>;
+  const clubFee = Number(unit["clubFee"] ?? 0);
+  const clubLabel =
+    (typeof unit["clubFeeLabel"] === "string" && unit["clubFeeLabel"].trim()) || "Club membership";
+  // The club fee is a real per-unit charge the developer's price list states, so it
+  // sits in this block beside the others and never inside the instalment arithmetic.
+  const costs = [
+    ...(clubFee > 0 ? [{ label: clubLabel, amount: clubFee, note: "" as string | null }] : []),
+    ...normaliseExtraCosts(snapshot.extraCosts).filter((cost) => cost.label !== clubLabel),
+  ];
   if (costs.length === 0) return;
 
   const x = 14;
@@ -1996,6 +2038,27 @@ export function continuationLabel(
   return spread ? `${spread} · ${continuation}` : continuation;
 }
 
+/**
+ * The frequency word, hedged when the sales desk chose it rather than the developer.
+ * "12 years quarterly (indicative)" tells the buyer which part is ours without the
+ * document disowning the broker's own offer.
+ */
+/** "estimated" when the percentage is ours; nothing when the developer stated it. */
+function maintenanceMarker(snapshot: OfferSnapshotInput): string {
+  const qualifier = maintenanceQualifier(
+    ((snapshot.unit as unknown as Record<string, unknown>)["maintenanceSource"] as never) ?? null,
+  );
+  return qualifier ? ` (${qualifier})` : "";
+}
+
+function frequencyNote(plan: PaymentPlan & { termsSource?: string | null }): string {
+  const months = plan.monthsBetweenInstallments;
+  const word =
+    months === 1 ? "monthly" : months === 3 ? "quarterly" : months === 6 ? "half-yearly" : months === 12 ? "yearly" : `every ${months} months`;
+  const qualifier = termQualifier((plan.termsSource as never) ?? null);
+  return qualifier ? `  ·  ${word} (${qualifier})` : `  ·  ${word}`;
+}
+
 function drawPaymentPlanSpread(
   doc: jsPDF,
   page: PageFormat,
@@ -2040,7 +2103,7 @@ function drawPaymentPlanSpread(
   doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
   doc.text(
-    `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}  ·  ${scheduleSummary(calculation.installments)}`,
+    `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}  ·  ${scheduleSummary(calculation.installments)}${frequencyNote(plan)}`,
     page.w - 17,
     y + 7,
     { align: "right" },
@@ -2162,7 +2225,7 @@ function drawPaymentPlanSpread(
   doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
   doc.text(
-    `Maintenance Reserve (separate lump sum): ${formatCurrency(calculation.maintenanceAmount, currency)}`,
+    `Maintenance Reserve (separate lump sum): ${formatCurrency(calculation.maintenanceAmount, currency)}${maintenanceMarker(snapshot)}`,
     14,
     y,
   );

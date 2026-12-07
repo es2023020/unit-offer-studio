@@ -2419,7 +2419,11 @@ function fromPlanRecord(record: PlanRecord): PaymentPlan {
     garageInstallments: record.garage_installments,
     validityStart: record.validity_start,
     validityEnd: record.validity_end,
-  };
+    // The source travels with the term into the snapshot, so the page can hedge the
+    // frequency without asking the database at export time.
+    termsSource: record.terms_source ?? null,
+    termsDocument: record.terms_document ?? null,
+  } as PaymentPlan & { termsSource?: string | null; termsDocument?: string | null };
 }
 
 function toOfferUnit(unit: Unit): OfferUnit {
@@ -2438,6 +2442,12 @@ function toOfferUnit(unit: Unit): OfferUnit {
     priceValidUntil: unit.price_valid_until,
     maintenancePercent: unit.maintenance_percent,
     maintenanceBase: unit.maintenance_base,
+    maintenanceSource: unit.maintenance_source ?? null,
+    maintenanceDocument: unit.maintenance_document ?? null,
+    clubFee: unit.club_fee ?? null,
+    clubFeeLabel: unit.club_fee_label ?? null,
+    basePrice: unit.base_price ?? null,
+    finishingPrice: unit.finishing_price ?? null,
   };
 }
 

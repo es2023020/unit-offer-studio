@@ -16,6 +16,9 @@ export type PaymentScheduleRow = {
 };
 
 export type PaymentPlan = {
+  /** Who stated the frequency and terms. Null means not recorded yet. */
+  termsSource?: "developer_document" | "sales_desk" | null;
+  termsDocument?: string | null;
   name: string;
   discountPercent: number;
   startDate: string;
@@ -47,6 +50,15 @@ export type OfferUnit = {
   priceValidUntil: string | null;
   maintenancePercent: number;
   maintenanceBase: "list_price" | "list_plus_garage" | "plan_price";
+  /** Who stated the maintenance percentage: the developer's document, or the desk. */
+  maintenanceSource?: "developer_document" | "sales_desk" | null;
+  maintenanceDocument?: string | null;
+  /** Club membership charged outside the unit price, as the price list states it. */
+  clubFee?: number | null;
+  clubFeeLabel?: string | null;
+  /** The price split the developer states, when the price list splits it. */
+  basePrice?: number | null;
+  finishingPrice?: number | null;
 };
 
 export type PaymentInstallment = {
