@@ -1993,10 +1993,16 @@ function drawFloorPlanPage(
     // Every dimension the developer published, not the first six. A table showing
     // six of nine gives the reader no way to know three are missing, so the table
     // continues onto another page instead of truncating.
-    const labelW = panelW * 0.56;
+    // Two measured columns: the label wraps inside its own width, the value wraps inside
+    // its own, and the row grows to whichever needs more lines. A long pair like
+    // "Master Bedroom 1 - Bathroom - Dressing" with three ranges in the value used to
+    // collide in the middle of the row.
+    const labelW = panelW * 0.44;
+    const valueW = panelW - labelW - 7;
     for (const room of rooms) {
-      const labelLines = doc.splitTextToSize(String(room.room ?? ""), labelW - 3) as string[];
-      const rowH = Math.max(6.2, labelLines.length * 3.6 + 2.6);
+      const labelLines = doc.splitTextToSize(String(room.room ?? ""), labelW) as string[];
+      const valueLines = doc.splitTextToSize(String(room.dimensions ?? ""), valueW) as string[];
+      const rowH = Math.max(6.2, Math.max(labelLines.length, valueLines.length) * 3.6 + 2.6);
       if (ty + rowH > contentBottom(page)) {
         drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
         doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
@@ -2023,7 +2029,7 @@ function drawFloorPlanPage(
       // A label that does not fit wraps inside its column instead of running into the value.
       doc.text(labelLines, panelX + 2.5, ty + 4.3, { lineHeightFactor: 1.15 });
       doc.setFont("helvetica", "bold");
-      doc.text(String(room.dimensions ?? ""), panelX + panelW - 2.5, ty + 4.3, { align: "right" });
+      doc.text(valueLines, panelX + panelW - 2.5, ty + 4.3, { align: "right", lineHeightFactor: 1.15 });
       ty += rowH;
     }
     ty += 6;
@@ -2256,6 +2262,7 @@ function drawExtraCostsBlock(
   const rowHeight = 7;
   const captionLines = doc.splitTextToSize(extraCostsCaption(), width - 12) as string[];
   const height = 10 + costs.length * rowHeight + captionLines.length * 4 + 4;
+  guardWithin(page, rowsTop + height, "the separately charged costs block");
 
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
@@ -2422,7 +2429,8 @@ function drawPaymentPlanSpread(
   y = drawTableHeader(y);
   let printedRows = 0;
   for (const row of calculation.installments) {
-    if (y > page.h - 26) {
+    // The totals row needs 11mm under the last row, so the break reserves it.
+    if (y + 11 > contentBottom(page)) {
       doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
       continuationPages.push(doc.getCurrentPageInfo().pageNumber);
       drawSpreadTitle(
@@ -2491,6 +2499,7 @@ function drawPaymentPlanSpread(
   }
   doc.text(formatCurrency(sumTotal, currency), cols.total, y + 5.4, { align: "right" });
   y += 11;
+  guardWithin(page, y, "the payment schedule totals");
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
