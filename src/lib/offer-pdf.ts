@@ -422,10 +422,10 @@ function readDossier(project: Record<string, unknown>): Partial<ProposalDossier>
 
 /**
  * Explains why a full 23-spread proposal export would come out with nothing in
- * it, or returns null when the document has real content. Brochure pages on
- * their own are enough, so an imperfect project still exports; the export is
- * only refused when it would have neither a tagged brochure image nor a dossier
- * image to show.
+ * it, or returns null when the document has real content. A tagged brochure
+ * image or any filled-in 23-page content (the dossier the studio spreads print,
+ * images or text) is enough, so an imperfect project still exports; the export
+ * is only refused when the document would have nothing at all to show.
  */
 export function describeEmptyProposalExport(snapshot: OfferSnapshotInput): string[] | null {
   if (!snapshot.fullProposal) return null;
@@ -450,7 +450,16 @@ export function describeEmptyProposalExport(snapshot: OfferSnapshotInput): strin
         value.startsWith("http")),
   );
 
-  if (hasBrochureImage || hasDossierImage) return null;
+  const hasDossierContent = Object.values(dossier).some((value) => {
+    if (typeof value === "string") return value.trim().length > 0;
+    if (typeof value === "number") return true;
+    if (Array.isArray(value)) {
+      return value.some((item) => String(item ?? "").trim().length > 0);
+    }
+    return false;
+  });
+
+  if (hasBrochureImage || hasDossierImage || hasDossierContent) return null;
 
   const gaps: string[] = [];
   const projectName = readText(snapshot.project, "name") || "this project";
