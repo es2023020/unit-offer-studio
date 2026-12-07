@@ -399,6 +399,13 @@ function copyColumn(page: PageFormat, hasImage: boolean): { x: number; w: number
   return { x, w: page.w - 14 - x };
 }
 
+/**
+ * Type for a text-only spread. A page with no picture is set like a page, not like a
+ * column: larger body, real leading, and a heading with room above the copy. Short copy
+ * stays short - the measure is wide so two bullets read as composed, not as a leftover.
+ */
+const TEXT_PAGE = { label: 13, body: 12.2, leading: 6.4, headingGap: 13, labelGap: 8 } as const;
+
 function drawImageOrArchitecturalFrame(
   doc: jsPDF,
   img: LoadedImage | null | undefined,
@@ -933,15 +940,21 @@ function drawStudioStaticSpread(
       const copyX = overviewCol.x;
       const copyW = overviewCol.w;
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
+      doc.setFontSize(textOnly ? TEXT_PAGE.label : 9);
       doc.setTextColor(...brandColor);
-      doc.text("PROJECT OVERVIEW", copyX, frameY + 6);
+      doc.text("PROJECT OVERVIEW", copyX, frameY + (textOnly ? TEXT_PAGE.labelGap : 6));
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(textOnly ? 11.5 : 9.5);
+      doc.setFontSize(textOnly ? TEXT_PAGE.body : 9.5);
       doc.setTextColor(...INK);
       const ovLines = doc.splitTextToSize(dossier.overview_text || "", copyW) as string[];
-      doc.text(ovLines, copyX, frameY + 14);
-      const listY = frameY + 18 + ovLines.length * (textOnly ? 5.6 : 4.8);
+      doc.text(ovLines, copyX, frameY + (textOnly ? TEXT_PAGE.headingGap : 14), {
+        lineHeightFactor: textOnly ? 1.5 : 1.15,
+      });
+      const listY =
+        frameY +
+        (textOnly
+          ? TEXT_PAGE.headingGap + ovLines.length * TEXT_PAGE.leading + 6
+          : 18 + ovLines.length * 4.8);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
@@ -1096,7 +1109,7 @@ function drawStudioStaticSpread(
         doc.text(`${gateCount} Dedicated Gates`, accessCol.x + 5, frameY + 18);
       } else {
         doc.setFont("helvetica", "normal");
-        doc.setFontSize(9);
+        doc.setFontSize(accessImg ? 9 : 11.5);
         doc.setTextColor(...INK);
         const routeLines = doc.splitTextToSize(
           (dossier as unknown as Record<string, unknown>)["access_routes_note"] as string || DEVELOPER_PARAGRAPHS.accessRoutes.text,
@@ -1221,17 +1234,22 @@ function drawStudioStaticSpread(
         brandColor,
         "Business Park & Dining Promenade Render",
       );
+      const bdText = !bdImg;
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
+      doc.setFontSize(bdText ? TEXT_PAGE.label : 8.5);
       doc.setTextColor(...brandColor);
-      doc.text("BUSINESS PARK", bdCol.x, frameY + 6);
+      doc.text("BUSINESS PARK", bdCol.x, frameY + (bdText ? TEXT_PAGE.labelGap : 6));
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.2);
+      doc.setFontSize(bdText ? TEXT_PAGE.body : 9.2);
       doc.setTextColor(...INK);
       const bpLines = doc.splitTextToSize(dossier.business_park_text || "", bdCol.w) as string[];
-      doc.text(bpLines, bdCol.x, frameY + 13);
+      doc.text(bpLines, bdCol.x, frameY + (bdText ? TEXT_PAGE.headingGap : 13), {
+        lineHeightFactor: bdText ? 1.5 : 1.15,
+      });
 
-      const fbY = frameY + 20 + bpLines.length * 4.8;
+      const fbY =
+        frameY +
+        (bdText ? TEXT_PAGE.headingGap + bpLines.length * TEXT_PAGE.leading + 8 : 20 + bpLines.length * 4.8);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
@@ -1266,17 +1284,22 @@ function drawStudioStaticSpread(
         brandColor,
         "Entertainment Area & Outlets Render",
       );
+      const entText = !entImg;
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
+      doc.setFontSize(entText ? TEXT_PAGE.label : 8.5);
       doc.setTextColor(...brandColor);
-      doc.text("ENTERTAINMENT AREA", entCol.x, frameY + 6);
+      doc.text("ENTERTAINMENT AREA", entCol.x, frameY + (entText ? TEXT_PAGE.labelGap : 6));
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.2);
+      doc.setFontSize(entText ? TEXT_PAGE.body : 9.2);
       doc.setTextColor(...INK);
       const eaLines = doc.splitTextToSize(dossier.entertainment_area_text || "", entCol.w) as string[];
-      doc.text(eaLines, entCol.x, frameY + 13);
+      doc.text(eaLines, entCol.x, frameY + (entText ? TEXT_PAGE.headingGap : 13), {
+        lineHeightFactor: entText ? 1.5 : 1.15,
+      });
 
-      const outY = frameY + 20 + eaLines.length * 4.8;
+      const outY =
+        frameY +
+        (entText ? TEXT_PAGE.headingGap + eaLines.length * TEXT_PAGE.leading + 8 : 20 + eaLines.length * 4.8);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
