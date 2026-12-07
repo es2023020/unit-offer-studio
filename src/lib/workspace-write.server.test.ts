@@ -97,3 +97,51 @@ describe("writing rows and reading them back", () => {
     expect(((await response.json()) as { error: string }).error).toBe("unverified");
   });
 });
+
+describe("replacing a project's rows in one request", () => {
+  it("clears the old rows before writing the new ones, and counts what landed", async () => {
+    const calls: Array<{ method: string; url: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ method, url });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: COMPANY, role: "admin" }]);
+        }
+        if (method === "DELETE") return json([]);
+        if (method === "POST" && url.includes("/rest/v1/brochure_pages")) {
+          return json([{ id: "p1" }, { id: "p2" }]);
+        }
+        if (method === "GET" && url.includes("/rest/v1/brochure_pages")) {
+          return json([{ id: "p1" }], 200, { "content-range": "0-0/2" });
+        }
+        return json([]);
+      }),
+    );
+
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/write", {
+        method: "POST",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({
+          table: "brochure_pages",
+          rows: ROWS,
+          replaceProjectId: "proj-1",
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { written: number }).written).toBe(2);
+
+    const order = calls.map((call) => `${call.method} ${call.url.split("/rest/v1/")[1] ?? ""}`);
+    const deleteAt = order.findIndex((entry) => entry.startsWith("DELETE brochure_pages?project_id="));
+    const postAt = order.findIndex((entry) => entry.startsWith("POST brochure_pages"));
+    // The delete is part of the same request and happens first, so no other upload
+    // can land between the two.
+    expect(deleteAt).toBeGreaterThanOrEqual(0);
+    expect(postAt).toBeGreaterThan(deleteAt);
+  });
+});

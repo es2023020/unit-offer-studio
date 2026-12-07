@@ -114,6 +114,25 @@ export async function persistRows<T extends Record<string, unknown>>(
   return saved;
 }
 
+/**
+ * Replace every row of a table for one project, in one request.
+ *
+ * Delete-then-insert from the browser is two calls that can interleave; the
+ * server does both in order and reads the result back, so a half-finished
+ * replace cannot exist.
+ */
+export async function replaceRowsForProject<T extends Record<string, unknown>>(
+  table: string,
+  projectId: string,
+  rows: T[],
+): Promise<{ rows: T[]; written: number }> {
+  return await request<{ rows: T[]; written: number }>("/api/workspace/write", "POST", {
+    table,
+    rows,
+    replaceProjectId: projectId,
+  });
+}
+
 export async function updateRow<T extends Record<string, unknown>>(
   table: string,
   id: string,

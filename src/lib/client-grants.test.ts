@@ -95,12 +95,13 @@ function clientInserts(): Map<string, string[]> {
 }
 
 /**
- * Writes the browser still makes that the database refuses. Every entry here is a
- * real, known failure, not a permitted exception: the audit insert fails with
- * 42501 on every call, silently, because the tenancy migration revoked INSERT on
- * audit_logs from authenticated. Fixing it needs an audit write the server owns.
+ * Writes the browser still makes that the database refuses. Empty on purpose: the
+ * last entry was audit_logs, whose INSERT the tenancy migration revoked, and the
+ * browser no longer writes it - the audit row is written by the server route that
+ * performs the action. If something is added here it must be a reported failure,
+ * not a permitted exception.
  */
-const KNOWN_REFUSED_WRITES = new Set(["audit_logs"]);
+const KNOWN_REFUSED_WRITES = new Set<string>();
 
 describe("the tables the browser queries", () => {
   const tables = clientTables();
@@ -133,9 +134,11 @@ describe("the tables the browser queries", () => {
     expect(refused).toEqual([]);
   });
 
-  it("keeps the known refused writes to the ones we have reported", () => {
-    // If audit_logs ever gains its grant, this list must shrink rather than rot.
-    const stillRefused = [...KNOWN_REFUSED_WRITES].filter((table) => !grants.insert.has(table));
-    expect(stillRefused).toEqual([...KNOWN_REFUSED_WRITES]);
+  it("has no refused writes left, and none for audit_logs", () => {
+    // The audit row is the server's job now, so nothing the browser writes is
+    // refused. A new entry here means a write we know fails.
+    expect([...KNOWN_REFUSED_WRITES]).toEqual([]);
+    expect(grants.insert.has("audit_logs")).toBe(false);
+    expect(clientInserts().has("audit_logs")).toBe(false);
   });
 });

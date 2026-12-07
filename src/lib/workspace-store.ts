@@ -25,7 +25,6 @@ import {
   deleteProjectFromSupabase,
   deleteUnitFromSupabase,
   fetchWorkspaceFromSupabase,
-  syncAuditLogToSupabase,
   syncBrochurePagesToSupabase,
   syncBuildingToSupabase,
   syncBuildingTypeToSupabase,
@@ -1561,7 +1560,13 @@ export async function ensureWorkspaceHydrated(): Promise<void> {
   if (hydratedThisSession) return;
   hydrationInFlight = hydrateFromSupabase()
     .then((ok) => {
-      if (ok) hydratedThisSession = true;
+      if (ok) {
+        hydratedThisSession = true;
+        // A fresh hydration counts as a refresh: the app shell mounts right after
+        // and asks for fresh data, which would otherwise be a second batch on the
+        // same sign-in.
+        lastRefreshAt = Date.now();
+      }
       return ok;
     })
     .catch(() => false)
@@ -2469,7 +2474,8 @@ function recordAudit(
   };
   logs.unshift(created);
   data.auditLogs = logs.slice(0, 250);
-  syncAuditLogToSupabase(created);
+  // Kept locally for the flag-off path; the database row is written by the
+  // server route that performs the action.
 }
 
 export function listAuditLogs(): AuditLogEntry[] {

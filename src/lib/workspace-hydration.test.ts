@@ -113,12 +113,21 @@ describe("staying fresh without looping", () => {
     expect(fetchWorkspace).toHaveBeenCalledTimes(2);
   });
 
+  it("does not refetch on the first mount right after hydrating", async () => {
+    // The app shell asks for fresh data when it mounts, which is the moment after
+    // sign-in hydrated. That must not be a second batch: one sign-in, one batch.
+    await store.ensureWorkspaceHydrated();
+    await store.refreshWorkspace();
+    await store.refreshWorkspace();
+    expect(fetchWorkspace).toHaveBeenCalledTimes(1);
+  });
+
   it("throttles a burst of focus and navigation events", async () => {
     await store.ensureWorkspaceHydrated();
+    await store.refreshWorkspace(0);
     await store.refreshWorkspace(30_000);
     await store.refreshWorkspace(30_000);
-    await store.refreshWorkspace(30_000);
-    // One hydration plus one refresh: the rest are inside the window.
+    // One hydration plus one deliberate refresh: the rest are inside the window.
     expect(fetchWorkspace).toHaveBeenCalledTimes(2);
   });
 });

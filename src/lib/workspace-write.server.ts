@@ -325,6 +325,33 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     if (!rows?.length) {
       return jsonResponse({ error: "bad_request", message: "Nothing to save." }, 400);
     }
+    // A replace is one request, not two. The browser used to delete the old set
+    // and then insert the new one, and two uploads interleaving could land the
+    // delete after the insert, leaving exactly zero rows - which is what the
+    // brochure pages showed while the toast said they were ready.
+    const replaceProjectId =
+      typeof body?.["replaceProjectId"] === "string" ? (body["replaceProjectId"] as string) : "";
+    if (replaceProjectId) {
+      const cleared = await rest(
+        cfg,
+        caller,
+        `${table}?project_id=eq.${encodeURIComponent(replaceProjectId)}`,
+        "DELETE",
+      );
+      if (!cleared.ok) {
+        const failure = (await cleared.clone().json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        return jsonResponse(
+          {
+            error: "write_failed",
+            message:
+              failure?.message ?? "The old rows could not be cleared, so nothing was replaced.",
+          },
+          400,
+        );
+      }
+    }
     const prepared: Array<Record<string, unknown>> = rows.map((row) => ({
       ...cleanRow(row, false),
       company_id: caller.companyId,

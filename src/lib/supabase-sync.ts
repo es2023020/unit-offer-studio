@@ -179,6 +179,7 @@ export function deleteInviteFromSupabase(inviteId: string): void {
   runSupabaseSync((client) => client.from("project_invites").delete().eq("id", inviteId));
 }
 
-export function syncAuditLogToSupabase(entry: AuditLogEntry): void {
-  runSupabaseSync((client) => client.from("audit_logs").insert(entry));
-}
+// The audit trail is written on the server, by the route that performs the
+// action, with the caller as its actor. The browser must never insert an audit
+// row: the table refuses the authenticated role (the tenancy migration revoked
+// INSERT), so the only thing a client insert could do is fail silently.

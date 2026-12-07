@@ -5,7 +5,14 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import { nitro } from "nitro/vite";
 import viteReact from "@vitejs/plugin-react";
 
+// Baked into the bundle at build time so /api/build-info can answer with the
+// moment this build was made. The commit comes from Vercel at runtime.
+const BUILD_TIME = new Date().toISOString();
+
 export default defineConfig(({ command }) => ({
+  define: {
+    __BUILD_TIME__: JSON.stringify(BUILD_TIME),
+  },
   server: {
     host: "0.0.0.0",
     port: 3000,

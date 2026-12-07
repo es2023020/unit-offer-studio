@@ -64,6 +64,19 @@ export default {
       if (url.pathname.startsWith("/api/workspace/")) {
         return await handleWorkspaceWrite(request);
       }
+      if (url.pathname === "/api/build-info") {
+        // Which build is live, as a fact rather than an inference from behaviour.
+        return new Response(
+          JSON.stringify({
+            commit: process.env["VERCEL_GIT_COMMIT_SHA"] ?? "unknown",
+            ref: process.env["VERCEL_GIT_COMMIT_REF"] ?? "unknown",
+            builtAt: __BUILD_TIME__,
+          }),
+          {
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          },
+        );
+      }
       if (url.pathname === "/api/units/import") {
         return await handleUnitsImport(request);
       }

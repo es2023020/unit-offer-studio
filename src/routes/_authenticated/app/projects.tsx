@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowDown,
@@ -21,11 +21,13 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { createUploadGate } from "@/lib/upload-gate";
 import {
   deleteWhere,
   hasServerSession,
   persistIfSignedIn,
   persistRows,
+  replaceRowsForProject,
   updateRow,
 } from "@/lib/workspace-write";
 import {
@@ -407,6 +409,7 @@ function ProjectsPage() {
 
   async function uploadMasterPlan(file: File | undefined) {
     if (!activeProject || !file) return;
+    const projectId = activeProject.id;
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
     const isImage = file.type.startsWith("image/");
     if (!isPdf && !isImage) {
@@ -426,8 +429,8 @@ function ProjectsPage() {
           type: "image/png",
         });
       }
-      const path = await uploadProjectAsset(activeProject.id, "master-plan", assetFile);
-      await saveProjectPatch(activeProject.id, { master_plan_path: path });
+      const path = await uploadProjectAsset(projectId, "master-plan", assetFile);
+      await saveProjectPatch(projectId, { master_plan_path: path });
       setNotice("Master plan uploaded. Select a building and click the plan to place its pin.");
       await router.invalidate();
     } catch (cause) {
@@ -446,6 +449,7 @@ function ProjectsPage() {
 
   async function uploadUnnumberedMasterPlan(file: File | undefined) {
     if (!activeProject || !file) return;
+    const projectId = activeProject.id;
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
     const isImage = file.type.startsWith("image/");
     if (!isPdf && !isImage) {
@@ -465,8 +469,8 @@ function ProjectsPage() {
           type: "image/png",
         });
       }
-      const path = await uploadProjectAsset(activeProject.id, "unnumbered-master-plan", assetFile);
-      await saveProjectPatch(activeProject.id, { unnumbered_master_plan_path: path });
+      const path = await uploadProjectAsset(projectId, "unnumbered-master-plan", assetFile);
+      await saveProjectPatch(projectId, { unnumbered_master_plan_path: path });
       // Say exactly what this plan is for: the numbered plan is the one the pin
       // canvas draws, and saying otherwise reads as a failed upload.
       setNotice(
@@ -493,6 +497,7 @@ function ProjectsPage() {
 
   async function uploadLogo(file: File | undefined) {
     if (!activeProject || !file) return;
+    const projectId = activeProject.id;
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
     const isImage = file.type.startsWith("image/");
     if (!isImage && !isPdf) {
@@ -512,8 +517,8 @@ function ProjectsPage() {
           type: "image/png",
         });
       }
-      const path = await uploadProjectAsset(activeProject.id, "logo", assetFile);
-      await saveProjectPatch(activeProject.id, { logo_path: path });
+      const path = await uploadProjectAsset(projectId, "logo", assetFile);
+      await saveProjectPatch(projectId, { logo_path: path });
       setNotice("Developer logo updated.");
       await router.invalidate();
     } catch (cause) {
@@ -534,6 +539,7 @@ function ProjectsPage() {
 
   async function uploadProjectLogo(file: File | undefined) {
     if (!activeProject || !file) return;
+    const projectId = activeProject.id;
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
     const isImage = file.type.startsWith("image/");
     if (!isImage && !isPdf) {
@@ -552,8 +558,8 @@ function ProjectsPage() {
           type: "image/png",
         });
       }
-      const path = await uploadProjectAsset(activeProject.id, "project-logo", assetFile);
-      await saveProjectPatch(activeProject.id, { project_logo_path: path });
+      const path = await uploadProjectAsset(projectId, "project-logo", assetFile);
+      await saveProjectPatch(projectId, { project_logo_path: path });
       setNotice("Project logo updated for Cover right half.");
       await router.invalidate();
     } catch (cause) {
@@ -577,6 +583,7 @@ function ProjectsPage() {
     file: File | undefined,
   ) {
     if (!activeProject || !dossierDraft || !file) return;
+    const projectId = activeProject.id;
     if (!file.type.startsWith("image/") && file.type !== "application/pdf") {
       setError("Choose an image or PDF render for this spread.");
       return;
@@ -593,10 +600,10 @@ function ProjectsPage() {
           type: "image/png",
         });
       }
-      const path = await uploadProjectAsset(activeProject.id, `dossier-${String(field)}`, assetFile);
+      const path = await uploadProjectAsset(projectId, `dossier-${String(field)}`, assetFile);
       const next = { ...dossierDraft, [field]: path };
       setDossierDraft(next);
-      await saveProjectPatch(activeProject.id, { proposal_dossier: next });
+      await saveProjectPatch(projectId, { proposal_dossier: next });
       setNotice("Spread visual uploaded.");
       await router.invalidate();
     } catch (cause) {
@@ -609,11 +616,12 @@ function ProjectsPage() {
   async function handleSaveDossier(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeProject || !dossierDraft) return;
+    const projectId = activeProject.id;
     setError("");
     setNotice("");
     setBusy(true);
     try {
-      await saveProjectPatch(activeProject.id, { proposal_dossier: dossierDraft });
+      await saveProjectPatch(projectId, { proposal_dossier: dossierDraft });
       setNotice("23-page proposal dossier content saved.");
       await router.invalidate();
     } catch (cause) {
@@ -629,26 +637,34 @@ function ProjectsPage() {
    * once; when a real session exists they are then written to the database, and
    * a failure is shown instead of being reported as saved.
    */
+  const uploadGate = useRef(createUploadGate());
+
   async function persistBrochurePages(projectId: string) {
     if (!(await hasServerSession())) return;
     const rows = listBrochurePages().filter((page) => page.project_id === projectId);
-    // Replace on the server rather than insert over the old set: page numbers are
-    // unique per project, so a second upload conflicted and the pages were lost.
-    await deleteWhere("brochure_pages", { project_id: projectId });
     if (!rows.length) return;
-    const saved = await persistRows(
+    // One request clears the old set and writes the new one. Two calls from here
+    // could interleave with a second upload and leave zero rows; the server does
+    // both in order and answers with the count it read back.
+    const result = await replaceRowsForProject(
       "brochure_pages",
+      projectId,
       rows as unknown as Array<Record<string, unknown>>,
     );
-    if (saved.length !== rows.length) {
+    if (result.written !== rows.length) {
       throw new Error(
-        `Only ${saved.length} of ${rows.length} brochure pages were saved. Reload the project and try again.`,
+        `The database kept ${result.written} of ${rows.length} brochure pages. Reload the project and check before uploading again.`,
       );
     }
   }
 
   async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
-    if (!activeProject || !fileList?.length) return;
+    // Three inputs feed this and `busy` only updates on the next render, so two
+    // selections a moment apart both started: two uploads, two storage objects,
+    // and two replaces racing each other. The ref is set synchronously.
+    const projectId = activeProject?.id ?? "";
+    if (!projectId || !fileList?.length) return;
+    if (!uploadGate.current.enter()) return;
     const files = Array.from(fileList);
     const firstFile = files[0]!;
     const isPdf =
@@ -678,7 +694,7 @@ function ProjectsPage() {
           }> = [];
           const slotKeys = assignBrochureSlots(files.map(() => ""));
           for (let idx = 0; idx < files.length; idx += 1) {
-            const path = await uploadProjectAsset(activeProject.id, "brochure-pages", files[idx]!);
+            const path = await uploadProjectAsset(projectId, "brochure-pages", files[idx]!);
             rows.push({
               page_number: idx + 1,
               image_path: path,
@@ -687,14 +703,14 @@ function ProjectsPage() {
               include_in_offer: slotKeys[idx] != null,
             });
           }
-          replaceBrochurePages(activeProject.id, rows);
-          await persistBrochurePages(activeProject.id);
+          replaceBrochurePages(projectId, rows);
+          await persistBrochurePages(projectId);
         } else {
           for (const imageFile of files) {
-            const path = await uploadProjectAsset(activeProject.id, "brochure-pages", imageFile);
-            addBrochurePage(activeProject.id, path);
+            const path = await uploadProjectAsset(projectId, "brochure-pages", imageFile);
+            addBrochurePage(projectId, path);
           }
-          await persistBrochurePages(activeProject.id);
+          await persistBrochurePages(projectId);
         }
         setNotice(
           files.length === 1 ? "Brochure page added." : `${files.length} brochure pages ready.`,
@@ -705,7 +721,7 @@ function ProjectsPage() {
 
       const [{ renderPdfPages, extractPdfPageTexts }, originalPath] = await Promise.all([
         import("@/lib/pdf-pages"),
-        uploadProjectAsset(activeProject.id, "brochure", firstFile),
+        uploadProjectAsset(projectId, "brochure", firstFile),
       ]);
       const [images, pageTexts] = await Promise.all([
         renderPdfPages(firstFile, { scale: 1.4 }),
@@ -731,7 +747,7 @@ function ProjectsPage() {
         const slot = slotKeys[index] ?? null;
         rows.push({
           page_number: number,
-          image_path: await uploadProjectAsset(activeProject.id, "brochure-pages", pageFile),
+          image_path: await uploadProjectAsset(projectId, "brochure-pages", pageFile),
           page_type: number === 1 ? "cover" : "overview",
           slot_key: slot,
           include_in_offer: slot != null,
@@ -739,14 +755,14 @@ function ProjectsPage() {
         });
       }
       if (mode === "append") {
-        appendBrochurePages(activeProject.id, rows);
+        appendBrochurePages(projectId, rows);
       } else {
-        replaceBrochurePages(activeProject.id, rows);
+        replaceBrochurePages(projectId, rows);
       }
-      await persistBrochurePages(activeProject.id);
-      await saveProjectPatch(activeProject.id, { brochure_pdf_path: originalPath });
+      await persistBrochurePages(projectId);
+      await saveProjectPatch(projectId, { brochure_pdf_path: originalPath });
       if (await hasServerSession()) {
-        await updateRow("projects", activeProject.id, { brochure_pdf_path: originalPath });
+        await updateRow("projects", projectId, { brochure_pdf_path: originalPath });
       }
       setNotice(
         `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`,
@@ -756,6 +772,7 @@ function ProjectsPage() {
       setError(cause instanceof Error ? cause.message : "The brochure could not be prepared.");
       setNotice("");
     } finally {
+      uploadGate.current.leave();
       setBusy(false);
     }
   }
@@ -775,6 +792,7 @@ function ProjectsPage() {
 
   async function bulkUploadFloorPlans(fileList: FileList) {
     if (!activeProject || !fileList.length) return;
+    const projectId = activeProject.id;
     const files = Array.from(fileList);
     setBusy(true);
     setError("");
@@ -809,9 +827,9 @@ function ProjectsPage() {
             const label =
               pages.length === 1 ? makeUniqueName(baseName) : makeUniqueName(`${baseName} Page ${i + 1}`);
             const imgFile = new File([pageBlob], `${label}.png`, { type: "image/png" });
-            const path = await uploadProjectAsset(activeProject.id, "floor-plans", imgFile);
+            const path = await uploadProjectAsset(projectId, "floor-plans", imgFile);
             const created = await saveNewBuildingType({
-              project_id: activeProject.id,
+              project_id: projectId,
               name: label,
               specifications: [
                 {
@@ -826,9 +844,9 @@ function ProjectsPage() {
           }
         } else if (file.type.startsWith("image/")) {
           const label = makeUniqueName(baseName);
-          const path = await uploadProjectAsset(activeProject.id, "floor-plans", file);
+          const path = await uploadProjectAsset(projectId, "floor-plans", file);
           const created = await saveNewBuildingType({
-            project_id: activeProject.id,
+            project_id: projectId,
             name: label,
             specifications: [
               {
@@ -974,6 +992,7 @@ function ProjectsPage() {
 
   async function uploadProjectDocuments(fileList: FileList) {
     if (!activeProject || !fileList.length) return;
+    const projectId = activeProject.id;
     const files = Array.from(fileList);
     if (files.some((f) => f.size > 50 * 1024 * 1024)) {
       setError("Each uploaded document must be 50 MB or smaller.");
@@ -983,9 +1002,9 @@ function ProjectsPage() {
     setError("");
     try {
       for (const file of files) {
-        const path = await uploadProjectAsset(activeProject.id, `vault-${docCategory}`, file);
+        const path = await uploadProjectAsset(projectId, `vault-${docCategory}`, file);
         createProjectDocument({
-          project_id: activeProject.id,
+          project_id: projectId,
           name: file.name,
           category: docCategory,
           mime_type: file.type || "application/octet-stream",
