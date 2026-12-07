@@ -3,6 +3,7 @@ import {
   type OfferSnapshotInput,
   type PaymentScheduleRow,
 } from "@/lib/offer-engine";
+import { withOnlyEnteredFacts } from "@/lib/offer-dossier-facts";
 import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
 import { writesPending } from "@/lib/workspace-write";
 import {
@@ -397,7 +398,11 @@ export function createDefaultProposalDossier(project: {
   const locationName = project.location || "Prime Urban District";
   const hotelBrand = "Vespera Grand Hotel & Residences";
 
-  return {
+  // The template below is a shape, not content: every string it carries is a
+  // claim the admin has not made yet, so it is blanked and the document states the
+  // gap. Only the project's own record supplies a value.
+  return withOnlyEnteredFacts(
+    {
     hotline: project.developer_phone || "19840",
     website: "www.northline-developments.example",
     tagline: `Elevated Waterfront Living in ${locationName}`,
@@ -504,7 +509,10 @@ export function createDefaultProposalDossier(project: {
       { metric: "98%", label: "On-schedule handover record" },
     ],
     developer_image_path: null,
-  };
+    } as ProposalDossier,
+    { hotline: project.developer_phone?.trim() || "" },
+  );
+
 }
 
 function mergeProposalDossier(

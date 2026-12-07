@@ -1,3 +1,5 @@
+import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
+import { describeFeature, specificationRows } from "@/lib/offer-specs";
 import { jsPDF } from "jspdf";
 
 import {
@@ -624,15 +626,16 @@ function drawStudioStaticSpread(
 ) {
   const projectName = readText(snapshot.project, "name") || "Development";
   const developerName = readText(snapshot.project, "developer_name") || projectName;
-  const location = readText(snapshot.project, "location") || "Prime District";
+  const location = readText(snapshot.project, "location");
   const currency = readText(snapshot.project, "currency") || "USD";
   const devEmail = readText(snapshot.project, "developer_email");
   const devPhone = readText(snapshot.project, "developer_phone");
   const disclaimer = readText(snapshot.project, "disclaimer");
   const dossier = readDossier(snapshot.project);
-  const hotline = dossier.hotline || devPhone || "19840";
-  const website = dossier.website || "www.developer.example";
-  const hotelBrand = dossier.hotel_brand?.trim() || "Signature Hospitality Partner";
+  const hotline = dossier.hotline || devPhone;
+  const website = dossier.website;
+  // No invented hospitality partner: an unnamed brand prints as a description.
+  const hotelBrand = dossier.hotel_brand?.trim() || "";
 
   const midX = page.w / 2;
   const leftX = 14;
@@ -764,7 +767,7 @@ function drawStudioStaticSpread(
     doc.setDrawColor(...brandMutedText);
     doc.setLineWidth(0.3);
     doc.rect(12, 12, page.w - 24, page.h - 24);
-    const tagline = dossier.tagline || `Crafted Living at ${projectName}`;
+    const tagline = dossier.tagline || projectName;
     const sub = dossier.tagline_subtitle || `${projectName} · ${location}`;
     doc.setFont("times", "bold");
     doc.setFontSize(28);
@@ -1441,8 +1444,8 @@ function drawStudioStaticSpread(
       drawSpreadTitle(
         doc,
         page,
-        dossier.branded_apartments_title || `${hotelBrand} Branded Apartments`,
-        `Serviced residential living managed with ${hotelBrand}`,
+        dossier.branded_apartments_title || (hotelBrand ? `${hotelBrand} Branded Apartments` : "Branded Residences"),
+        hotelBrand ? `Serviced residential living managed with ${hotelBrand}` : "Serviced residential living",
         "22 · Closing — Branded Residences",
       );
       drawImageOrArchitecturalFrame(
@@ -1453,7 +1456,7 @@ function drawStudioStaticSpread(
         leftW,
         frameH * 0.72,
         brandColor,
-        `${hotelBrand} · Branded Residences Showcase`,
+        hotelBrand ? `${hotelBrand} · Branded Residences Showcase` : "Branded Residences Showcase",
       );
       doc.setFillColor(...brandColor);
       doc.roundedRect(leftX, frameY + frameH * 0.72 + 5, leftW, 20, 1.5, 1.5, "F");
@@ -1506,7 +1509,10 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9.4);
       doc.setTextColor(...INK);
-      const histLines = doc.splitTextToSize(dossier.developer_history || "", leftW) as string[];
+      const histLines = doc.splitTextToSize(
+        dossier.developer_history?.trim() || "Not provided",
+        leftW,
+      ) as string[];
       doc.text(histLines, leftX, histY + 7);
 
       const contactY = page.h - 52;
@@ -1520,14 +1526,14 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8.5);
       doc.setTextColor(...INK);
+      doc.text(salesDeskLine({ hotline, website }), leftX + 4, contactY + 14, {
+        maxWidth: leftW - 8,
+      });
       doc.text(
-        `Hotline: ${hotline}  ·  ${website}`,
-        leftX + 4,
-        contactY + 14,
-        { maxWidth: leftW - 8 },
-      );
-      doc.text(
-        `Advisor: ${offer.agent_name || "Sales Representative"} (${offer.agent_contact || devEmail})`,
+        advisorLine({
+          name: offer.agent_name,
+          contact: offer.agent_contact || devEmail,
+        }),
         leftX + 4,
         contactY + 21,
         { maxWidth: leftW - 8 },
@@ -1540,9 +1546,7 @@ function drawStudioStaticSpread(
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
       doc.text("PROVEN TRACK RECORD", rightX, frameY + 4);
-      const track = Array.isArray(dossier.developer_track_record)
-        ? dossier.developer_track_record.slice(0, 4)
-        : [];
+      const track = trackRecordItems(dossier.developer_track_record);
       track.forEach((item, idx) => {
         const col = idx % 2;
         const row = Math.floor(idx / 2);
@@ -1714,17 +1718,19 @@ function drawFloorPlanPage(
 
   const rawUnit = snapshot.unit as unknown as Record<string, unknown>;
   const terraceVal = rawUnit["terrace_area"] ?? snapshot.buildingType?.["terrace_area"];
-  const dressingVal =
-    (typeof rawUnit["dressing_room"] === "string" && rawUnit["dressing_room"]) ||
-    readText(snapshot.buildingType, "dressing_room") ||
-    "Master dressing suite";
+  // The column holds whatever the sheet had: text, a boolean, or nothing. Printing
+  // it raw put "true" in front of a client, and the old fallback invented a room
+  // the data never claimed.
+  const dressingVal = describeFeature(
+    rawUnit["dressing_room"] ?? snapshot.buildingType?.["dressing_room"],
+  );
   const bathroomsVal = rawUnit["bathrooms"] ?? snapshot.buildingType?.["bathrooms"];
 
   doc.setFillColor(...SURFACE);
   doc.setDrawColor(...BORDER);
   doc.roundedRect(panelX, ty, panelW, 18, 1.5, 1.5, "FD");
   const highlights: Array<[string, string]> = [
-    ["Terrace", typeof terraceVal === "number" ? `${terraceVal} m²` : "Included"],
+    ["Terrace", typeof terraceVal === "number" ? `${terraceVal} m²` : describeFeature(terraceVal)],
     ["Dressing Room", dressingVal],
     ["Bathrooms", typeof bathroomsVal === "number" ? String(bathroomsVal) : `${Math.max(1, snapshot.unit.bedrooms)} bath`],
   ];
@@ -1779,18 +1785,13 @@ function drawFloorPlanPage(
   const specs = Array.isArray(snapshot.buildingType?.["specifications"])
     ? (snapshot.buildingType["specifications"] as Array<Record<string, unknown>>)
     : [];
-  const rows: Array<[string, string, string]> = specs.map((spec) => [
-    String(spec["floor"] ?? "—"),
-    spec["area"] !== undefined ? `${spec["area"]} m²` : "—",
-    spec["bedrooms"] !== undefined ? String(spec["bedrooms"]) : "—",
-  ]);
-  if (!rows.length) {
-    rows.push([
-      snapshot.unit.floor || "Typical",
-      `${snapshot.unit.area} m²`,
-      String(snapshot.unit.bedrooms),
-    ]);
-  }
+  // The unit's own row first, then the type's typical rows: listing only the type
+  // put a 118 m² unit beside the building's 84 m² standard.
+  const rows: Array<[string, string, string]> = specificationRows(specs, {
+    floor: snapshot.unit.floor,
+    area: snapshot.unit.area,
+    bedrooms: snapshot.unit.bedrooms,
+  });
 
   const colX = [panelX, panelX + panelW * 0.44, panelX + panelW * 0.74];
   doc.setFillColor(...brandColor);

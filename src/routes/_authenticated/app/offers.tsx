@@ -535,7 +535,10 @@ function OffersPage() {
     setClientName(source.client_name);
     setClientEmail(source.client_email);
     setClientPhone(source.client_phone);
-    setAgentName(source.agent_name || currentUser?.name || "");
+    // The advisor is who the client calls, so it is a field, not the account that
+    // happens to be signed in: the document used to print the admin's own name as
+    // the client's advisor.
+    setAgentName(source.agent_name || "");
     setAgentContact(source.agent_contact || currentUser?.email || "");
     setOfferDate(todayIsoDate());
     setValidUntil(addDaysIso(todayIsoDate(), settings.defaultOfferValidityDays));
