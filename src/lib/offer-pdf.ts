@@ -1,4 +1,6 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
+import { stripInventedCopy } from "@/lib/offer-legacy-copy";
+import { scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
 import { jsPDF } from "jspdf";
 
@@ -417,7 +419,10 @@ function drawBulletList(
 function readDossier(project: Record<string, unknown>): Partial<ProposalDossier> {
   const raw = project["proposal_dossier"];
   if (raw && typeof raw === "object") {
-    return raw as Partial<ProposalDossier>;
+    // A dossier saved before the template was blanked still holds the old invented
+    // copy, and blanking the template cannot reach stored rows. The known
+    // inventions are removed here, so no deploy can resurrect them.
+    return stripInventedCopy(raw as Record<string, unknown>) as Partial<ProposalDossier>;
   }
   return {};
 }
@@ -1942,7 +1947,7 @@ function drawPaymentPlanSpread(
   doc.setFontSize(8.5);
   doc.setTextColor(...MUTED);
   doc.text(
-    `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}  ·  ${calculation.installments.length} installments`,
+    `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}  ·  ${scheduleSummary(calculation.installments)}`,
     page.w - 17,
     y + 7,
     { align: "right" },

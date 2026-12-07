@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+
+import { cleanRowLabel, installmentLabel, scheduleSummary } from "@/lib/schedule-labels";
+
+describe("payment row labels", () => {
+  it("drops the range left over from a split that no longer exists", () => {
+    // The document printed "Quarterly instalment 1-16 1/48".
+    expect(cleanRowLabel("Quarterly instalment 1-16")).toBe("Quarterly instalment");
+    expect(installmentLabel("Quarterly instalment 1-16", 0, 48)).toBe(
+      "Quarterly instalment 1/48",
+    );
+  });
+
+  it("does not stack numbering on numbering", () => {
+    expect(installmentLabel("Instalment 1/48", 0, 48)).toBe("Instalment 1/48");
+    expect(installmentLabel("Instalment 1/48", 1, 48)).toBe("Instalment 2/48");
+  });
+
+  it("leaves a single payment's wording alone", () => {
+    expect(installmentLabel("Down payment", 0, 1)).toBe("Down payment");
+    expect(installmentLabel("Handover", 0, 1)).toBe("Handover");
+  });
+
+  it("never produces an empty label", () => {
+    expect(cleanRowLabel("")).toBe("Payment");
+    expect(cleanRowLabel("1-16")).toBe("Payment");
+  });
+});
+
+describe("the plan's size", () => {
+  it("states payments and instalments separately", () => {
+    // 48 instalments plus a down payment and a handover row is 50 payments, which
+    // the header called "50 instalments".
+    const rows = [
+      { deliveryMilestone: false },
+      ...Array.from({ length: 48 }, () => ({ deliveryMilestone: false })),
+      { deliveryMilestone: true },
+    ];
+    expect(scheduleSummary(rows)).toBe(
+      "50 scheduled payments  ·  49 instalments  ·  1 handover payment",
+    );
+  });
+
+  it("says nothing rather than zero when there is no schedule", () => {
+    expect(scheduleSummary([])).toBe("No payments scheduled");
+  });
+});

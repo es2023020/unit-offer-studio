@@ -1,4 +1,5 @@
 import { monthsBetween, type PaymentFrequency } from "@/lib/payment-frequency";
+import { installmentLabel } from "@/lib/schedule-labels";
 
 export type PaymentTimingMode = "sequence" | "immediate" | "months_after_start" | "custom_date";
 
@@ -238,7 +239,7 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
       }
 
       return {
-        label: row.installments > 1 ? `${row.label} ${index + 1}/${row.installments}` : row.label,
+        label: installmentLabel(row.label, index, row.installments),
         date,
         percentage: percentage / row.installments,
         rawAmount: (planPrice * percentage) / row.installments / 100,
