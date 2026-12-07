@@ -15,20 +15,23 @@
 -- Shape kept deliberately small: one company per account, two roles (admin,
 -- agent), no per-project permissions, no cross-company sharing.
 --
--- Known gap: the storage policies at the end of this file are created but never
--- exercised. supabase/tests/tenancy_isolation.sql covers table access only, so
--- nothing here proves that a member of one company cannot read another
--- company's files in the unit-offer-assets bucket. Treat the bucket as
--- unverified until a test uploads an object under one company and tries to read
--- it as the other.
+-- Storage: the policies at the end of this file read the company from the first
+-- folder of the object name. supabase/tests/tenancy_isolation.sql exercises them
+-- as two companies: one uploads under its own company folder and the other cannot
+-- see or overwrite it, and an object whose first folder is not a company uuid is
+-- visible to nobody.
 --
--- Editing rules on offers: while an offer is held for approval its author keeps
--- editing the client, unit, pricing and notes, so a typo never has to wait for
--- an admin. What a non-admin cannot change, on any offer, is the approval
--- (status, reason, approver), the price validity date while the offer is held,
--- the company, and the offer number, which is server-assigned. Admins are
--- otherwise unrestricted. This is enforced in guard_offer_update(), not by
--- blocking the row, so the rest of the edit still saves.
+-- Editing rules on offers: while an offer is held for approval its author still
+-- edits the client, unit, pricing and notes, so a typo never has to wait for an
+-- admin. That edit does not happen through a client write. 20261207190000_
+-- revoke_client_writes.sql takes the write grants away from the browser, so the
+-- author's change goes through the server route, which verifies the caller before
+-- it writes anything. What a non-admin cannot change, on any offer, is the
+-- approval (status, reason, approver), the price validity date while the offer is
+-- held, the company, and the offer number, which is server-assigned. Admins are
+-- otherwise unrestricted. guard_offer_update() still enforces those fields on any
+-- path that does write, and src/lib/offers-write.server.test.ts proves the route
+-- applies them.
 --
 -- Safe to re-run: tables use IF NOT EXISTS, columns use IF NOT EXISTS, every
 -- policy and trigger is dropped by name before it is created, and functions use

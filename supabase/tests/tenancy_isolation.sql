@@ -281,32 +281,29 @@ insert into public.tenancy_test_results (assertion) values ('fail');
 
 \set ON_ERROR_STOP on
 
--- 4. The author keeps editing a held offer, but cannot touch the approval.
-with changed as (
-  update public.offers
-     set note = 'edited by author while held',
-         client_phone = '+1 555 0100'
-   where id = :'b_offer'::uuid
-  returning 1
-)
-select (count(*) = 1)::int as ok from changed \gset
-\if :ok
-\echo 'PASS  12  the author edits a held offer note and client phone'
-\else
-\echo 'FAIL  12  the author could not edit a held offer note and client phone'
-insert into public.tenancy_test_results (assertion) values ('fail');
-\endif
-
-select (count(*) = 1 and bool_and(note = 'edited by author while held'))::int as ok
-  from public.offers where id = :'b_offer'::uuid \gset
-\if :ok
-\echo 'PASS  13  that edit is really saved'
-\else
-\echo 'FAIL  13  that edit was not saved'
-insert into public.tenancy_test_results (assertion) values ('fail');
-\endif
-
+-- 4. Client writes are closed on offers. The author's edit of a held offer is a
+-- server route now (src/lib/offers-write.server.test.ts), because the browser has
+-- no write grant after 20261207190000_revoke_client_writes.sql. What this section
+-- proves is that the grant really is gone, and that approval stays unreachable
+-- from a client, whichever layer refuses first.
 \set ON_ERROR_STOP off
+savepoint attempt_client_edit;
+update public.offers
+   set note = 'edited by author while held'
+ where id = :'b_offer'::uuid;
+\if :ERROR
+\set refused 1
+\else
+\set refused 0
+\endif
+rollback to savepoint attempt_client_edit;
+\if :refused
+\echo 'PASS  12  a client write to a held offer is refused'
+\else
+\echo 'FAIL  12  a client write to a held offer was allowed'
+insert into public.tenancy_test_results (assertion) values ('fail');
+\endif
+
 savepoint attempt_self_approve;
 update public.offers set approval_status = 'approved' where id = :'b_offer'::uuid;
 \if :ERROR
@@ -316,9 +313,9 @@ update public.offers set approval_status = 'approved' where id = :'b_offer'::uui
 \endif
 rollback to savepoint attempt_self_approve;
 \if :refused
-\echo 'PASS  14  the author cannot set approval_status on their own held offer'
+\echo 'PASS  13  a client cannot set approval_status on a held offer'
 \else
-\echo 'FAIL  14  the author set approval_status on their own held offer'
+\echo 'FAIL  13  a client set approval_status on a held offer'
 insert into public.tenancy_test_results (assertion) values ('fail');
 \endif
 
@@ -331,9 +328,9 @@ select (public.review_offer_approval(:'b_offer'::uuid, 'approved', 'agent tried'
 \endif
 rollback to savepoint attempt_fn_approve;
 \if :refused
-\echo 'PASS  15  an agent cannot approve their own offer through review_offer_approval'
+\echo 'PASS  14  an agent cannot approve their own offer through review_offer_approval'
 \else
-\echo 'FAIL  15  an agent approved their own offer through review_offer_approval'
+\echo 'FAIL  14  an agent approved their own offer through review_offer_approval'
 insert into public.tenancy_test_results (assertion) values ('fail');
 \endif
 \set ON_ERROR_STOP on
@@ -348,9 +345,9 @@ set local role authenticated;
 
 select ((public.review_offer_approval(:'b_offer'::uuid, 'approved', 'approved by admin')).id is not null)::int as ok \gset
 \if :ok
-\echo 'PASS  16  an admin approves the held offer through review_offer_approval'
+\echo 'PASS  15  an admin approves the held offer through review_offer_approval'
 \else
-\echo 'FAIL  16  an admin could not approve the held offer'
+\echo 'FAIL  15  an admin could not approve the held offer'
 insert into public.tenancy_test_results (assertion) values ('fail');
 \endif
 
@@ -360,9 +357,9 @@ select (count(*) = 1
                      and approval_reason = 'approved by admin'))::int as ok
   from public.offers where id = :'b_offer'::uuid \gset
 \if :ok
-\echo 'PASS  17  the offer is approved, attributed to the admin, reason stored'
+\echo 'PASS  16  the offer is approved, attributed to the admin, reason stored'
 \else
-\echo 'FAIL  17  the offer was not approved as expected'
+\echo 'FAIL  16  the offer was not approved as expected'
 insert into public.tenancy_test_results (assertion) values ('fail');
 \endif
 
@@ -371,9 +368,48 @@ select (count(*) = 1)::int as ok from public.audit_logs
    and entity_id = :'b_offer'
    and action = 'offer.approval_approved' \gset
 \if :ok
-\echo 'PASS  18  the approval wrote exactly one audit row'
+\echo 'PASS  17  the approval wrote exactly one audit row'
 \else
-\echo 'FAIL  18  the approval did not write the expected audit row'
+\echo 'FAIL  17  the approval did not write the expected audit row'
+insert into public.tenancy_test_results (assertion) values ('fail');
+\endif
+
+reset role;
+
+-- 6. Storage: the bucket's policies read the company from the first folder.
+insert into storage.buckets (id, name) values ('unit-offer-assets', 'unit-offer-assets')
+  on conflict (id) do nothing;
+insert into storage.objects (bucket_id, name, owner)
+  values ('unit-offer-assets', :'company_a' || '/proj/brochure/p1.png', :'user_a'::uuid),
+         ('unit-offer-assets', 'not-a-company/proj/brochure/p1.png', :'user_a'::uuid);
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', :'user_b', true);
+
+select (count(*) = 0)::int as ok from storage.objects
+ where name like :'company_a' || '/%' \gset
+\if :ok
+\echo 'PASS  18  a member of company B cannot see company A objects in the bucket'
+\else
+\echo 'FAIL  18  a member of company B saw company A objects in the bucket'
+insert into public.tenancy_test_results (assertion) values ('fail');
+\endif
+
+select (count(*) = 0)::int as ok from storage.objects
+ where name like 'not-a-company/%' \gset
+\if :ok
+\echo 'PASS  19  an object whose first folder is not a company uuid is visible to nobody'
+\else
+\echo 'FAIL  19  an object outside any company folder was readable'
+insert into public.tenancy_test_results (assertion) values ('fail');
+\endif
+
+select (count(*) = 0)::int as ok from storage.objects
+ where name like :'company_b' || '/%' \gset
+\if :ok
+\echo 'PASS  20  nothing appears under company B that was never uploaded'
+\else
+\echo 'FAIL  20  the bucket shows rows under company B that were never uploaded'
 insert into public.tenancy_test_results (assertion) values ('fail');
 \endif
 
@@ -390,7 +426,7 @@ select (count(*) > 0)::int as failed from public.tenancy_test_results \gset
 \echo '        One or more assertions did not hold. See the FAIL lines above.'
 \else
 \echo 'RESULT: PASS'
-\echo '        All 18 assertions held.'
+\echo '        All 20 assertions held.'
 \endif
 \echo '        Everything this test created is rolled back; the database is unchanged.'
 
