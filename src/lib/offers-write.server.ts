@@ -95,7 +95,8 @@ async function callerCompany(
     return jsonResponse(
       {
         error: "no_company",
-        message: "This account does not belong to a company yet. Ask an administrator for an invitation.",
+        message:
+          "This account does not belong to a company yet. Ask an administrator for an invitation.",
       },
       403,
     );
@@ -149,9 +150,20 @@ async function restWrite(
       res.status === 401 || res.status === 403 ? 403 : 400,
     );
   }
+  // An update is scoped to the caller's company, so zero rows back means the row
+  // is not theirs or is gone. Reporting "saved" here would tell someone their edit
+  // landed, and would then write an audit row for an offer they never touched.
+  if (method === "PATCH" && Array.isArray(payload) && payload.length === 0) {
+    return jsonResponse(
+      {
+        error: "not_found",
+        message: "That offer is not in your company, or it no longer exists.",
+      },
+      404,
+    );
+  }
   return jsonResponse({ ok: true, rows: payload }, 200);
 }
-
 
 /**
  * Leave a trail for what just happened.
@@ -237,9 +249,11 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
   const url = new URL(request.url);
 
   if (url.pathname === "/api/offers/approve" && request.method === "POST") {
-    const body = (await request.json().catch(() => null)) as
-      | { offerId?: string; decision?: string; reason?: string }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      offerId?: string;
+      decision?: string;
+      reason?: string;
+    } | null;
     if (!body?.offerId || (body.decision !== "approved" && body.decision !== "rejected")) {
       return jsonResponse(
         { error: "bad_request", message: "An approval needs an offer and a decision." },
@@ -288,11 +302,15 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
   }
 
   if (url.pathname === "/api/offers" && request.method === "PATCH") {
-    const body = (await request.json().catch(() => null)) as
-      | { id?: string; fields?: Record<string, unknown> }
-      | null;
+    const body = (await request.json().catch(() => null)) as {
+      id?: string;
+      fields?: Record<string, unknown>;
+    } | null;
     if (!body?.id || !body.fields) {
-      return jsonResponse({ error: "bad_request", message: "An update needs an offer and fields." }, 400);
+      return jsonResponse(
+        { error: "bad_request", message: "An update needs an offer and fields." },
+        400,
+      );
     }
     const fields = { ...body.fields };
     delete fields["company_id"];

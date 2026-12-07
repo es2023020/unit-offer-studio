@@ -113,7 +113,8 @@ describe("an approval decision", () => {
         const url = String(input);
         const method = (init?.method ?? "GET").toUpperCase();
         if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "admin@test" });
-        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+        if (url.includes("/rest/v1/memberships"))
+          return json([{ company_id: COMPANY, role: "admin" }]);
         if (url.includes("/rest/v1/rpc/review_offer_approval") && method === "POST") {
           posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
           return json({ id: "offer-1", approval_status: "approved" });
@@ -141,7 +142,8 @@ describe("an approval decision", () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "admin@test" });
-        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+        if (url.includes("/rest/v1/memberships"))
+          return json([{ company_id: COMPANY, role: "admin" }]);
         if (url.includes("/rest/v1/rpc/review_offer_approval")) {
           return json({ message: "not allowed" }, 403);
         }
@@ -179,7 +181,11 @@ describe("offers are written as the service role, scoped to the company", () => 
         const url = String(input);
         const method = (init?.method ?? "GET").toUpperCase();
         const headers = (init?.headers ?? {}) as Record<string, string>;
-        calls.push({ method, url, auth: headers["Authorization"] ?? headers["authorization"] ?? "" });
+        calls.push({
+          method,
+          url,
+          auth: headers["Authorization"] ?? headers["authorization"] ?? "",
+        });
         if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "admin@test" });
         if (url.includes("/rest/v1/memberships")) {
           return json([{ company_id: COMPANY, role: "admin" }]);
@@ -224,5 +230,45 @@ describe("offers are written as the service role, scoped to the company", () => 
     expect(response.status).toBe(200);
     const rpc = calls.find((call) => call.url.includes("rpc/review_offer_approval"));
     expect(rpc?.auth).toBe("Bearer token");
+  });
+});
+
+describe("an offer that belongs to another company", () => {
+  it("is refused instead of being reported as saved", async () => {
+    // The caller is in company-2 and the offer id belongs to company-1. The route
+    // scopes the update to the caller's company, so the database returns no rows.
+    // Answering 200 there would report an edit that never happened, and would then
+    // write an audit row about an offer the caller cannot even see.
+    const calls: Array<{ method: string; url: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ method, url });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-2", email: "b@test" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: "company-2", role: "admin" }]);
+        }
+        if (url.includes("/rest/v1/offers") && method === "PATCH") return json([]);
+        if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
+        return json([]);
+      }),
+    );
+
+    const response = await handleOffersWrite(
+      new Request("https://app.test/api/offers", {
+        method: "PATCH",
+        headers: { authorization: "Bearer token", "content-type": "application/json" },
+        body: JSON.stringify({ id: "offer-in-company-1", fields: { status: "sent" } }),
+      }),
+    );
+
+    expect(response.status).toBe(404);
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe("not_found");
+    expect(calls.some((call) => call.url.includes("/rest/v1/audit_logs"))).toBe(false);
+    const patch = calls.find((call) => call.method === "PATCH");
+    expect(patch?.url).toContain("company_id=eq.company-2");
   });
 });
