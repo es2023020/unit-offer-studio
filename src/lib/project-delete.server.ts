@@ -244,11 +244,11 @@ export async function handleProjectDelete(request: Request): Promise<Response> {
     return jsonResponse({ error: "bad_request", message: "No project was named." }, 400);
   }
 
-  const owned = await restJson<{ id: string }[]>(
+  const owned = await restJson<{ id: string; name?: string }[]>(
     cfg,
     `projects?id=eq.${encodeURIComponent(projectId)}&company_id=eq.${encodeURIComponent(
       caller.companyId,
-    )}&select=id`,
+    )}&select=id,name`,
   );
   if (!owned?.length) {
     return jsonResponse(
@@ -321,6 +321,10 @@ export async function handleProjectDelete(request: Request): Promise<Response> {
   return jsonResponse({
     ok: true,
     projectId,
+    // The name is returned so the screen can say which project it deleted. A
+    // delete that removes a different project than the one on screen is the kind
+    // of mistake that must be visible in the toast, not inferred from a list.
+    projectName: owned[0]?.name ?? "",
     rows,
     objectsRemoved,
     orphansRemoved,

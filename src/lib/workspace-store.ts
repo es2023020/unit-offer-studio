@@ -32,7 +32,6 @@ import {
   syncOfferToSupabase,
   syncPaymentPlanToSupabase,
   syncProjectDocumentToSupabase,
-  syncProjectToSupabase,
   syncReplaceBrochurePagesToSupabase,
   syncUnitsToSupabase,
 } from "@/lib/supabase-sync";
@@ -1512,6 +1511,19 @@ export function applyServerWorkspace(data: WorkspaceData): void {
   emitChange();
 }
 
+/**
+ * Wait for the database before anything reads the workspace.
+ *
+ * Hydration used to be fired from an effect after the page had rendered, so a
+ * reload rendered whatever the browser had cached and a freshly uploaded master
+ * plan or brochure looked missing even though the database had it. The route
+ * loader awaits this, so the page is built from the database.
+ */
+export async function ensureWorkspaceHydrated(): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+  await hydrateFromSupabase().catch(() => false);
+}
+
 export async function hydrateFromSupabase(): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
   const client = getSupabaseClient();
@@ -1788,7 +1800,6 @@ export function createProject(input: {
   const data = readData();
   data.projects.unshift(project);
   writeData(data);
-  syncProjectToSupabase(project);
   return project;
 }
 
@@ -1807,7 +1818,9 @@ export function updateProject(
   };
   data.projects[index] = updated;
   writeData(data);
-  syncProjectToSupabase(updated);
+  // No whole-row upsert here: a stale copy of the project would write null over
+  // fields nobody touched. The server write is the partial PATCH in
+  // saveProjectPatch, which sends only the fields that changed.
   pruneUnreferencedAssets(
     data,
     collectProjectRecordAssets(current as unknown as Record<string, unknown>),

@@ -37,7 +37,7 @@ function installFetch(options: {
       const byId = url.includes("?id=eq.");
       if (method === "GET") {
         if (!byId) return json((options.liveProjects ?? []).map((id) => ({ id })));
-        return json(options.owns === false ? [] : [{ id: PROJECT }]);
+        return json(options.owns === false ? [] : [{ id: PROJECT, name: "Probe Four Tower" }]);
       }
       return json([{ id: PROJECT }]);
     }
@@ -99,6 +99,7 @@ describe("deleting a project", () => {
     const response = await handleProjectDelete(request());
     const body = (await response.json()) as {
       ok: boolean;
+      projectName: string;
       rows: Record<string, number>;
       objectsRemoved: number;
       orphansRemoved: number;
@@ -107,6 +108,8 @@ describe("deleting a project", () => {
 
     expect(response.status).toBe(200);
     expect(body.ok).toBe(true);
+    // The screen names the project it deleted; the name comes from the row.
+    expect(body.projectName).toBe("Probe Four Tower");
     expect(body.rows).toEqual({
       offers: 2,
       payment_plans: 2,

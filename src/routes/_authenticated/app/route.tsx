@@ -16,6 +16,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import {
+  ensureWorkspaceHydrated,
   getCurrentUser,
   getWorkspaceSettings,
   hydrateFromSupabase,
@@ -42,6 +43,13 @@ export const Route = createFileRoute("/_authenticated/app")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
+  // The workspace is read from the database before the page is built. Every
+  // screen below reads the store in its own loader, so waiting here is what makes
+  // a reload show what the database actually holds.
+  loader: async () => {
+    await ensureWorkspaceHydrated();
+    return null;
+  },
   component: AppShell,
 });
 

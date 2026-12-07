@@ -378,13 +378,22 @@ function ProjectsPage() {
     setNotice("");
     setBusy(true);
     try {
-      const result = await saveProjectDelete(activeProject.id);
+      const target = { id: activeProject.id, name: activeProject.name };
+      const result = await saveProjectDelete(target.id);
+      if (result?.projectId && result.projectId !== target.id) {
+        throw new Error(
+          `The server deleted a different project (${result.projectName || result.projectId}) than the one on screen (${target.name}). Check the project list.`,
+        );
+      }
       setConfirmDeleteProject(false);
       setEditOpen(false);
       setSelectedId("");
       const files = result?.objectsRemoved ?? 0;
+      const leftovers = result?.orphansRemoved ?? 0;
       setNotice(
-        `Project deleted${files ? ` with ${files} file${files === 1 ? "" : "s"}` : ""}.`,
+        `Deleted ${result?.projectName || target.name}${
+          files ? ` with ${files} file${files === 1 ? "" : "s"}` : ""
+        }${leftovers ? ` and ${leftovers} leftover file${leftovers === 1 ? "" : "s"}` : ""}.`,
       );
       await router.invalidate();
     } catch (cause) {

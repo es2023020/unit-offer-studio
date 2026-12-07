@@ -163,6 +163,8 @@ export async function deleteRows(table: string, ids: string[]): Promise<void> {
  * only disappears locally once the database and the bucket agree it is gone.
  */
 export async function deleteProjectCascade(projectId: string): Promise<{
+  projectId: string;
+  projectName: string;
   objectsRemoved: number;
   orphansRemoved: number;
   storageError: string | null;
