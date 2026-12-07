@@ -13,6 +13,30 @@ import { describeFeature, specificationRows } from "@/lib/offer-specs";
 import { jsPDF } from "jspdf";
 
 import {
+  CONTENT_W,
+  PAGE,
+  createTheme,
+  factCell,
+  fill,
+  fitInside,
+  hairline,
+  line as typeLine,
+  measureParagraph,
+  mix,
+  onColor,
+  paragraph,
+  plate,
+  registerPdfFonts,
+  tableHeader,
+  tableRow,
+  tint,
+  tracked,
+  useFont,
+  type Box,
+  type Theme,
+} from "@/lib/pdf-theme";
+
+import {
   formatCurrency,
   formatDate,
   type Building,
@@ -31,7 +55,12 @@ import {
   type PaymentCalculation,
   type PaymentPlan,
 } from "@/lib/offer-engine";
-import { buildOfferPagePlan, type StaticSlotKey } from "@/lib/proposal-sequence";
+import {
+  PROPOSAL_SLOTS,
+  buildOfferPagePlan,
+  type OfferPagePlanEntry,
+  type StaticSlotKey,
+} from "@/lib/proposal-sequence";
 
 type LoadedImage = {
   dataUrl: string;
@@ -45,7 +74,6 @@ type RgbTuple = [number, number, number];
 const PAGE_W = 210;
 const PAGE_H = 297;
 const MARGIN = 16;
-const CONTENT_W = PAGE_W - MARGIN * 2;
 const FOOTER_Y = PAGE_H - 11;
 
 const DEFAULT_BRAND: RgbTuple = [26, 60, 52];
@@ -54,6 +82,34 @@ const MUTED: RgbTuple = [96, 110, 105];
 const BORDER: RgbTuple = [218, 224, 220];
 const SURFACE: RgbTuple = [245, 247, 244];
 const WHITE: RgbTuple = [255, 255, 255];
+
+/**
+ * The document's design tokens for the render in progress.
+ *
+ * One theme per document, built from the project's own brand colour, so every page -
+ * brochure plate, studio spread, generated schedule - is set from the same palette and
+ * type scale.
+ */
+let offerTheme: Theme = createTheme();
+
+/**
+ * What the running head needs to know: the developer's mark, the project it belongs to,
+ * and the section the current page sits in. Set once per document and updated per page.
+ */
+const pageChrome: {
+  logoImg: LoadedImage | null;
+  developerName: string;
+  projectName: string;
+  section: string;
+} = { logoImg: null, developerName: "", projectName: "", section: "" };
+
+/** On a full-bleed brand field: the pale ink, and the rule that separates marks. */
+function themeMutedOnBrand(): RgbTuple {
+  return mix(offerTheme.color.white, offerTheme.color.brandDeep, 0.3);
+}
+function themeRuleOnBrand(): RgbTuple {
+  return mix(offerTheme.color.white, offerTheme.color.brandDeep, 0.62);
+}
 
 function readText(record: Record<string, unknown> | null, key: string): string {
   const value = record?.[key];
@@ -265,18 +321,16 @@ type PageFormat = { w: number; h: number };
 const LONG_SIDE_MM = 297;
 
 /**
- * The final document matches the brochure's own page size and orientation so
- * imported spreads and generated pages sit side by side without letterboxing
- * surprises. With no brochure pages we default to a landscape A4 spread.
+ * The document's page size.
+ *
+ * A4 landscape, always. The size used to be taken from the first brochure image that
+ * loaded, so an offer built on a 16:9 brochure printed on a 297 x 167 mm page and the
+ * same developer's next offer could print at a different size entirely. Brochure pages
+ * are letterboxed into A4 instead: the plate is the page's content, and the running head
+ * and foot sit in the bands above and below it.
  */
-function resolvePageFormat(brochureImages: Array<LoadedImage | null>): PageFormat {
-  const first = brochureImages.find((img): img is LoadedImage => Boolean(img));
-  if (!first) return { w: LONG_SIDE_MM, h: 210 };
-  const ratio = first.height / first.width;
-  if (first.width >= first.height) {
-    return { w: LONG_SIDE_MM, h: Math.round(LONG_SIDE_MM * ratio * 10) / 10 };
-  }
-  return { w: Math.round((LONG_SIDE_MM / ratio) * 10) / 10, h: LONG_SIDE_MM };
+function resolvePageFormat(_brochureImages: Array<LoadedImage | null>): PageFormat {
+  return { w: PAGE.w, h: PAGE.h };
 }
 
 function drawFullBleedImage(doc: jsPDF, img: LoadedImage, page: PageFormat) {
@@ -288,13 +342,41 @@ function drawFullBleedImage(doc: jsPDF, img: LoadedImage, page: PageFormat) {
   doc.addImage(img.dataUrl, img.format, x, y, sized.w, sized.h);
 }
 
-function drawSpreadSpine(doc: jsPDF, page: PageFormat) {
-  const midX = page.w / 2;
-  doc.setDrawColor(232, 236, 233);
-  doc.setLineWidth(0.2);
-  doc.line(midX, 8, midX, page.h - 14);
+/**
+ * The running head: the developer's own mark on the left, the project it belongs to
+ * beside it, and the section this page sits in on the right, over a hairline.
+ *
+ * The mark is the developer's, not the studio's. The document is theirs; the studio's
+ * credit is one line in the running foot.
+ */
+function drawMasthead(doc: jsPDF, page: PageFormat) {
+  const theme = offerTheme;
+  const m = PAGE.margin;
+  const x = m;
+  tracked(doc, theme, pageChrome.projectName, x, PAGE.masthead, {
+    size: 6.8,
+    color: theme.color.ink,
+    charSpace: 0.85,
+    maxWidth: page.w - m - x - 78,
+  });
+  if (pageChrome.section) {
+    tracked(doc, theme, pageChrome.section, page.w - m, PAGE.masthead, {
+      size: theme.size.eyebrow,
+      color: theme.color.muted,
+      align: "right",
+      maxWidth: 72,
+    });
+  }
+  hairline(doc, m, PAGE.rule, page.w - m, PAGE.rule, theme.color.rule, 0.3);
 }
 
+/**
+ * The running foot: who prepared it, what it is, and where the reader is.
+ *
+ * The prepared-by credit is the only place the studio's name appears. It is deliberately
+ * the quietest line on the page: this is the developer's document, sent by their sales
+ * desk, and the studio's mark must not sit over theirs.
+ */
 function drawGeneratedFooter(
   doc: jsPDF,
   page: PageFormat,
@@ -302,32 +384,57 @@ function drawGeneratedFooter(
   brandColor: RgbTuple,
   spreadLabel?: string,
 ) {
-  const parts = [
-    `Prepared exclusively for ${offer.client_name}`,
-    `Ref #${offer.id.slice(0, 8).toUpperCase()}`,
-    `Issued ${formatDate(offer.offer_date)}`,
-    `Valid until ${formatDate(offer.valid_until)}`,
-  ];
-  doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.3);
-  doc.line(14, page.h - 12, page.w - 14, page.h - 12);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.5);
-  doc.setTextColor(...MUTED);
+  const theme = offerTheme;
+  const m = PAGE.margin;
+  hairline(doc, m, PAGE.footerRule, page.w - m, PAGE.footerRule, theme.color.rule, 0.3);
+  const client = (offer.client_name ?? "").trim();
+  const ref = offer.id ? offer.id.slice(0, 8).toUpperCase() : "";
+  const facts = [
+    client ? `Prepared exclusively for ${client}` : "",
+    ref ? `Ref #${ref}` : "",
+    offer.valid_until ? `Valid until ${formatDate(offer.valid_until)}` : "",
+  ].filter(Boolean);
   chromeText(() => {
-    doc.text(parts.join("   ·   "), page.w / 2, page.h - 7.5, { align: "center" });
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(...brandColor);
-    doc.text("UNIT OFFER", 14, page.h - 7.5);
+    tracked(doc, theme, "Prepared by Sayed Shoeip", m, PAGE.footerBaseline, {
+      size: 6.2,
+      color: theme.color.muted,
+      charSpace: 0.45,
+    });
+    typeLine(doc, theme, facts.join("   ·   "), page.w / 2, PAGE.footerBaseline, {
+      size: 6.6,
+      color: theme.color.muted,
+      align: "center",
+    });
     if (spreadLabel) {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(...MUTED);
-      doc.text(spreadLabel, page.w - 14, page.h - 7.5, { align: "right" });
+      const match = /Spread\s+(\d+)\s*\/\s*(\d+)/i.exec(spreadLabel);
+      const label = match ? `${match[1]!.padStart(2, "0")} / ${match[2]}` : spreadLabel;
+      tracked(doc, theme, label, page.w - m, PAGE.footerBaseline, {
+        size: 6.4,
+        color: theme.color.ink,
+        charSpace: 0.5,
+        align: "right",
+      });
     }
   });
 }
 
+/** The largest of `sizes` at which the text still sets on one line. */
+function fitOneLine(doc: jsPDF, theme: Theme, text: string, width: number, sizes: number[]): number {
+  for (const size of sizes) {
+    useFont(doc, theme, "light", size);
+    if (doc.getTextWidth(text) <= width) return size;
+  }
+  return sizes[sizes.length - 1]!;
+}
+
+/**
+ * The section header: a small tracked section mark, the headline in the light weight,
+ * a standfirst, and a hairline that closes the block.
+ *
+ * The headline is set on one line. A two-line headline on a landscape page pushes the
+ * standfirst into the rule and the rule into the content, which is how a page ends up
+ * with its copy touching its own heading.
+ */
 function drawSpreadTitle(
   doc: jsPDF,
   page: PageFormat,
@@ -335,30 +442,67 @@ function drawSpreadTitle(
   subtitle: string,
   eyebrow?: string,
 ) {
-  if (eyebrow) {
-    const label = sequenceShrank ? eyebrow.replace(/^\s*\d+\s*·\s*/, "") : eyebrow;
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...MUTED);
-    doc.text(label.toUpperCase(), 14, 10.5);
+  const theme = offerTheme;
+  const m = PAGE.margin;
+  let label = (eyebrow ?? "").trim();
+  // The client copy drops empty spreads, so a sequence number that no longer describes
+  // the document is dropped with them.
+  if (sequenceShrank) label = label.replace(/^\s*\d+\s*·\s*/, "");
+  const numbered = /^(\d{1,2})\s*·\s*(.*)$/.exec(label);
+  if (numbered) {
+    tracked(doc, theme, numbered[1]!, m, 29, { size: theme.size.eyebrow, color: theme.color.brand });
+    tracked(doc, theme, numbered[2]!, m + 9, 29, {
+      size: theme.size.eyebrow,
+      color: theme.color.muted,
+      maxWidth: page.w - m * 2 - 20,
+    });
+  } else if (label) {
+    tracked(doc, theme, label, m, 29, {
+      size: theme.size.eyebrow,
+      color: theme.color.brand,
+      maxWidth: page.w - m * 2,
+    });
   }
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
-  doc.setTextColor(...INK);
-  doc.text(title, 14, eyebrow ? 17 : 16);
+
+  const width = page.w - m * 2 - 40;
+  const size = fitOneLine(doc, theme, title, width, [theme.size.h1, 18, 16, 14.5]);
+  useFont(doc, theme, "light", size);
+  doc.setTextColor(...theme.color.ink);
+  doc.text(title, m, 39.5);
+
   if (subtitle) {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
-    doc.setTextColor(...MUTED);
-    doc.text(subtitle, 14, eyebrow ? 22.5 : 22);
+    typeLine(doc, theme, subtitle, m, 46, {
+      size: theme.size.lead,
+      color: theme.color.muted,
+      maxWidth: width,
+    });
   }
-  doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.35);
-  doc.line(14, 26, page.w - 14, 26);
+  hairline(doc, m, 51.5, page.w - m, 51.5, theme.color.rule, 0.3);
 }
 
 // One disclaimer line per page, however many renders the page carries.
 const disclaimedPages = new WeakMap<jsPDF, Set<number>>();
+
+/**
+ * Paragraphs already set, per document. Two sections of a brochure sometimes carry the
+ * same paragraph; printing it twice reads like a mistake, so the second section prints a
+ * cross-reference to the page that has it instead. Nothing is ever rewritten.
+ */
+const printedCopyPages = new WeakMap<jsPDF, Map<string, { title: string; page: number }>>();
+let currentSpreadTitle = "";
+
+function printedCopyFor(doc: jsPDF): Map<string, { title: string; page: number }> {
+  let map = printedCopyPages.get(doc);
+  if (!map) {
+    map = new Map();
+    printedCopyPages.set(doc, map);
+  }
+  return map;
+}
+
+function copyKey(text: string): string {
+  return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
 
 function drawRenderDisclaimerOnce(doc: jsPDF) {
   const pageNumber = doc.getCurrentPageInfo().pageNumber;
@@ -369,12 +513,15 @@ function drawRenderDisclaimerOnce(doc: jsPDF) {
   }
   if (seen.has(pageNumber)) return;
   seen.add(pageNumber);
-  const height = doc.internal.pageSize.getHeight();
-  const width = doc.internal.pageSize.getWidth();
-  doc.setFont("helvetica", "italic");
-  doc.setFontSize(7);
-  doc.setTextColor(...MUTED);
-  chromeText(() => doc.text(renderDisclaimer(), width - 14, height - 15, { align: "right" }));
+  const theme = offerTheme;
+  chromeText(() =>
+    typeLine(doc, theme, renderDisclaimer(), PAGE.w - PAGE.margin, PAGE.footerRule - 2.4, {
+      size: 6.2,
+      role: "italic",
+      color: theme.color.muted,
+      align: "right",
+    }),
+  );
 }
 
 /**
@@ -614,84 +761,146 @@ function drawSpecCells(
   });
 }
 
-function drawSummaryCoverPage(
+/**
+ * The cover.
+ *
+ * The developer's mark, the project's name in the light weight, and the client's own
+ * dossier block: who it is prepared for, its reference, how long it stands, and the
+ * standard list price. No badge, no monogram, no initials standing in for a logo the
+ * developer already has.
+ */
+function drawCoverPage(
   doc: jsPDF,
   page: PageFormat,
   offer: OfferRecord,
   snapshot: OfferSnapshotInput,
-  logoImg: LoadedImage | null,
-  brandColor: RgbTuple,
-  brandMutedText: RgbTuple,
+  assets: SpreadAssetSet,
+  theme: Theme,
 ) {
+  const m = PAGE.margin;
   const projectName = readText(snapshot.project, "name") || "Property Offer";
   const developerName = readText(snapshot.project, "developer_name") || projectName;
   const location = readText(snapshot.project, "location");
   const currency = readText(snapshot.project, "currency") || "USD";
+  const dossier = readDossier(snapshot.project);
+  const tagline = (dossier.tagline ?? "").trim();
+  const bandH = 46;
 
-  doc.setFillColor(...brandColor);
-  doc.rect(0, 0, page.w, 34, "F");
-
-  let headerTextX = 14;
-  if (logoImg) {
-    const sizedLogo = fitRect(logoImg.width, logoImg.height, 24, 20);
-    const logoBoxY = (34 - sizedLogo.h) / 2;
-    doc.setFillColor(...WHITE);
-    doc.roundedRect(13, logoBoxY - 1, sizedLogo.w + 2, sizedLogo.h + 2, 1.5, 1.5, "F");
-    doc.addImage(logoImg.dataUrl, logoImg.format, 14, logoBoxY, sizedLogo.w, sizedLogo.h);
-    headerTextX = 14 + sizedLogo.w + 7;
+  // The head band. A developer's reverse logo belongs on a dark field, and a full-width
+  // band is how their own brochure and stationery use it.
+  fill(doc, 0, 0, page.w, bandH, theme.color.brandDeep);
+  if (assets.logoImg) {
+    const sized = fitInside(assets.logoImg.width, assets.logoImg.height, 66, 17);
+    doc.addImage(
+      assets.logoImg.dataUrl,
+      assets.logoImg.format,
+      m,
+      bandH / 2 - sized.h / 2 - 2,
+      sized.w,
+      sized.h,
+    );
+  } else {
+    tracked(doc, theme, developerName, m, bandH / 2 + 2, {
+      size: 11,
+      color: theme.color.white,
+      charSpace: 1.6,
+      maxWidth: 130,
+    });
   }
+  tracked(doc, theme, "Private client proposal", page.w - m, bandH / 2 - 2, {
+    size: theme.size.eyebrow,
+    color: themeMutedOnBrand(),
+    charSpace: 1.1,
+    align: "right",
+  });
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.setTextColor(...brandMutedText);
-  doc.text("OFFICIAL UNIT PROPOSAL", headerTextX, 13);
-  doc.setFontSize(15);
-  doc.setTextColor(...WHITE);
-  doc.text(developerName, headerTextX, 22, { maxWidth: 120 });
+  const panelW = 80;
+  const panelX = page.w - m - panelW;
+  const panelY = bandH + 12;
+  const panelH = PAGE.footerRule - 6 - panelY;
+
+  const nameSize = fitOneLine(doc, theme, projectName, panelX - m - 10, [
+    theme.size.display + 10,
+    theme.size.display + 4,
+    theme.size.display,
+    32,
+  ]);
+  useFont(doc, theme, "light", nameSize);
+  doc.setTextColor(...theme.color.ink);
+  doc.text(projectName, m, 88);
+
+  let y = 99;
+  if (tagline) {
+    y = paragraph(doc, theme, tagline, m, y, panelX - m - 10, {
+      size: theme.size.lead,
+      role: "italic",
+      color: theme.color.muted,
+      leading: 5.2,
+      maxLines: 2,
+    }) + 6.4;
+  }
   if (location) {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
-    doc.setTextColor(...brandMutedText);
-    doc.text(location, headerTextX, 28.5, { maxWidth: 120 });
+    typeLine(doc, theme, location, m, y, {
+      size: theme.size.small,
+      color: theme.color.muted,
+      maxWidth: panelX - m - 10,
+    });
   }
 
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...brandMutedText);
-  doc.text(`Ref #${offer.id.slice(0, 8).toUpperCase()}`, page.w - 14, 13, { align: "right" });
-  doc.text(`Issued ${formatDate(offer.offer_date)}`, page.w - 14, 20, { align: "right" });
-  doc.text(`Valid until ${formatDate(offer.valid_until)}`, page.w - 14, 27, { align: "right" });
-
-  const centerY = page.h * 0.38;
-  doc.setFont("times", "bold");
-  doc.setFontSize(34);
-  doc.setTextColor(...INK);
-  doc.text(projectName, 14, centerY);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(13);
-  doc.setTextColor(...MUTED);
-  doc.text(`Prepared exclusively for ${offer.client_name}`, 14, centerY + 10);
-
-  const boxY = page.h - 66;
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.setLineWidth(0.35);
-  doc.roundedRect(14, boxY, page.w - 28, 36, 2, 2, "FD");
-  drawSpecCells(
-    doc,
+  hairline(doc, m, 136, panelX - 10, 136, theme.color.ruleStrong, 0.4);
+  const factW = (panelX - 10 - m) / 4;
+  const facts: Array<[string, string]> = [
+    ["Unit", snapshot.unit.code || "—"],
+    ["Layout", `${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bed`],
+    ["Floor", snapshot.unit.floor || "—"],
     [
-      ["Unit Code", snapshot.unit.code],
-      ["Floor / Door", `${snapshot.unit.floor || "—"} / ${snapshot.unit.unitNumber || "—"}`],
-      ["Area / Layout", `${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bd`],
-      ["Finishing", snapshot.unit.finishing || "—"],
-      ["Delivery", snapshot.unit.deliveryPeriod || "To be confirmed"],
-      ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
+      "Delivery",
+      snapshot.unit.deliveryPeriod ? formatDate(snapshot.unit.deliveryPeriod) : "To be confirmed",
     ],
-    19,
-    boxY + 9,
-    page.w - 38,
-    3,
-  );
+  ];
+  facts.forEach(([label, value], index) => {
+    factCell(doc, theme, label, value, m + index * factW, 146, {
+      width: factW - 6,
+      valueSize: theme.size.h3 + 0.6,
+    });
+  });
+
+  // The client's own dossier block.
+  fill(doc, panelX, panelY, panelW, panelH, theme.color.tint);
+  const px = panelX + 9;
+  const pw = panelW - 18;
+  tracked(doc, theme, "Prepared for", px, panelY + 12, {
+    size: theme.size.eyebrow,
+    color: theme.color.muted,
+  });
+  paragraph(doc, theme, offer.client_name ?? "", px, panelY + 21, pw, {
+    size: theme.size.h2,
+    role: "bold",
+    color: theme.color.ink,
+    leading: 5.6,
+    maxLines: 2,
+  });
+  hairline(doc, px, panelY + 34, px + pw, panelY + 34, theme.color.rule, 0.3);
+  factCell(doc, theme, "Reference", `#${offer.id.slice(0, 8).toUpperCase()}`, px, panelY + 44, {
+    width: pw,
+    valueSize: theme.size.h3,
+  });
+  factCell(doc, theme, "Issued", formatDate(offer.offer_date), px, panelY + 58, {
+    width: pw,
+    valueSize: theme.size.h3,
+  });
+  factCell(doc, theme, "Valid until", formatDate(offer.valid_until), px, panelY + 72, {
+    width: pw,
+    valueSize: theme.size.h3,
+  });
+  hairline(doc, px, panelY + 86, px + pw, panelY + 86, theme.color.rule, 0.3);
+  tracked(doc, theme, "Standard list price", px, panelY + 94, {
+    size: theme.size.eyebrow,
+    color: theme.color.muted,
+  });
+  useFont(doc, theme, "bold", 15);
+  doc.setTextColor(...theme.color.ink);
+  doc.text(formatCurrency(snapshot.unit.listPrice, currency), px, panelY + 105, { maxWidth: pw });
 }
 
 type SpreadAssetSet = {
@@ -715,6 +924,424 @@ export function brandInitials(name: string): string {
   return `${first.charAt(0)}${second.charAt(0)}`.toUpperCase();
 }
 
+/**
+ * A website the document may print.
+ *
+ * A reserved placeholder domain (`something.example`, `.invalid`, `.test`, `localhost`)
+ * is not a website a client can visit, so the sales-desk line drops it rather than
+ * printing an address that does not resolve.
+ */
+function printableWebsite(url: string | null | undefined): string {
+  const value = (url ?? "").trim();
+  if (!value) return "";
+  if (/(^|[/.@])(example|invalid|test|localhost)(\.|$|\/)/i.test(value)) return "";
+  return value;
+}
+
+
+/** The part of the proposal each static spread belongs to. */
+const CHAPTERS: Partial<Record<StaticSlotKey, string>> = {
+  overview: "The project",
+  location: "The project",
+  facilities: "What surrounds you",
+  access: "What surrounds you",
+  hotel_retail: "What surrounds you",
+  business_dining: "What surrounds you",
+  entertainment: "What surrounds you",
+  clubhouse: "What surrounds you",
+  pools_gym: "What surrounds you",
+  lounges_coworking: "What surrounds you",
+  restaurants_cafes: "What surrounds you",
+  apartments_render: "The homes",
+  building_render: "The homes",
+  interior_intro: "The homes",
+  interior_features: "The homes",
+  branded_apartments: "Closing",
+  about_developer: "Closing",
+};
+
+export type SpreadSpec = {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  /** The small label that introduces the copy column. */
+  label: string;
+  body: string;
+  /** A second paragraph, printed under the first when the record carries one. */
+  secondBody?: string | undefined;
+  bullets?: string[] | undefined;
+  facts?: Array<[string, string]> | undefined;
+  image: LoadedImage | null;
+  /** A short line under a full-width image. */
+  caption?: string | undefined;
+  /** Source line for copy taken from the developer's brochure. */
+  source?: string | undefined;
+  /** The hotel or operator named on the spread, printed as a band under the image. */
+  partner?: string | undefined;
+};
+
+/** A bullet character the source text carried into the copy. */
+const BULLET_LEAD = /^\s*(?:[•·▪◦*\-–—]\s*)+/;
+
+/**
+ * The developer's copy, split the way it was written.
+ *
+ * Brochure paragraphs arrive as one string: sometimes two paragraphs, sometimes a run of
+ * bullets separated by nothing but a "•". Printed as a paragraph, the bullets collide
+ * mid-sentence and the page reads as pasted text. Split here, they set as a list.
+ */
+export function copyBlocks(text: string | null | undefined): string[] {
+  const raw = (text ?? "").replace(/\r/g, "").trim();
+  if (!raw) return [];
+  const paragraphs = raw.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  const source = paragraphs.length > 1 ? paragraphs : raw.split(/\s*[•·]\s+/);
+  return source
+    .map((part) => part.replace(BULLET_LEAD, "").trim())
+    .filter((part) => part.length > 0);
+}
+
+type CopyParts = {
+  label: string;
+  body: string;
+  secondBody?: string | undefined;
+  bullets?: string[] | undefined;
+  facts?: Array<[string, string]> | undefined;
+  source?: string | undefined;
+};
+
+/**
+ * One column of copy.
+ *
+ * A single paragraph sets as running text; two or more set as a list of items separated
+ * by hairlines, which is what the developer's own bulleted copy asks for. The column
+ * measures itself before it draws, so nothing can walk onto the footer.
+ */
+function drawCopyColumn(
+  doc: jsPDF,
+  theme: Theme,
+  box: { x: number; y: number; w: number; limit: number },
+  parts: CopyParts,
+  options: { showLabel?: boolean | undefined; showSource?: boolean | undefined; size?: number | undefined } = {},
+) {
+  const { x, w, limit } = box;
+  let y = box.y;
+  const bodySize = options.size ?? theme.size.body + 0.2;
+  const leading = bodySize * 0.3528 * 1.62;
+  const room = () => Math.max(1, Math.floor((limit - y) / leading) + 1);
+
+  if (options.showLabel !== false && parts.label) {
+    tracked(doc, theme, parts.label, x, y, {
+      size: theme.size.eyebrow,
+      color: theme.color.brand,
+      maxWidth: w,
+    });
+    y += 7.5;
+  }
+
+  const blocks = copyBlocks(parts.body);
+  const extra = copyBlocks(parts.secondBody);
+  // A paragraph another section already printed is replaced by a pointer to it.
+  const refs: string[] = [];
+  const seen = printedCopyFor(doc);
+  const accept = (text: string): boolean => {
+    const key = copyKey(text);
+    if (!key) return false;
+    const prior = seen.get(key);
+    if (!prior) {
+      seen.set(key, { title: currentSpreadTitle, page: doc.getCurrentPageInfo().pageNumber });
+      return true;
+    }
+    if (prior.title && prior.title !== currentSpreadTitle) {
+      refs.push(`Set out in full under ${prior.title}, page ${prior.page}.`);
+    }
+    return false;
+  };
+  blocks.splice(0, blocks.length, ...blocks.filter(accept));
+  extra.splice(0, extra.length, ...extra.filter(accept));
+  if (blocks.length <= 1) {
+    const single = blocks[0] ?? "";
+    if (single) {
+      y = paragraph(doc, theme, single, x, y, w, {
+        size: bodySize,
+        leading,
+        color: theme.color.body,
+        maxLines: room(),
+      }) + leading * 0.8;
+    }
+    for (const text of extra) {
+      if (y + leading * 2 > limit) break;
+      y = paragraph(doc, theme, text, x, y, w, {
+        size: bodySize,
+        leading,
+        color: theme.color.body,
+        maxLines: room(),
+      }) + leading * 0.8;
+    }
+  } else {
+    for (const item of [...blocks, ...extra]) {
+      if (y + leading * 2 > limit) break;
+      if (!options.size) hairline(doc, x, y - 3.6, x + w, y - 3.6, theme.color.rule, 0.2);
+      y = paragraph(doc, theme, item, x, y + 1.4, w, {
+        size: bodySize,
+        leading,
+        color: theme.color.body,
+        maxLines: room(),
+      }) + leading * 0.85;
+    }
+  }
+
+  if (parts.bullets?.length) {
+    y += 2.4;
+    for (const raw of parts.bullets.slice(0, 5)) {
+      const item = raw.replace(BULLET_LEAD, "").trim();
+      if (!item || y + 9 > limit) break;
+      hairline(doc, x, y - 3.4, x + w, y - 3.4, theme.color.rule, 0.2);
+      y = paragraph(doc, theme, item, x, y + 1.6, w, {
+        size: theme.size.body - 0.2,
+        leading: 4.4,
+        color: theme.color.body,
+      }) + 4.6;
+    }
+  }
+
+  if (parts.facts?.length) {
+    y += 3;
+    for (const [label, value] of parts.facts.slice(0, 6)) {
+      if (y + 10 > limit) break;
+      hairline(doc, x, y, x + w, y, theme.color.rule, 0.2);
+      tracked(doc, theme, label, x, y + 5.2, {
+        size: theme.size.micro,
+        color: theme.color.muted,
+        maxWidth: w * 0.44,
+      });
+      typeLine(doc, theme, value, x + w, y + 5.4, {
+        size: theme.size.small,
+        role: "bold",
+        color: theme.color.ink,
+        align: "right",
+        maxWidth: w * 0.52,
+      });
+      y += 9.6;
+    }
+  }
+
+  if (refs.length > 0) {
+    // When the pointer is the only thing on the page it is set as a statement, not a
+    // footnote: the section still opens, it just sends the reader to where the copy is.
+    const onlyRefs = blocks.length === 0 && extra.length === 0;
+    paragraph(doc, theme, refs.join(" "), x, Math.min(y + (onlyRefs ? 7 : 3.5), limit), w, {
+      size: onlyRefs ? theme.size.lead : theme.size.micro,
+      role: onlyRefs ? "light" : "italic",
+      color: onlyRefs ? theme.color.body : theme.color.muted,
+      leading: onlyRefs ? theme.size.lead * 0.3528 * 1.55 : 3.4,
+      maxLines: onlyRefs ? 3 : 2,
+    });
+  }
+
+  if (options.showSource && parts.source && (blocks.length > 0 || extra.length > 0)) {
+    paragraph(doc, theme, `Source: ${parts.source}`, x, Math.min(y + 4.5, limit), w, {
+      size: theme.size.micro,
+      role: "italic",
+      color: theme.color.muted,
+      leading: 3.4,
+      maxLines: 2,
+    });
+  }
+}
+
+/**
+ * One editorial spread.
+ *
+ * The document's static spreads are all the same object: a section header, one image or
+ * none, a column of copy, and an optional list of facts or highlights. Setting them from
+ * a single function is what makes the sequence read as one publication instead of
+ * nineteen layouts that happen to share a page size.
+ *
+ * A wide image runs across the page with the copy beneath it; a tall or square one sits
+ * beside the copy. Either way the picture keeps its own proportions - it is never
+ * cropped to fill a box the designer chose.
+ */
+/** How tall a column of copy will be, measured with the type it will be set in. */
+function measureCopy(doc: jsPDF, theme: Theme, parts: CopyParts, w: number): number {
+  const bodySize = theme.size.body + 0.2;
+  const leading = bodySize * 0.3528 * 1.62;
+  let height = parts.label ? 7.5 : 0;
+  const blocks = [...copyBlocks(parts.body), ...copyBlocks(parts.secondBody)];
+  if (blocks.length <= 1) {
+    height += measureParagraph(doc, theme, blocks[0] ?? "", w, { size: bodySize, leading });
+    height += leading * 0.8;
+  } else {
+    for (const item of blocks) {
+      height += measureParagraph(doc, theme, item, w, { size: bodySize, leading }) + leading * 0.85 + 3.6;
+    }
+  }
+  for (const raw of parts.bullets ?? []) {
+    height += measureParagraph(doc, theme, raw.replace(BULLET_LEAD, ""), w, {
+      size: theme.size.body - 0.2,
+      leading: 4.4,
+    }) + 4.6;
+  }
+  height += (parts.facts?.length ?? 0) * 9.6 + 3;
+  return height;
+}
+
+/**
+ * One editorial spread.
+ *
+ * The document's static spreads are all the same object: a section header, one image or
+ * none, a column of copy, and an optional list of facts or highlights. Setting them from
+ * a single function is what makes the sequence read as one publication instead of
+ * nineteen layouts that happen to share a page size.
+ *
+ * The picture is placed by what the page has room for. A short copy block lets a wide
+ * image run across the page with the text beneath it, which is how the brochure opens a
+ * chapter. A long one keeps the image to its own column so the text is not squeezed into
+ * a band. Either way the image keeps its own proportions: it is never cropped to fill a
+ * box the designer chose.
+ */
+function drawEditorialSpread(
+  doc: jsPDF,
+  page: PageFormat,
+  spec: SpreadSpec,
+  theme: Theme,
+) {
+  drawSpreadTitle(doc, page, spec.title, spec.subtitle, spec.eyebrow);
+  const m = PAGE.margin;
+  const top = PAGE.contentTop + 24;
+  const bottom = PAGE.contentBottom;
+  const lastBaseline = bottom - 9;
+  const fullW = page.w - m * 2;
+  const parts: CopyParts = {
+    label: spec.label,
+    body: spec.body,
+    secondBody: spec.secondBody,
+    bullets: spec.bullets,
+    facts: spec.facts,
+    source: spec.source,
+  };
+  currentSpreadTitle = spec.title;
+
+  if (spec.image) {
+    const aspect = spec.image.width / spec.image.height;
+    const imageH = Math.min(fullW / aspect, 96);
+    const columnW = (fullW - 16) / 2;
+    const wideCopyTop = top + imageH + 11;
+    // The left column of the wide layout carries the narrative, the right one the facts.
+    const narrative: CopyParts = {
+      label: parts.label,
+      body: parts.body,
+      secondBody: parts.secondBody,
+      source: parts.source,
+    };
+    const rail: CopyParts = {
+      label: parts.bullets?.length || parts.facts?.length ? "Key facts" : "",
+      body: "",
+      bullets: parts.bullets,
+      facts: parts.facts,
+    };
+    const fitsBelow =
+      Math.max(measureCopy(doc, theme, narrative, columnW), measureCopy(doc, theme, rail, columnW)) <=
+      lastBaseline - wideCopyTop;
+
+    if (fitsBelow) {
+      plate(doc, theme, spec.image, { x: m, y: top, w: fullW, h: imageH }, { caption: spec.caption });
+      drawCopyColumn(doc, theme, { x: m, y: wideCopyTop, w: columnW, limit: lastBaseline }, narrative, {
+        showSource: false,
+      });
+      drawCopyColumn(
+        doc,
+        theme,
+        { x: m + columnW + 16, y: wideCopyTop, w: columnW, limit: lastBaseline },
+        rail,
+        { showSource: false },
+      );
+      if (parts.source) {
+        paragraph(doc, theme, `Source: ${parts.source}`, m + columnW + 16, lastBaseline, columnW, {
+          size: theme.size.micro,
+          role: "italic",
+          color: theme.color.muted,
+          leading: 3.4,
+          maxLines: 2,
+        });
+      }
+      return;
+    }
+
+    // Otherwise the picture keeps a column of its own, hung from the top of the page.
+    const imageW = fullW * 0.58;
+    plate(
+      doc,
+      theme,
+      spec.image,
+      { x: m, y: top, w: imageW, h: bottom - top },
+      { caption: spec.caption, align: "top" },
+    );
+    if (spec.partner) {
+      const bandY = bottom - 18;
+      fill(doc, m, bandY, imageW, 18, theme.color.brand);
+      tracked(doc, theme, "Operated by", m + 7, bandY + 7, {
+        size: theme.size.micro,
+        color: themeMutedOnBrand(),
+      });
+      typeLine(doc, theme, spec.partner, m + 7, bandY + 13, {
+        size: theme.size.h3,
+        role: "bold",
+        color: theme.color.white,
+        maxWidth: imageW - 14,
+      });
+    }
+    drawCopyColumn(
+      doc,
+      theme,
+      { x: m + imageW + 14, y: top + 2, w: fullW - imageW - 14, limit: lastBaseline },
+      parts,
+      { showSource: true },
+    );
+    return;
+  }
+
+  // No image: the copy is the page. A short section gets one generous column of type
+  // and the chapter number set large and pale in the space beside it, so the spread
+  // reads as composed rather than half-built. A long one runs in two columns.
+  if (measureCopy(doc, theme, parts, fullW * 0.54) < 100) {
+    const numeral = (spec.eyebrow.match(/^\s*(\d+)/) ?? [])[1];
+    if (numeral) {
+      useFont(doc, theme, "light", 150);
+      doc.setTextColor(...theme.color.rule);
+      doc.text(numeral, page.w - m, top + 92, { align: "right" });
+    }
+    drawCopyColumn(
+      doc,
+      theme,
+      { x: m, y: top + 16, w: fullW * 0.54, limit: lastBaseline },
+      parts,
+      { showSource: true, size: theme.size.lead },
+    );
+    return;
+  }
+  const columnW = (fullW - 16) / 2;
+  drawCopyColumn(
+    doc,
+    theme,
+    { x: m, y: top + 2, w: columnW, limit: lastBaseline },
+    { label: parts.label, body: parts.body, secondBody: parts.secondBody },
+    { showSource: false },
+  );
+  drawCopyColumn(
+    doc,
+    theme,
+    { x: m + columnW + 16, y: top + 2, w: columnW, limit: lastBaseline },
+    {
+      label: parts.bullets?.length || parts.facts?.length ? "Key facts" : "",
+      body: "",
+      bullets: parts.bullets,
+      facts: parts.facts,
+      source: parts.source,
+    },
+    { showSource: true },
+  );
+}
+
 function drawStudioStaticSpread(
   doc: jsPDF,
   page: PageFormat,
@@ -726,6 +1353,7 @@ function drawStudioStaticSpread(
   brandColor: RgbTuple,
   brandMutedText: RgbTuple,
 ) {
+  const theme = offerTheme;
   const projectName = readText(snapshot.project, "name") || "Development";
   const developerName = readText(snapshot.project, "developer_name") || projectName;
   const location = readText(snapshot.project, "location");
@@ -742,660 +1370,259 @@ function drawStudioStaticSpread(
   );
   const dossier: typeof baseDossier = developerCopy.dossier as typeof baseDossier;
   const hotline = dossier.hotline || devPhone;
-  const website = dossier.website;
+  const website = printableWebsite(dossier.website);
   // No invented hospitality partner: an unnamed brand prints as a description.
   const hotelBrand = dossier.hotel_brand?.trim() || "";
-
-  const midX = page.w / 2;
-  const leftX = 14;
-  const leftW = midX - 22;
-  const rightX = midX + 8;
-  const rightW = page.w - 14 - rightX;
-  const spreadBadge = `Spread ${slotNumber} / ${printedSpreadTotal}`;
+  const source = developerCopy.sources.length
+    ? `the developer's brochure, ${developerCopy.sources.join(" | ")}`
+    : undefined;
 
   const slotImg = (path: string | null | undefined): LoadedImage | null =>
     path ? (assets.slotImgs[path] ?? null) : null;
+  // The section mark names the part of the proposal the page belongs to, not the page
+  // itself: the running head already carries the page's own title.
+  const eyebrowFor = (key: StaticSlotKey): string => {
+    const slot = PROPOSAL_SLOTS.find((candidate) => candidate.key === key);
+    if (!slot) return "";
+    return `${String(slot.slot).padStart(2, "0")} · ${CHAPTERS[key] ?? slot.title}`;
+  };
+  const base: Pick<SpreadSpec, "eyebrow" | "subtitle" | "source"> = {
+    eyebrow: eyebrowFor(slotKey),
+    subtitle: subtitleLine(location, projectName),
+    source,
+  };
 
   if (slotKey === "cover") {
-    // Left half: Developer logo, hotline, website + client dossier block
-    doc.setFillColor(...SURFACE);
-    doc.rect(0, 0, midX, page.h, "F");
-    // Right half: Brand color panel with project logo & title
-    doc.setFillColor(...brandColor);
-    doc.rect(midX, 0, midX, page.h, "F");
-
-    let devY = 24;
-    if (assets.logoImg) {
-      const sized = fitRect(assets.logoImg.width, assets.logoImg.height, 44, 24);
-      doc.setFillColor(...WHITE);
-      doc.roundedRect(leftX, devY, sized.w + 4, sized.h + 4, 2, 2, "F");
-      doc.addImage(assets.logoImg.dataUrl, assets.logoImg.format, leftX + 2, devY + 2, sized.w, sized.h);
-      devY += sized.h + 12;
-    } else {
-      doc.setFillColor(...brandColor);
-      doc.roundedRect(leftX, devY, 16, 16, 2, 2, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(...WHITE);
-      doc.text(brandInitials(developerName), leftX + 8, devY + 10.5, {
-        align: "center",
-      });
-      devY += 24;
-    }
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(...brandColor);
-    doc.text("DEVELOPER", leftX, devY);
-    doc.setFont("times", "bold");
-    doc.setFontSize(18);
-    doc.setTextColor(...INK);
-    doc.text(developerName, leftX, devY + 7, { maxWidth: leftW });
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
-    doc.setTextColor(...MUTED);
-    if (hotline) doc.text(`Hotline: ${hotline}`, leftX, devY + 20);
-    if (website) doc.text(`Website: ${website}`, leftX, devY + 26);
-    if (devEmail) doc.text(`Email: ${devEmail}`, leftX, devY + 32);
-
-    // Client summary box at bottom of left half
-    const cBoxY = page.h - 68;
-    doc.setFillColor(...WHITE);
-    doc.setDrawColor(...BORDER);
-    doc.roundedRect(leftX, cBoxY, leftW, 50, 2, 2, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...brandColor);
-    doc.text("PRIVATE CLIENT PROPOSAL", leftX + 5, cBoxY + 8);
-    doc.setFont("times", "bold");
-    doc.setFontSize(15);
-    doc.setTextColor(...INK);
-    doc.text(offer.client_name, leftX + 5, cBoxY + 16, { maxWidth: leftW - 10 });
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...MUTED);
-    doc.text(`Unit ${snapshot.unit.code} · Building ${snapshot.building.code}`, leftX + 5, cBoxY + 24);
-    doc.text(
-      `List Price ${formatCurrency(snapshot.unit.listPrice, currency)} · ${snapshot.unit.area} m²`,
-      leftX + 5,
-      cBoxY + 30,
-    );
-    doc.text(
-      `Ref #${offer.id.slice(0, 8).toUpperCase()} · Valid until ${formatDate(offer.valid_until)}`,
-      leftX + 5,
-      cBoxY + 41,
-    );
-
-    // Right half: Project logo + Project title
-    const pLogo = assets.projectLogoImg ?? assets.logoImg;
-    let rightY = 36;
-    if (pLogo) {
-      const sized = fitRect(pLogo.width, pLogo.height, 48, 28);
-      doc.setFillColor(...WHITE);
-      doc.roundedRect(rightX, rightY, sized.w + 6, sized.h + 6, 2, 2, "F");
-      doc.addImage(pLogo.dataUrl, pLogo.format, rightX + 3, rightY + 3, sized.w, sized.h);
-      rightY += sized.h + 18;
-    } else {
-      doc.setDrawColor(...brandMutedText);
-      doc.roundedRect(rightX, rightY, 22, 22, 2, 2, "D");
-      doc.setFont("times", "bold");
-      doc.setFontSize(14);
-      doc.setTextColor(...WHITE);
-      doc.text(brandInitials(projectName), rightX + 11, rightY + 14, {
-        align: "center",
-      });
-      rightY += 34;
-    }
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...brandMutedText);
-    doc.text("OFFICIAL RESIDENCE DOSSIER", rightX, rightY);
-    doc.setFont("times", "bold");
-    doc.setFontSize(30);
-    doc.setTextColor(...WHITE);
-    const titleLines = doc.splitTextToSize(projectName, rightW) as string[];
-    doc.text(titleLines, rightX, rightY + 12);
-    const afterTitleY = rightY + 12 + titleLines.length * 11;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(11);
-    doc.setTextColor(...brandMutedText);
-    doc.text(location, rightX, afterTitleY + 2, { maxWidth: rightW });
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...brandMutedText);
-    chromeText(() => doc.text(spreadBadge, page.w - 14, page.h - 10, { align: "right" }));
+    drawCoverPage(doc, page, offer, snapshot, assets, theme);
     return;
   }
 
   if (slotKey === "tagline") {
-    doc.setFillColor(...brandColor);
-    doc.rect(0, 0, page.w, page.h, "F");
-    doc.setDrawColor(...brandMutedText);
-    doc.setLineWidth(0.3);
-    doc.rect(12, 12, page.w - 24, page.h - 24);
-    const tagline = dossier.tagline || projectName;
-    const sub = dossier.tagline_subtitle || `${projectName} · ${location}`;
-    doc.setFont("times", "bold");
-    doc.setFontSize(28);
-    doc.setTextColor(...WHITE);
-    const lines = doc.splitTextToSize(tagline, page.w - 64) as string[];
-    const startY = page.h / 2 - (lines.length * 11) / 2;
-    doc.text(lines, page.w / 2, startY, { align: "center" });
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(10.5);
-    doc.setTextColor(...brandMutedText);
-    doc.text(sub, page.w / 2, startY + lines.length * 11 + 8, { align: "center" });
-    doc.setFontSize(7.5);
-    chromeText(() => doc.text(spreadBadge, page.w - 18, page.h - 16, { align: "right" }));
+    // A full-bleed brand field. The tagline is the developer's own line about their own
+    // project, so it is the largest thing in the document after the cover's project name.
+    fill(doc, 0, 0, page.w, page.h, theme.color.brandDeep);
+    const tagline = (dossier.tagline || projectName).trim();
+    const sub = (dossier.tagline_subtitle || `${projectName} · ${location}`).trim();
+    tracked(doc, theme, projectName, page.w / 2, 58, {
+      size: 8,
+      color: themeMutedOnBrand(),
+      charSpace: 1.6,
+      align: "center",
+      maxWidth: page.w - 80,
+    });
+    hairline(doc, page.w / 2 - 14, 64, page.w / 2 + 14, 64, themeRuleOnBrand(), 0.4);
+    const size = tagline.length > 90 ? 24 : tagline.length > 55 ? 28 : 32;
+    useFont(doc, theme, "light", size);
+    doc.setTextColor(...theme.color.white);
+    const lines = doc.splitTextToSize(tagline, page.w - 90) as string[];
+    const lineHeight = size * 0.3528 * 1.15;
+    const blockTop = page.h / 2 - 6 - ((lines.length - 1) * lineHeight) / 2;
+    lines.forEach((text, index) => {
+      doc.text(text, page.w / 2, blockTop + index * lineHeight, { align: "center" });
+    });
+    if (sub) {
+      typeLine(doc, theme, sub, page.w / 2, blockTop + lines.length * lineHeight + 8, {
+        size: theme.size.lead,
+        color: themeMutedOnBrand(),
+        align: "center",
+        maxWidth: page.w - 80,
+      });
+    }
     return;
   }
 
   if (slotKey === "apartments_render") {
+    // A full-width render: the picture is the page, with its own caption beneath it.
     const img = slotImg(dossier.apartments_render_image_path) ?? assets.masterImg;
+    const caption = (dossier.apartments_render_caption ?? "").trim();
+    const top = PAGE.contentTop + 4;
     if (img) {
-      drawFullBleedImage(doc, img, page);
-    } else {
-      drawImageOrArchitecturalFrame(
-        doc,
-        null,
-        14,
-        14,
-        page.w - 28,
-        page.h - 46,
-        brandColor,
-        `${projectName} · Residential Apartments Full-Width Render`,
-      );
-    }
-    // A full-bleed page carries its own strip: a footer printed over a photograph
-    // cannot be read, so this page states the same facts on the strip instead.
-    doc.setFillColor(...brandColor);
-    doc.rect(14, page.h - 40, page.w - 28, 24, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(...brandMutedText);
-    chromeText(() => {
-      doc.text("14 · THE HOMES — RESIDENTIAL APARTMENTS", 20, page.h - 32);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(...WHITE);
-      if (dossier.apartments_render_caption?.trim()) {
-        doc.text(dossier.apartments_render_caption, 20, page.h - 25, { maxWidth: page.w - 40 });
+      const boxH = PAGE.contentBottom - top - (caption ? 16 : 0);
+      // The render keeps its own proportions, so the mat never shows as a band beside it.
+      let boxW = CONTENT_W;
+      if (img.width > 0 && img.height > 0) {
+        const ratio = img.width / img.height;
+        if (ratio * boxH < CONTENT_W) boxW = ratio * boxH;
       }
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7);
-      doc.setTextColor(...brandMutedText);
-      doc.text(
-        [
-          `Prepared exclusively for ${offer.client_name}`,
-          `Ref #${offer.id.slice(0, 8).toUpperCase()}`,
-          `Issued ${formatDate(offer.offer_date)}`,
-          `Valid until ${formatDate(offer.valid_until)}`,
-          spreadBadge,
-        ].join("   ·   "),
-        20,
-        page.h - 20,
-        { maxWidth: page.w - 40 },
+      plate(
+        doc,
+        theme,
+        img,
+        { x: PAGE.margin + (CONTENT_W - boxW) / 2, y: top, w: boxW, h: boxH },
+        { matte: null },
       );
-    });
+      if (caption) {
+        paragraph(doc, theme, caption, PAGE.margin, PAGE.contentBottom - 7, CONTENT_W * 0.66, {
+          size: theme.size.micro,
+          role: "italic",
+          color: theme.color.muted,
+          leading: 3.6,
+          maxLines: 2,
+        });
+      }
+      return;
+    }
+    drawEditorialSpread(
+      doc,
+      page,
+      {
+        ...base,
+        title: "Residential Apartments",
+        label: "The homes",
+        body: caption,
+        image: null,
+      },
+      theme,
+    );
     return;
   }
 
-  // Standard editorial two-page spread frame
-  doc.setFillColor(...WHITE);
-  doc.rect(0, 0, page.w, page.h, "F");
-  drawSpreadSpine(doc, page);
-
-  const frameY = 32;
-  const frameH = page.h - 50;
-
   switch (slotKey) {
-    case "overview": {
-      drawSpreadTitle(
+    case "overview":
+      drawEditorialSpread(
         doc,
         page,
-        dossier.overview_title || `Welcome to ${projectName}`,
-        `${location} · Master-planned community by ${developerName}`,
-        "03 · The Project",
+        {
+          ...base,
+          title: dossier.overview_title || `Welcome to ${projectName}`,
+          subtitle: `${location} · A master-planned community by ${developerName}`,
+          label: "The project",
+          body: dossier.overview_text || "",
+          bullets: readStringArray(dossier.overview_highlights),
+          image:
+            slotImg(dossier.overview_image_path) ??
+            assets.unnumberedMasterImg ??
+            assets.masterImg,
+        },
+        theme,
       );
-      const overviewImg =
-        slotImg(dossier.overview_image_path) ?? assets.unnumberedMasterImg ?? assets.masterImg;
-      drawImageOrArchitecturalFrame(
-        doc,
-        overviewImg,
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        `${projectName} · Architectural Illustration`,
-      );
-      // With no render to show, the copy is the page: it takes the full width instead of
-      // sitting in half a spread next to white space.
-      const overviewCol = copyColumn(page, Boolean(overviewImg));
-      const textOnly = !overviewImg;
-      const copyX = overviewCol.x;
-      const copyW = overviewCol.w;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(textOnly ? TEXT_PAGE.label : 9);
-      doc.setTextColor(...brandColor);
-      doc.text("PROJECT OVERVIEW", copyX, frameY + (textOnly ? TEXT_PAGE.labelGap : 6));
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(textOnly ? TEXT_PAGE.body : 9.5);
-      doc.setTextColor(...INK);
-      const ovLines = doc.splitTextToSize(dossier.overview_text || "", copyW) as string[];
-      doc.text(ovLines, copyX, frameY + (textOnly ? TEXT_PAGE.headingGap : 14), {
-        lineHeightFactor: textOnly ? 1.5 : 1.15,
-      });
-      const listY =
-        frameY +
-        (textOnly
-          ? TEXT_PAGE.headingGap + ovLines.length * TEXT_PAGE.leading + 6
-          : 18 + ovLines.length * 4.8);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      // A heading with nothing under it is worse than no heading.
-      const highlights = readStringArray(dossier.overview_highlights);
-      if (highlights.length > 0) {
-        doc.text("KEY HIGHLIGHTS", copyX, listY);
-        drawBulletList(doc, highlights, copyX, listY + 7, copyW, brandColor);
-      }
-      break;
-    }
+      return;
 
     case "location": {
-      drawSpreadTitle(
+      const landmarks = Array.isArray(dossier.landmarks) ? dossier.landmarks.slice(0, 5) : [];
+      drawEditorialSpread(
         doc,
         page,
-        "Location & Connectivity",
-        `${projectName} · ${location}`,
-        "04 · Where It Is",
+        {
+          ...base,
+          title: "Location & Connectivity",
+          subtitle: `${projectName} · ${location}`,
+          label: "Where it is",
+          body: dossier.location_text || "",
+          image: slotImg(dossier.location_map_path),
+          facts: landmarks.map((landmark) => [landmark.name, landmark.travelTime] as [string, string]),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.location_map_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH * 0.56,
-        brandColor,
-        `${location} · Strategic Connectivity Map`,
-      );
-      // Travel times cards below map on left half
-      const lmY = frameY + frameH * 0.56 + 6;
-      const landmarks = Array.isArray(dossier.landmarks) ? dossier.landmarks.slice(0, 4) : [];
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("TRAVEL TIMES TO KEY LANDMARKS", leftX, lmY);
-      landmarks.forEach((lm, idx) => {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
-        const cardW = (leftW - 4) / 2;
-        const cx = leftX + col * (cardW + 4);
-        const cy = lmY + 4 + row * 22;
-        doc.setFillColor(...SURFACE);
-        doc.setDrawColor(...BORDER);
-        doc.roundedRect(cx, cy, cardW, 19, 1.5, 1.5, "FD");
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(10);
-        doc.setTextColor(...brandColor);
-        doc.text(lm.travelTime, cx + 4, cy + 7.5);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(8);
-        doc.setTextColor(...INK);
-        doc.text(lm.name, cx + 4, cy + 13.5, { maxWidth: cardW - 8 });
-      });
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
-      doc.setTextColor(...brandColor);
-      doc.text("DISTRICT PROFILE", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(...INK);
-      const locLines = doc.splitTextToSize(dossier.location_text || "", rightW) as string[];
-      doc.text(locLines, rightX, frameY + 14);
-      break;
+      return;
     }
 
-    case "facilities": {
-      drawSpreadTitle(
+    case "facilities":
+      drawEditorialSpread(
         doc,
         page,
-        "Facilities & Amenities",
-        "What surrounds you inside the master plan",
-        "05 · Section Opener",
+        {
+          ...base,
+          title: "Facilities & Amenities",
+          label: "Inside the master plan",
+          body: dossier.facilities_intro || "",
+          image: slotImg(dossier.facilities_image_path),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.facilities_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Community Facilities & Lifestyle Render",
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
-      doc.setTextColor(...brandColor);
-      doc.text("INTEGRATED LIFESTYLE", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.8);
-      doc.setTextColor(...INK);
-      const facLines = doc.splitTextToSize(dossier.facilities_intro || "", rightW) as string[];
-      doc.text(facLines, rightX, frameY + 14);
-      // No invented list of what the development contains: the page prints the developer's
-      // own paragraph or nothing, and never a spread number.
-      if (readStringArray((dossier as unknown as Record<string, unknown>)["facilities_highlights"]).length > 0) {
-        drawBulletList(
-          doc,
-          readStringArray((dossier as unknown as Record<string, unknown>)["facilities_highlights"]),
-          rightX,
-          frameY + 22 + facLines.length * 5,
-          rightW,
-          brandColor,
-        );
-      }
-      break;
-    }
+      return;
 
     case "access": {
-      // NOTE: Page 6 MUST show the master plan WITHOUT building numbers!
-      drawSpreadTitle(
+      const routes = readStringArray(dossier.access_roads);
+      const gates = Number(dossier.entry_points_count ?? 0);
+      drawEditorialSpread(
         doc,
         page,
-        "Site Access & Entry Points",
-        "Unnumbered master plan next to neighboring developments & road connections",
-        "06 · Access & Mobility",
+        {
+          ...base,
+          title: "Site Access & Entry Points",
+          label: "Getting in",
+          body: routes.length ? routes.join(" ") : "",
+          secondBody: dossier.access_disclaimer || "",
+          image:
+            slotImg(
+              (dossier as unknown as Record<string, string | undefined>)["unnumbered_master_plan_path"],
+            ) ?? assets.unnumberedMasterImg,
+          facts: gates > 0 ? [["Dedicated gates", String(gates)]] : undefined,
+        },
+        theme,
       );
-      const accessImg = assets.unnumberedMasterImg ?? assets.masterImg;
-      const accessCol = copyColumn(page, Boolean(accessImg));
-      drawImageOrArchitecturalFrame(
-        doc,
-        accessImg,
-        leftX,
-        frameY,
-        leftW,
-        frameH - 12,
-        brandColor,
-        "Unnumbered Master Plan (No Building Numbers)",
-        dossier.neighboring_development
-          ? `Neighboring context: ${dossier.neighboring_development}`
-          : undefined,
-      );
-
-      doc.setFillColor(...SURFACE);
-      doc.setDrawColor(...BORDER);
-      doc.roundedRect(accessCol.x, frameY, accessCol.w, 24, 2, 2, "FD");
-      // The brochure lists routes, not gates. Four dedicated gates are in no document
-      // the developer published, so the card only claims a gate count the operator entered.
-      const gateCount = Number(dossier.entry_points_count);
-      const hasGateCount = Number.isFinite(gateCount) && gateCount > 0;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(...brandColor);
-      doc.text(hasGateCount ? "ENTRY POINTS" : "ACCESS ROUTES", accessCol.x + 5, frameY + 8);
-      if (hasGateCount) {
-        doc.setFont("times", "bold");
-        doc.setFontSize(18);
-        doc.setTextColor(...INK);
-        doc.text(`${gateCount} Dedicated Gates`, accessCol.x + 5, frameY + 18);
-      } else {
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(accessImg ? 9 : 11.5);
-        doc.setTextColor(...INK);
-        const routeLines = doc.splitTextToSize(
-          (dossier as unknown as Record<string, unknown>)["access_routes_note"] as string || DEVELOPER_PARAGRAPHS.accessRoutes.text,
-          accessCol.w - 10,
-        ) as string[];
-        doc.text(routeLines, accessCol.x + 5, frameY + 16);
-        doc.setFontSize(6.8);
-        doc.setTextColor(...MUTED);
-        doc.text(DEVELOPER_PARAGRAPHS.accessRoutes.source, accessCol.x + 5, frameY + 18 + routeLines.length * 4);
-      }
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      const roadItems = readStringArray(dossier.access_roads);
-      if (roadItems.length > 0) doc.text("CONNECTED ROADS & ACCESS POINTS", accessCol.x, frameY + 34);
-      const nextY = drawBulletList(
-        doc,
-        roadItems,
-        accessCol.x,
-        frameY + 41,
-        rightW,
-        brandColor,
-      );
-
-      const discY = Math.max(nextY + 4, page.h - 48);
-      doc.setFillColor(...SURFACE);
-      doc.setDrawColor(...BORDER);
-      doc.roundedRect(rightX, discY, rightW, 28, 1.5, 1.5, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(...MUTED);
-      doc.text("ACCESS & SITE DISCLAIMER", rightX + 4, discY + 6.5);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7.8);
-      doc.setTextColor(...MUTED);
-      doc.text(dossier.access_disclaimer || disclaimer, rightX + 4, discY + 12, {
-        maxWidth: rightW - 8,
-      });
-      break;
+      return;
     }
 
-    case "hotel_retail": {
-      // NOTE: Explicitly names the hotel brand for each project instead of "world-famous"!
-      drawSpreadTitle(
+    case "hotel_retail":
+      drawEditorialSpread(
         doc,
         page,
-        `Hotel & Retail · ${hotelBrand}`,
-        dossier.hotel_rooms ? `${dossier.hotel_rooms} keys` : subtitleLine(location, projectName),
-        "07 · Hospitality & Retail",
+        {
+          ...base,
+          title: hotelBrand ? `Hotel & Retail · ${hotelBrand}` : "Hotel & Retail",
+          label: "Hospitality and retail",
+          body: readStringArray(dossier.hotel_services).join(" "),
+          secondBody: dossier.retail_outlets || "",
+          image: slotImg(dossier.hotel_image_path),
+          facts: [
+            ...(hotelBrand ? ([["Hotel", hotelBrand]] as Array<[string, string]>) : []),
+            ...(dossier.hotel_rooms ? ([["Rooms", String(dossier.hotel_rooms)]] as Array<[string, string]>) : []),
+          ],
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.hotel_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH * 0.65,
-        brandColor,
-        `${hotelBrand} · Hotel & Retail Promenade`,
-      );
-      doc.setFillColor(...brandColor);
-      doc.roundedRect(leftX, frameY + frameH * 0.65 + 5, leftW, 24, 1.5, 1.5, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(...brandMutedText);
-      doc.text("NAMED HOTEL PARTNER", leftX + 5, frameY + frameH * 0.65 + 12);
-      doc.setFont("times", "bold");
-      doc.setFontSize(13.5);
-      doc.setTextColor(...WHITE);
-      doc.text(hotelBrand, leftX + 5, frameY + frameH * 0.65 + 21, { maxWidth: leftW - 10 });
+      return;
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("HOTEL SERVICES & KEYS", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(...INK);
-      doc.text(
-        `${hotelBrand}${dossier.hotel_rooms ? ` (${dossier.hotel_rooms} rooms & suites)` : ""} anchors the hospitality zone with dedicated services for residents:`,
-        rightX,
-        frameY + 13,
-        { maxWidth: rightW },
-      );
-      const afterServices = drawBulletList(
-        doc,
-        readStringArray(dossier.hotel_services),
-        rightX,
-        frameY + 26,
-        rightW,
-        brandColor,
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("RETAIL OUTLETS", rightX, afterServices + 5);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
-      doc.setTextColor(...INK);
-      doc.text(dossier.retail_outlets || "", rightX, afterServices + 12, { maxWidth: rightW });
-      break;
-    }
-
-    case "business_dining": {
-      drawSpreadTitle(
+    case "business_dining":
+      drawEditorialSpread(
         doc,
         page,
-        "Business Park & Dining",
-        subtitleLine(location, projectName),
-        "08 · Work & Dining",
+        {
+          ...base,
+          title: "Business Park & Dining",
+          label: "Work and dining",
+          body: dossier.business_park_text || "",
+          secondBody: dossier.fb_outlets || "",
+          image: slotImg(dossier.business_dining_image_path),
+        },
+        theme,
       );
-      const bdImg = slotImg(dossier.business_dining_image_path);
-      const bdCol = copyColumn(page, Boolean(bdImg));
-      drawImageOrArchitecturalFrame(
-        doc,
-        bdImg,
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Business Park & Dining Promenade Render",
-      );
-      const bdText = !bdImg;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(bdText ? TEXT_PAGE.label : 8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("BUSINESS PARK", bdCol.x, frameY + (bdText ? TEXT_PAGE.labelGap : 6));
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(bdText ? TEXT_PAGE.body : 9.2);
-      doc.setTextColor(...INK);
-      const bpLines = doc.splitTextToSize(dossier.business_park_text || "", bdCol.w) as string[];
-      doc.text(bpLines, bdCol.x, frameY + (bdText ? TEXT_PAGE.headingGap : 13), {
-        lineHeightFactor: bdText ? 1.5 : 1.15,
-      });
+      return;
 
-      const fbY =
-        frameY +
-        (bdText ? TEXT_PAGE.headingGap + bpLines.length * TEXT_PAGE.leading + 8 : 20 + bpLines.length * 4.8);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      // A heading with nothing under it is a hole in a client document.
-      if ((dossier.fb_outlets || "").trim()) {
-        doc.text("FOOD & BEVERAGE OUTLETS", bdCol.x, fbY);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9.2);
-        doc.setTextColor(...INK);
-        doc.text(dossier.fb_outlets || "", bdCol.x, fbY + 7, { maxWidth: bdCol.w });
-      }
-      break;
-    }
-
-    case "entertainment": {
-      drawSpreadTitle(
+    case "entertainment":
+      drawEditorialSpread(
         doc,
         page,
-        "Entertainment District",
-        subtitleLine(location, projectName),
-        "09 · Leisure & Culture",
+        {
+          ...base,
+          title: "Entertainment District",
+          label: "Entertainment",
+          body: dossier.entertainment_area_text || "",
+          secondBody: dossier.entertainment_outlets || "",
+          image: slotImg(dossier.entertainment_image_path),
+        },
+        theme,
       );
-      const entImg = slotImg(dossier.entertainment_image_path);
-      const entCol = copyColumn(page, Boolean(entImg));
-      drawImageOrArchitecturalFrame(
-        doc,
-        entImg,
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Entertainment Area & Outlets Render",
-      );
-      const entText = !entImg;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(entText ? TEXT_PAGE.label : 8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("ENTERTAINMENT AREA", entCol.x, frameY + (entText ? TEXT_PAGE.labelGap : 6));
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(entText ? TEXT_PAGE.body : 9.2);
-      doc.setTextColor(...INK);
-      const eaLines = doc.splitTextToSize(dossier.entertainment_area_text || "", entCol.w) as string[];
-      doc.text(eaLines, entCol.x, frameY + (entText ? TEXT_PAGE.headingGap : 13), {
-        lineHeightFactor: entText ? 1.5 : 1.15,
-      });
+      return;
 
-      const outY =
-        frameY +
-        (entText ? TEXT_PAGE.headingGap + eaLines.length * TEXT_PAGE.leading + 8 : 20 + eaLines.length * 4.8);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      if ((dossier.entertainment_outlets || "").trim()) {
-        doc.text("VENUES & OUTLETS", entCol.x, outY);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(9.2);
-        doc.setTextColor(...INK);
-        doc.text(dossier.entertainment_outlets || "", entCol.x, outY + 7, { maxWidth: entCol.w });
-      }
-      break;
-    }
-
-    case "clubhouse": {
-      drawSpreadTitle(
+    case "clubhouse":
+      drawEditorialSpread(
         doc,
         page,
-        "Residential Clubhouse",
-        subtitleLine(location, projectName),
-        "10 · Apartments Clubhouse",
+        {
+          ...base,
+          title: "Residential Clubhouse",
+          label: "For residents",
+          body: dossier.clubhouse_text || "",
+          image: slotImg(dossier.clubhouse_image_path),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.clubhouse_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Residential Apartments Clubhouse Render",
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("PRIVATE RESIDENT SANCTUARY", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(...INK);
-      doc.text(dossier.clubhouse_text || "", rightX, frameY + 14, { maxWidth: rightW });
-      drawSpecCells(
-        doc,
-        [
-          ["Access", "Residents & Private Guests"],
-          ["Zone", "Apartments Precinct"],
-          ["Wellness", "Pools, Spa & Fitness"],
-          ["Social", "Lounges, Dining & Coworking"],
-        ],
-        rightX,
-        frameY + 62,
-        rightW,
-        2,
-      );
-      break;
-    }
+      return;
 
     case "pools_gym": {
-      // The title and the label describe what is actually on this spread. A pool
-      // photograph and no fitness content makes it "Pools", not "Pools & Fitness".
       const gymContent = Boolean(
         (typeof dossier.pools_gym_text === "string" &&
           /gym|fitness|training|weights|cardio/i.test(dossier.pools_gym_text)) ||
@@ -1407,402 +1634,300 @@ function drawStudioStaticSpread(
         hasGymContent: gymContent,
         hasPoolImage: Boolean(dossier.pools_gym_image_path),
       });
-      drawSpreadTitle(doc, page, wording.title, wording.subtitle, "11 · Clubhouse Wellness");
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.pools_gym_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        wording.label,
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      const poolHighlights = readStringArray(dossier.pools_gym_highlights);
-      const poolText = (dossier.pools_gym_text || "").trim();
-      if (poolText.length > 0 || poolHighlights.length > 0) {
-        doc.text(wording.heading, rightX, frameY + 6);
-      }
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.4);
-      doc.setTextColor(...INK);
-      const pgLines = doc.splitTextToSize(poolText, rightW) as string[];
-      doc.text(pgLines, rightX, frameY + 14);
-      drawBulletList(
-        doc,
-        poolHighlights,
-        rightX,
-        frameY + 22 + pgLines.length * 4.8,
-        rightW,
-        brandColor,
-      );
-      break;
-    }
-
-    case "lounges_coworking": {
-      drawSpreadTitle(
+      drawEditorialSpread(
         doc,
         page,
-        "Lounges & Coworking Spaces",
-        subtitleLine(location, projectName),
-        "12 · Clubhouse Work & Social",
+        {
+          ...base,
+          title: wording.title,
+          subtitle: wording.subtitle,
+          label: wording.heading,
+          body: dossier.pools_gym_text || "",
+          bullets: readStringArray(dossier.pools_gym_highlights),
+          image: slotImg(dossier.pools_gym_image_path),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.lounges_coworking_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Resident Lounges & Coworking Render",
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("WORK & GATHER IN CALM", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(...INK);
-      doc.text(dossier.lounges_coworking_text || "", rightX, frameY + 14, { maxWidth: rightW });
-      if (readStringArray((dossier as unknown as Record<string, unknown>)["lounges_coworking_highlights"]).length > 0) {
-        drawBulletList(
-          doc,
-          readStringArray((dossier as unknown as Record<string, unknown>)["lounges_coworking_highlights"]),
-          rightX,
-          frameY + 52,
-          rightW,
-          brandColor,
-        );
-      }
-      break;
+      return;
     }
 
-    case "restaurants_cafes": {
-      drawSpreadTitle(
+    case "lounges_coworking":
+      drawEditorialSpread(
         doc,
         page,
-        "Clubhouse Restaurants & Cafés",
-        subtitleLine(location, projectName),
-        "13 · Clubhouse Culinary",
+        {
+          ...base,
+          title: "Lounges & Coworking Spaces",
+          label: "Work and gather in calm",
+          body: dossier.lounges_coworking_text || "",
+          bullets: readStringArray(
+            (dossier as unknown as Record<string, unknown>)["lounges_coworking_highlights"],
+          ),
+          image: slotImg(dossier.lounges_coworking_image_path),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.restaurants_cafes_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Clubhouse Restaurants & Cafés Render",
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("DINING INSIDE THE CLUBHOUSES", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(...INK);
-      doc.text(dossier.restaurants_cafes_text || "", rightX, frameY + 14, { maxWidth: rightW });
-      break;
-    }
+      return;
 
-    case "building_render": {
-      drawSpreadTitle(
+    case "restaurants_cafes":
+      drawEditorialSpread(
         doc,
         page,
-        "Building Architectural Elevation",
-        "Front view of the residential apartment building",
-        "15 · Exterior Elevation",
+        {
+          ...base,
+          title: "Clubhouse Restaurants & Cafés",
+          label: "Dining inside the clubhouses",
+          body: dossier.restaurants_cafes_text || "",
+          image: slotImg(dossier.restaurants_cafes_image_path),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.building_render_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Front View of Apartment Building",
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("FRONT ELEVATION & FACADE", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
-      doc.setTextColor(...INK);
-      doc.text(dossier.building_render_caption || "", rightX, frameY + 14, { maxWidth: rightW });
-      drawSpecCells(
-        doc,
-        [
-          ["Building", `Building ${snapshot.building.code}`],
-          ["Delivery", snapshot.unit.deliveryPeriod || "Scheduled"],
-          ["Finishing", snapshot.unit.finishing || "—"],
-          ["Parking", "Underground Resident Bays"],
-        ],
-        rightX,
-        frameY + 56,
-        rightW,
-        2,
-      );
-      break;
-    }
+      return;
 
-    case "interior_intro": {
-      drawSpreadTitle(
+    case "building_render":
+      drawEditorialSpread(
         doc,
         page,
-        "Interior Architecture",
-        subtitleLine(location, projectName),
-        "16 · The Homes — Interior",
+        {
+          ...base,
+          title: "Building Architectural Elevation",
+          label: "Front elevation",
+          body: dossier.building_render_caption || "",
+          image: slotImg(dossier.building_render_image_path),
+          facts: [
+            ["Building", `Building ${snapshot.building.code}`],
+            ...(snapshot.unit.finishing ? ([["Finishing", snapshot.unit.finishing]] as Array<[string, string]>) : []),
+            ...(snapshot.unit.deliveryPeriod
+              ? ([["Delivery", formatDate(snapshot.unit.deliveryPeriod)]] as Array<[string, string]>)
+              : []),
+          ],
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.interior_intro_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Interior Living Space Render",
-      );
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("INTERIOR DESIGN PHILOSOPHY", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.8);
-      doc.setTextColor(...INK);
-      doc.text(dossier.interior_intro_text || "", rightX, frameY + 14, { maxWidth: rightW });
-      break;
-    }
+      return;
 
-    case "interior_features": {
-      drawSpreadTitle(
+    case "interior_intro":
+      drawEditorialSpread(
         doc,
         page,
-        "Interior Features & Materiality",
-        subtitleLine(location, projectName),
-        "17 · Interior Specification",
+        {
+          ...base,
+          title: "Interior Architecture",
+          label: "Interior design philosophy",
+          body: dossier.interior_intro_text || "",
+          image: slotImg(dossier.interior_intro_image_path),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.interior_features_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH,
-        brandColor,
-        "Interior Finish & Natural Wood Materiality",
-      );
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.2);
-      doc.setTextColor(...INK);
-      const ifLines = doc.splitTextToSize(dossier.interior_features_text || "", rightW) as string[];
-      doc.text(ifLines, rightX, frameY + 6);
-      const features = readStringArray(dossier.interior_features);
-      let fy = frameY + 12 + ifLines.length * 4.8;
-      features.slice(0, 4).forEach((feat) => {
-        doc.setFillColor(...SURFACE);
-        doc.setDrawColor(...BORDER);
-        doc.roundedRect(rightX, fy, rightW, 18, 1.5, 1.5, "FD");
-        doc.setFillColor(...brandColor);
-        doc.rect(rightX, fy, 2.5, 18, "F");
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(8.6);
-        doc.setTextColor(...INK);
-        doc.text(feat, rightX + 6, fy + 8, { maxWidth: rightW - 10 });
-        fy += 21;
-      });
-      break;
-    }
+      return;
 
-    case "branded_apartments": {
-      // NOTE: Fixed Page 22 — clean, balanced editorial spread with visual & zero duplicated text!
-      drawSpreadTitle(
+    case "interior_features":
+      drawEditorialSpread(
         doc,
         page,
-        dossier.branded_apartments_title || (hotelBrand ? `${hotelBrand} Branded Apartments` : "Branded Residences"),
-        hotelBrand ? `Serviced residential living managed with ${hotelBrand}` : "Serviced residential living",
-        "22 · Closing — Branded Residences",
+        {
+          ...base,
+          title: "Interior Features & Materiality",
+          label: "Finishes",
+          body: dossier.interior_features_text || "",
+          bullets: readStringArray(dossier.interior_features),
+          image: slotImg(dossier.interior_features_image_path),
+        },
+        theme,
       );
-      drawImageOrArchitecturalFrame(
-        doc,
-        slotImg(dossier.branded_apartments_image_path) ?? slotImg(dossier.hotel_image_path),
-        leftX,
-        frameY,
-        leftW,
-        frameH * 0.72,
-        brandColor,
-        hotelBrand ? `${hotelBrand} · Branded Residences Showcase` : "Branded Residences Showcase",
-      );
-      doc.setFillColor(...brandColor);
-      doc.roundedRect(leftX, frameY + frameH * 0.72 + 5, leftW, 20, 1.5, 1.5, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(...brandMutedText);
-      doc.text("HOSPITALITY MANAGEMENT PARTNER", leftX + 5, frameY + frameH * 0.72 + 12);
-      doc.setFont("times", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(...WHITE);
-      doc.text(hotelBrand, leftX + 5, frameY + frameH * 0.72 + 19);
+      return;
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("HOTEL-SERVICED RESIDENCE PRIVILEGES", rightX, frameY + 6);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.4);
-      doc.setTextColor(...INK);
-      const baLines = doc.splitTextToSize(dossier.branded_apartments_text || "", rightW) as string[];
-      doc.text(baLines, rightX, frameY + 14);
-      drawBulletList(
+    case "branded_apartments":
+      drawEditorialSpread(
         doc,
-        readStringArray(dossier.branded_apartments_features),
-        rightX,
-        frameY + 22 + baLines.length * 4.8,
-        rightW,
-        brandColor,
+        page,
+        {
+          ...base,
+          title:
+            dossier.branded_apartments_title ||
+            (hotelBrand ? `${hotelBrand} Branded Apartments` : "Branded Residences"),
+          subtitle: hotelBrand
+            ? `Serviced residential living managed with ${hotelBrand}`
+            : "Serviced residential living",
+          label: "Hotel-serviced residence privileges",
+          body: dossier.branded_apartments_text || "",
+          bullets: readStringArray(dossier.branded_apartments_features),
+          image:
+            slotImg(dossier.branded_apartments_image_path) ?? slotImg(dossier.hotel_image_path),
+          partner: hotelBrand || undefined,
+        },
+        theme,
       );
-      break;
-    }
+      return;
 
     case "about_developer": {
       drawSpreadTitle(
         doc,
         page,
         `About ${developerName}`,
-        "Company history, track record & official sales contact",
-        "23 · Closing — About the Developer",
+        "Company history, track record and official sales contact",
+        eyebrowFor("about_developer"),
       );
+      const m = PAGE.margin;
+      const top = PAGE.contentTop + 26;
+      const bottom = PAGE.contentBottom;
+      const leftW = (page.w - m * 2) * 0.5;
+      const rightX = m + leftW + 14;
+      const rightW = page.w - m - rightX;
+      let y = top;
       if (assets.logoImg) {
-        const sized = fitRect(assets.logoImg.width, assets.logoImg.height, 42, 20);
-        doc.addImage(assets.logoImg.dataUrl, assets.logoImg.format, leftX, frameY, sized.w, sized.h);
+        const chipH = 17;
+        fill(doc, m, y, 52, chipH, theme.color.ink);
+        const sized = fitInside(assets.logoImg.width, assets.logoImg.height, 42, 9);
+        doc.addImage(
+          assets.logoImg.dataUrl,
+          assets.logoImg.format,
+          m + (52 - sized.w) / 2,
+          y + (chipH - sized.h) / 2,
+          sized.w,
+          sized.h,
+        );
+        y += chipH + 8;
       }
-      const histY = assets.logoImg ? frameY + 26 : frameY + 4;
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("COMPANY HISTORY & DELIVERY PHILOSOPHY", leftX, histY);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.4);
-      doc.setTextColor(...INK);
-      const histLines = doc.splitTextToSize(
-        dossier.developer_history?.trim() || "Not provided",
-        leftW,
-      ) as string[];
-
-      // The sales desk card is sized by its own copy. It used to be a fixed 34mm box, which
-      // printed the disclaimer over its own bottom edge and onto the footer whenever the
-      // project's wording ran longer than the fixture's.
-      const cardPadX = 4;
-      const cardTextW = leftW - 8;
-      const leading = (pt: number) => (pt * 1.15 * 25.4) / 72;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8.5);
-      const deskLines = doc.splitTextToSize(
-        salesDeskLine({ hotline, website }),
-        cardTextW,
-      ) as string[];
-      const advisorLines = doc.splitTextToSize(
-        advisorLine({
-          name: offer.agent_name,
-          contact: offer.agent_contact || devEmail,
-        }),
-        cardTextW,
-      ) as string[];
-      doc.setFontSize(7.4);
-      const disclaimerLines = doc.splitTextToSize(disclaimer, cardTextW) as string[];
-      const deskH = deskLines.length * leading(8.5);
-      const advisorH = advisorLines.length * leading(8.5);
-      const disclaimerH = disclaimerLines.length * leading(7.4);
-      const cardH = 17 + deskH + advisorH + disclaimerH;
-      const cardBottom = contentBottom(page) - 1;
-      const contactY = cardBottom - cardH;
-      guardWithin(page, cardBottom, "Sales desk card");
-
-      // The history runs into whatever room is left above the card; copy that does not fit is
-      // cut with an ellipsis rather than allowed to collide with it.
-      const histTop = histY + 7;
-      const histRoom = contactY - 4 - histTop;
-      const maxHistLines = Math.max(0, Math.floor(histRoom / leading(9.4)) + 1);
-      if (histLines.length > maxHistLines) {
-        const kept = histLines.slice(0, maxHistLines);
-        if (kept.length > 0) {
-          kept[kept.length - 1] = ellipsize(doc, `${kept[kept.length - 1]} …`, leftW);
-        }
-        histLines.length = 0;
-        histLines.push(...kept);
-      }
-      if (histLines.length > 0) doc.text(histLines, leftX, histTop);
-
-      doc.setFillColor(...SURFACE);
-      doc.setDrawColor(...BORDER);
-      doc.roundedRect(leftX, contactY, leftW, cardH, 1.5, 1.5, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(...brandColor);
-      doc.text("SALES DESK & ADVISOR", leftX + cardPadX, contactY + 6);
-      let cardY = contactY + 6 + leading(8);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...INK);
-      doc.text(deskLines, leftX + cardPadX, cardY);
-      cardY += deskH + 2;
-      doc.text(advisorLines, leftX + cardPadX, cardY);
-      cardY += advisorH + 3;
-      doc.setFontSize(7.4);
-      doc.setTextColor(...MUTED);
-      doc.text(disclaimerLines, leftX + cardPadX, cardY);
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(...brandColor);
-      doc.text("PROVEN TRACK RECORD", rightX, frameY + 4);
-      const track = trackRecordItems(dossier.developer_track_record);
-      track.forEach((item, idx) => {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
-        const cardW = (rightW - 5) / 2;
-        const cx = rightX + col * (cardW + 5);
-        const cy = frameY + 10 + row * 34;
-        doc.setFillColor(...SURFACE);
-        doc.setDrawColor(...BORDER);
-        doc.roundedRect(cx, cy, cardW, 29, 2, 2, "FD");
-        doc.setFont("times", "bold");
-        doc.setFontSize(20);
-        doc.setTextColor(...brandColor);
-        doc.text(item.metric, cx + 5, cy + 13);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(8.2);
-        doc.setTextColor(...INK);
-        doc.text(item.label, cx + 5, cy + 20.5, { maxWidth: cardW - 10 });
+      tracked(doc, theme, "Company history", m, y, {
+        size: theme.size.eyebrow,
+        color: theme.color.brand,
       });
-      break;
+      y = paragraph(
+        doc,
+        theme,
+        dossier.developer_history?.trim() || "Not provided",
+        m,
+        y + 7.5,
+        leftW,
+        { size: theme.size.body + 0.2, leading: 5.2 },
+      );
+
+      // The sales desk card: how a client reaches this developer, sized by its own copy.
+      const cardLines = salesDeskLine({ hotline, website });
+      const advisor = advisorLine({ name: offer.agent_name, contact: offer.agent_contact || devEmail });
+      const cardTop = bottom - 34;
+      fill(doc, m, cardTop, leftW, 34, theme.color.tint);
+      tracked(doc, theme, "Official sales desk", m + 8, cardTop + 9, {
+        size: theme.size.eyebrow,
+        color: theme.color.brand,
+      });
+      paragraph(doc, theme, cardLines, m + 8, cardTop + 16.5, leftW - 16, {
+        size: theme.size.small,
+        color: theme.color.body,
+        leading: 4,
+        maxLines: 2,
+      });
+      paragraph(doc, theme, advisor, m + 8, cardTop + 25, leftW - 16, {
+        size: theme.size.small,
+        color: theme.color.body,
+        leading: 4,
+        maxLines: 2,
+      });
+
+      const record = trackRecordItems(
+        (dossier as unknown as Record<string, unknown>)["developer_track_record"],
+      );
+      tracked(doc, theme, "Track record", rightX, top, {
+        size: theme.size.eyebrow,
+        color: theme.color.brand,
+      });
+      let ry = top + 8;
+      for (const item of record) {
+        hairline(doc, rightX, ry - 4.5, rightX + rightW, ry - 4.5, theme.color.rule, 0.2);
+        useFont(doc, theme, "light", 24);
+        doc.setTextColor(...theme.color.ink);
+        doc.text(item.metric, rightX, ry + 6);
+        typeLine(doc, theme, item.label, rightX, ry + 12.5, {
+          size: theme.size.small,
+          color: theme.color.muted,
+          maxWidth: rightW,
+        });
+        ry += 22;
+      }
+      if (disclaimer) {
+        paragraph(doc, theme, disclaimer, rightX, bottom - 12, rightW, {
+          size: theme.size.micro,
+          role: "italic",
+          color: theme.color.muted,
+          leading: 3.4,
+          maxLines: 3,
+        });
+      }
+      return;
+    }
+
+    default: {
+      // A slot with no content of its own still gets the header and an honest empty state,
+      // rather than a blank page the reader has to interpret.
+      drawEditorialSpread(
+        doc,
+        page,
+        {
+          ...base,
+          title: PROPOSAL_SLOTS.find((candidate) => candidate.key === slotKey)?.title ?? "Project",
+          label: "Not provided",
+          body: "The developer's brochure does not carry copy for this section.",
+          image: null,
+        },
+        theme,
+      );
+      return;
     }
   }
-
-  // A page carrying the developer's words says which brochure page they came from.
-  if (developerCopy.sources.length > 0) {
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.8);
-    doc.setTextColor(...MUTED);
-    // A credit line, not body copy: it sits in the footer band by design, so it is held to
-    // one line rather than allowed to wrap down onto the footer rule.
-    const credit = doc.splitTextToSize(
-      `Quoted from the developer's brochure: ${developerCopy.sources.join(" | ")}`,
-      page.w - 28,
-    ) as string[];
-    chromeText(() => doc.text(credit[0] ?? "", 14, page.h - 14, { maxWidth: page.w - 28 }));
-  }
-
-  drawGeneratedFooter(doc, page, offer, brandColor, spreadBadge);
 }
 
+/** "7 December 2026": the document's date, written the way its copy is written. */
+function docDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(`${String(value).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(date);
+}
+
+/** "15 Dec 2026": the compact form, for tables. */
+function docDateShort(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(`${String(value).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+/** A unit fact as a label above a figure, laid out in a grid. */
+function drawFactGrid(
+  doc: jsPDF,
+  theme: Theme,
+  cells: Array<[string, string]>,
+  box: { x: number; y: number; w: number; cols: number; rowHeight?: number },
+): number {
+  const colW = box.w / box.cols;
+  const rowHeight = box.rowHeight ?? 15;
+  cells.forEach(([label, value], index) => {
+    const col = index % box.cols;
+    const row = Math.floor(index / box.cols);
+    factCell(doc, theme, label, value, box.x + col * colW, box.y + row * rowHeight, {
+      width: colW - 6,
+      valueSize: theme.size.h3 + 0.4,
+    });
+  });
+  return box.y + Math.ceil(cells.length / box.cols) * rowHeight;
+}
+
+/**
+ * The unit on the plan: what the buyer is being offered, as figures.
+ *
+ * Where the developer publishes no numbered site plan - Palm Hills does not - the page
+ * says so and points at the unnumbered master plan instead of asserting a document that
+ * does not exist.
+ */
 function drawUnitMasterPlanPage(
   doc: jsPDF,
   page: PageFormat,
@@ -1810,140 +1935,124 @@ function drawUnitMasterPlanPage(
   masterImg: LoadedImage | null,
   brandColor: RgbTuple,
 ) {
+  const theme = offerTheme;
+  const m = PAGE.margin;
   const projectName = readText(snapshot.project, "name") || "Property Offer";
   const currency = readText(snapshot.project, "currency") || "USD";
   const rawUnit = snapshot.unit as unknown as Record<string, unknown>;
-  drawSpreadSpine(doc, page);
-  // A page cannot claim a numbered plan the project does not have. Palm Hills
-  // publishes none, so a real offer was asserting a document that does not exist.
   const hasNumberedPlan = Boolean(masterImg);
+
   drawSpreadTitle(
     doc,
     page,
     hasNumberedPlan ? "Your Unit on the Numbered Master Plan" : "Your Unit in the Development",
     `${projectName} · Building ${snapshot.building.code} · Unit ${snapshot.unit.code}`,
-    "18 · Per-Unit Location Callout",
+    "18 · Per unit",
   );
 
-  const imageW = page.w / 2 - 22;
-  const imageH = page.h - 60;
-  const imageX = 14;
-  const imageY = 32;
+  const leftW = 122;
+  const top = PAGE.contentTop + 26;
+  tracked(doc, theme, "Unit", m, top + 6, { size: theme.size.eyebrow, color: theme.color.brand });
+  useFont(doc, theme, "light", 26);
+  doc.setTextColor(...theme.color.ink);
+  doc.text(snapshot.unit.code || "—", m, top + 18);
+  hairline(doc, m, top + 24, m + leftW, top + 24, theme.color.ruleStrong, 0.4);
 
-  let pinPoint: { x: number; y: number } | null = null;
-  if (masterImg) {
-    const sized = fitRect(masterImg.width, masterImg.height, imageW, imageH);
-    const mapX = imageX + (imageW - sized.w) / 2;
-    const mapY = imageY + (imageH - sized.h) / 2;
-    doc.setDrawColor(...BORDER);
-    doc.rect(mapX - 0.5, mapY - 0.5, sized.w + 1, sized.h + 1);
-    doc.addImage(masterImg.dataUrl, masterImg.format, mapX, mapY, sized.w, sized.h);
-    if (snapshot.building.master_plan_x !== null && snapshot.building.master_plan_y !== null) {
-      pinPoint = {
-        x: mapX + (snapshot.building.master_plan_x / 100) * sized.w,
-        y: mapY + (snapshot.building.master_plan_y / 100) * sized.h,
-      };
-    }
-  }
-
-  // With a plan, the callout sits beside it. Without one, the callout takes the left
-  // column and the note and the amenity paragraph take the right, so nothing has to be
-  // pushed under a panel that already fills the page.
-  const specCells = (
+  const cells: Array<[string, string]> = (
     [
       ["Building", `Building ${snapshot.building.code}`],
       ["Floor", snapshot.unit.floor || ""],
-      ["Door Number", snapshot.unit.unitNumber || ""],
-      ["Total Area", `${snapshot.unit.area} m²`],
+      ["Door number", snapshot.unit.unitNumber || ""],
+      ["Total area", `${snapshot.unit.area} m²`],
       ["Bedrooms", String(snapshot.unit.bedrooms)],
       ["Bathrooms", rawUnit["bathrooms"] ? String(rawUnit["bathrooms"]) : ""],
-      ["Terrace", rawUnit["terraceArea"] || rawUnit["terrace_area"] ? `${rawUnit["terraceArea"] ?? rawUnit["terrace_area"]} m²` : ""],
+      [
+        "Terrace",
+        rawUnit["terraceArea"] ?? rawUnit["terrace_area"]
+          ? `${rawUnit["terraceArea"] ?? rawUnit["terrace_area"]} m²`
+          : "",
+      ],
       ["Finishing", snapshot.unit.finishing || ""],
-      ["Delivery", snapshot.unit.deliveryPeriod || ""],
-      ["Standard Price", formatCurrency(snapshot.unit.listPrice, currency)],
+      ["Delivery", snapshot.unit.deliveryPeriod ? docDate(snapshot.unit.deliveryPeriod) : ""],
     ] as Array<[string, string]>
   ).filter(([, value]) => String(value ?? "").trim().length > 0);
 
-  const panelY = 36;
-  const panelX = masterImg ? page.w / 2 + 8 : 14;
-  const panelW = masterImg ? page.w - 14 - panelX : page.w * 0.54 - 14;
-  // The page takes its size from the brochure's own aspect ratio, so an offer built on a
-  // 16:9 brochure renders on a 167mm-tall page. A two-column callout of five rows needs
-  // 123mm there and printed 14mm onto the footer. The grid widens before it overflows.
-  const calloutRoom = contentBottom(page) - panelY;
-  let calloutCols = 2;
-  for (const cols of [2, 3, 4]) {
-    if (32 + Math.ceil(specCells.length / cols) * 17 + 6 <= calloutRoom) {
-      calloutCols = cols;
-      break;
+  drawFactGrid(doc, theme, cells, { x: m, y: top + 36, w: leftW, cols: 3, rowHeight: 16 });
+
+  const priceY = PAGE.contentBottom - 30;
+  hairline(doc, m, priceY, m + leftW, priceY, theme.color.rule, 0.3);
+  tracked(doc, theme, "Standard list price", m, priceY + 7, {
+    size: theme.size.eyebrow,
+    color: theme.color.muted,
+  });
+  useFont(doc, theme, "bold", 16);
+  doc.setTextColor(...theme.color.ink);
+  doc.text(formatCurrency(snapshot.unit.listPrice, currency), m, priceY + 17);
+
+  // The plan, or an honest statement that there is no numbered one to show.
+  const planX = m + leftW + 18;
+  const planW = page.w - m - planX;
+  if (masterImg) {
+    const box = { x: planX, y: top, w: planW, h: PAGE.contentBottom - top - 34 };
+    plate(doc, theme, masterImg, box, { matte: theme.color.tint });
+    if (snapshot.building.master_plan_x !== null && snapshot.building.master_plan_y !== null) {
+      const sized = fitInside(masterImg.width, masterImg.height, box.w, box.h);
+      const imgX = box.x + (box.w - sized.w) / 2;
+      const imgY = box.y + (box.h - sized.h) / 2;
+      const pinX = imgX + ((snapshot.building.master_plan_x ?? 0) / 100) * sized.w;
+      const pinY = imgY + ((snapshot.building.master_plan_y ?? 0) / 100) * sized.h;
+      doc.setFillColor(...theme.color.white);
+      doc.circle(pinX, pinY, 5.4, "F");
+      doc.setFillColor(...theme.color.brand);
+      doc.circle(pinX, pinY, 4.2, "F");
+      tracked(doc, theme, snapshot.building.code, pinX, pinY + 1.1, {
+        size: 6,
+        color: theme.color.white,
+        align: "center",
+        charSpace: 0.2,
+      });
     }
-  }
-  const specRows = Math.ceil(specCells.length / calloutCols);
-  const panelNeeded = 32 + specRows * 17 + 6;
-  const panelH = panelNeeded;
-  // A callout that cannot fit any grid is placed and counted rather than thrown: the export
-  // has to finish, and the operator is told the page is not clean.
-  if (panelY + panelH > contentBottom(page)) forcedBlocks += 1;
-
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.roundedRect(panelX, panelY, panelW, panelH, 2, 2, "FD");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.setTextColor(...brandColor);
-  doc.text("UNIT CALLOUT", panelX + 6, panelY + 9);
-  doc.setFont("times", "bold");
-  doc.setFontSize(22);
-  doc.setTextColor(...INK);
-  doc.text(snapshot.unit.code, panelX + 6, panelY + 20);
-  drawSpecCells(doc, specCells, panelX + 6, panelY + 32, panelW - 12, calloutCols);
-
-  if (pinPoint) {
-    doc.setDrawColor(...brandColor);
-    doc.setLineWidth(0.6);
-    doc.line(pinPoint.x, pinPoint.y, panelX, panelY + 13);
-    doc.setFillColor(...WHITE);
-    doc.circle(pinPoint.x, pinPoint.y, 5.6, "F");
-    doc.setFillColor(...brandColor);
-    doc.circle(pinPoint.x, pinPoint.y, 4.6, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...WHITE);
-    doc.text(snapshot.building.code, pinPoint.x, pinPoint.y + 1.1, { align: "center" });
-  }
-
-  // The blocks that explain the callout, in their own column, each measured.
-  const sideX = panelX + panelW + 10;
-  const sideW = page.w - 14 - sideX;
-  let sideY = panelY + 2;
-
-  const planPageNumber = printedPageNumbers.get("access");
-  if (!masterImg && planPageNumber) {
-    const noteLines = doc.splitTextToSize(
-      `The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page ${planPageNumber}.`,
-      sideW,
-    ) as string[];
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.4);
-    doc.setTextColor(...MUTED);
-    doc.text(noteLines, sideX, sideY);
-    sideY += noteLines.length * 4.2 + 8;
+  } else {
+    const noteTop = top;
+    fill(doc, planX, noteTop, planW, 46, theme.color.tint);
+    tracked(doc, theme, "No numbered site plan published", planX + 9, noteTop + 12, {
+      size: theme.size.eyebrow,
+      color: theme.color.brand,
+    });
+    const planPageNumber = printedPageNumbers.get("access");
+    paragraph(
+      doc,
+      theme,
+      planPageNumber
+        ? `The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page ${planPageNumber}.`
+        : "The developer has not published a numbered site plan, so this unit is not pinned to one.",
+      planX + 9,
+      noteTop + 21,
+      planW - 18,
+      { size: theme.size.small, color: theme.color.body, leading: 4.4 },
+    );
   }
 
   const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
+  let ay = masterImg ? top : top + 56;
   if (amenity) {
-    const lines = doc.splitTextToSize(amenity.text, sideW) as string[];
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.6);
-    doc.setTextColor(...INK);
-    doc.text(lines, sideX, sideY);
-    doc.setFontSize(6.8);
-    doc.setTextColor(...MUTED);
-    doc.text(`Quoted from the developer's brochure: ${amenity.source}`, sideX, sideY + lines.length * 4.2 + 4, {
-      maxWidth: sideW,
+    tracked(doc, theme, "From the developer's brochure", planX, ay + 6, {
+      size: theme.size.eyebrow,
+      color: theme.color.muted,
     });
-    sideY += lines.length * 4.2 + 10;
-    guardWithin(page, sideY, "the developer's amenities note");
+    ay = paragraph(doc, theme, amenity.text, planX, ay + 14, planW, {
+      size: theme.size.small,
+      color: theme.color.body,
+      leading: 4.6,
+      maxLines: 8,
+    });
+    paragraph(doc, theme, amenity.source, planX, ay + 5, planW, {
+      size: theme.size.micro,
+      role: "italic",
+      color: theme.color.muted,
+      leading: 3.4,
+      maxLines: 2,
+    });
   }
 }
 
@@ -1957,6 +2066,10 @@ function floorPlanContinuationLabel(spreadLabel: string | undefined): string | u
   return `${spread} · Floor plan, continued`;
 }
 
+/**
+ * The floor plan: the drawing, the dimensions the developer published, and the unit's
+ * own row in the typical specification.
+ */
 function drawFloorPlanPage(
   doc: jsPDF,
   page: PageFormat,
@@ -1965,51 +2078,45 @@ function drawFloorPlanPage(
   brandColor: RgbTuple,
   spreadLabel?: string,
 ): number {
-  // The page a break leaves behind is the spread's own first page, so it carries the plain
-  // number; only the pages after it say "continued".
-  let planContinuations = 0;
-  const breakFooterLabel = () =>
-    planContinuations === 0 ? spreadLabel : floorPlanContinuationLabel(spreadLabel);
+  const theme = offerTheme;
+  const m = PAGE.margin;
   const buildingTypeName = readText(snapshot.buildingType, "name") || "Architectural unit layout";
-  drawSpreadSpine(doc, page);
-  drawSpreadTitle(
+  const top = PAGE.contentTop + 26;
+  const bottom = PAGE.contentBottom;
+  let continuations = 0;
+
+  const header = (continued: boolean) => {
+    drawSpreadTitle(
+      doc,
+      page,
+      continued ? "Floor Plan & Dimensions (continued)" : "Floor Plan & Dimensions",
+      continued
+        ? `Unit ${snapshot.unit.code} · room dimensions`
+        : `${buildingTypeName} · Unit ${snapshot.unit.code} · ${snapshot.unit.area} m²`,
+      "19 · Per unit",
+    );
+  };
+
+  header(false);
+
+  const imageW = (page.w - m * 2) * 0.56;
+  const boxH = bottom - top;
+  // The plate takes the drawing's own proportions, so the mat never shows as a stray
+  // strip down one side of the picture.
+  let boxW = imageW;
+  if (floorImg && floorImg.width > 0 && floorImg.height > 0) {
+    const ratio = floorImg.width / floorImg.height;
+    if (ratio * boxH < imageW) boxW = ratio * boxH;
+  }
+  plate(
     doc,
-    page,
-    "Architectural Floor Plan & Dimensions",
-    `${buildingTypeName} · Unit ${snapshot.unit.code} · ${snapshot.unit.area} m²`,
-    "19 · Per-Unit Floor Plan",
+    theme,
+    floorImg,
+    { x: m, y: top, w: boxW, h: boxH },
+    { caption: "No floor plan drawing has been supplied for this unit type." },
   );
 
-  const imageW = page.w / 2 - 22;
-  const imageH = page.h - 48;
-  if (floorImg) {
-    const sized = fitRect(floorImg.width, floorImg.height, imageW, imageH);
-    const drawX = 14 + (imageW - sized.w) / 2;
-    const drawY = 32 + (imageH - sized.h) / 2;
-    doc.setDrawColor(...BORDER);
-    doc.rect(drawX - 0.5, drawY - 0.5, sized.w + 1, sized.h + 1);
-    doc.addImage(floorImg.dataUrl, floorImg.format, drawX, drawY, sized.w, sized.h);
-  } else {
-    drawImageOrArchitecturalFrame(
-      doc,
-      null,
-      14,
-      32,
-      imageW,
-      imageH,
-      brandColor,
-      "Architectural Floor Plan Drawing",
-    );
-  }
-
-  // Right half: Terrace, Dressing Room, Bathrooms + Room Dimensions + Spec table
-  const panelX = page.w / 2 + 8;
-  const panelW = page.w - 14 - panelX;
-  let ty = 34;
-
   const rawUnit = snapshot.unit as unknown as Record<string, unknown>;
-  // The snapshot's unit carries camelCase keys; the dossier-era reads used snake_case,
-  // so every field printed a dash while the data sat there. Read both.
   const readAny = (source: unknown, ...keys: string[]): unknown => {
     const record = (source ?? {}) as Record<string, unknown>;
     for (const key of keys) if (record[key] !== undefined && record[key] !== null) return record[key];
@@ -2018,9 +2125,6 @@ function drawFloorPlanPage(
   const terraceVal =
     readAny(rawUnit, "terraceArea", "terrace_area") ??
     readAny(snapshot.buildingType, "terraceArea", "terrace_area");
-  // The column holds whatever the sheet had: text, a boolean, or nothing. Printing
-  // it raw put "true" in front of a client, and the old fallback invented a room
-  // the data never claimed.
   const dressingVal = describeFeature(
     readAny(rawUnit, "dressingRoom", "dressing_room") ??
       readAny(snapshot.buildingType, "dressingRoom", "dressing_room"),
@@ -2029,338 +2133,296 @@ function drawFloorPlanPage(
     readAny(rawUnit, "bathrooms", "bathroomCount") ??
     readAny(snapshot.buildingType, "bathrooms", "bathroomCount");
 
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.roundedRect(panelX, ty, panelW, 18, 1.5, 1.5, "FD");
+  const panelX = m + boxW + 16;
+  const panelW = page.w - m - panelX;
+
+  // Three figures across the head of the column.
   const highlights: Array<[string, string]> = [
     ["Terrace", typeof terraceVal === "number" ? `${terraceVal} m²` : describeFeature(terraceVal)],
-    ["Dressing Room", dressingVal],
-    // A blank field prints blank. The count used to be taken from the bedroom count,
-    // which put "3 bath" on a unit whose plan shows two bathrooms and a guest toilet.
-    ["Bathrooms", typeof bathroomsVal === "number" ? String(bathroomsVal) : describeFeature(bathroomsVal)],
+    ["Dressing room", dressingVal],
+    [
+      "Bathrooms",
+      typeof bathroomsVal === "number" ? String(bathroomsVal) : describeFeature(bathroomsVal),
+    ],
   ];
-  const hColW = panelW / 3;
-  highlights.forEach(([lbl, val], i) => {
-    const hx = panelX + 3 + i * hColW;
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    doc.setTextColor(...MUTED);
-    doc.text(lbl, hx, ty + 6);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.2);
-    doc.setTextColor(...INK);
-    doc.text(val, hx, ty + 12.5, { maxWidth: hColW - 4 });
+  // The middle figure carries the longest label and value, so it gets the wider cell.
+  const statWeights = [0.3, 0.4, 0.3];
+  let statX = panelX;
+  highlights.forEach(([label, value], index) => {
+    const statW = panelW * statWeights[index]!;
+    factCell(doc, theme, label, value, statX, top + 6, {
+      width: statW - 5,
+      valueSize: theme.size.h3,
+    });
+    statX += statW;
   });
-  ty += 23;
+  hairline(doc, panelX, top + 16, panelX + panelW, top + 16, theme.color.ruleStrong, 0.4);
 
-  // Room dimensions table
+  let y = top + 26;
   const unitRooms = readAny(rawUnit, "roomDimensions", "room_dimensions");
   const typeRooms = readAny(snapshot.buildingType, "roomDimensions", "room_dimensions");
   const rawRooms = (Array.isArray(unitRooms) ? unitRooms : null) ?? (Array.isArray(typeRooms) ? typeRooms : null);
   const rooms = (Array.isArray(rawRooms) ? rawRooms : []) as RoomDimension[];
-  if (rooms.length > 0) {
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...brandColor);
-    doc.text("ROOM DIMENSIONS", panelX, ty);
-    ty += 4;
-    // Every dimension the developer published, not the first six. A table showing
-    // six of nine gives the reader no way to know three are missing, so the table
-    // continues onto another page instead of truncating.
-    // Two measured columns: the label wraps inside its own width, the value wraps inside
-    // its own, and the row grows to whichever needs more lines. A long pair like
-    // "Master Bedroom 1 - Bathroom - Dressing" with three ranges in the value used to
-    // collide in the middle of the row.
-    const labelW = panelW * 0.44;
-    const valueW = panelW - labelW - 7;
+
+  const drawRoomRows = () => {
     for (const room of rooms) {
-      const labelLines = doc.splitTextToSize(String(room.room ?? ""), labelW) as string[];
-      const valueLines = doc.splitTextToSize(String(room.dimensions ?? ""), valueW) as string[];
-      const rowH = Math.max(6.2, Math.max(labelLines.length, valueLines.length) * 3.6 + 2.6);
-      if (ty + rowH > contentBottom(page)) {
-        drawGeneratedFooter(
-          doc,
-          page,
-          currentOfferRef.offer,
-          brandColor,
-          breakFooterLabel(),
-        );
-        openOfferPage(doc, page);
-        planContinuations += 1;
-        drawSpreadTitle(
-          doc,
-          page,
-          "Architectural Floor Plan & Dimensions (continued)",
-          `Unit ${snapshot.unit.code} · Room dimensions`,
-          "19 · PER-UNIT FLOOR PLAN",
-        );
-        ty = 32;
-        if (ty + rowH > contentBottom(page)) forcedBlocks += 1;
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(8.5);
-        doc.setTextColor(...brandColor);
-        doc.text("ROOM DIMENSIONS (CONTINUED)", panelX, ty);
-        ty += 4;
-      }
-      doc.setFillColor(...WHITE);
-      doc.setDrawColor(...BORDER);
-      doc.rect(panelX, ty, panelW, rowH, "FD");
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8);
-      doc.setTextColor(...INK);
-      // A label that does not fit wraps inside its column instead of running into the value.
-      doc.text(labelLines, panelX + 2.5, ty + 4.3, { lineHeightFactor: 1.15 });
-      doc.setFont("helvetica", "bold");
-      doc.text(valueLines, panelX + panelW - 2.5, ty + 4.3, { align: "right", lineHeightFactor: 1.15 });
-      ty += rowH;
+      const label = String(room.room ?? "").trim();
+      const value = String(room.dimensions ?? "").trim();
+      if (!label && !value) continue;
+      if (y + 7 > bottom - 34) break;
+      hairline(doc, panelX, y - 4.2, panelX + panelW, y - 4.2, theme.color.rule, 0.2);
+      typeLine(doc, theme, label, panelX, y + 1.4, {
+        size: theme.size.small,
+        color: theme.color.body,
+        maxWidth: panelW * 0.42,
+      });
+      typeLine(doc, theme, value, panelX + panelW, y + 1.4, {
+        size: theme.size.small,
+        role: "bold",
+        color: theme.color.ink,
+        align: "right",
+        maxWidth: panelW * 0.55,
+      });
+      y += 6.6;
     }
-    ty += 6;
+  };
+
+  if (rooms.length > 0) {
+    tracked(doc, theme, "Room dimensions", panelX, y, {
+      size: theme.size.eyebrow,
+      color: theme.color.brand,
+    });
+    y += 8;
+    drawRoomRows();
+    y += 5;
   }
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...brandColor);
-  doc.text("TYPICAL SPECIFICATIONS", panelX, ty);
-  ty += 4;
-
+  // The unit's own row first, then the type's typical rows.
   const specs = Array.isArray(snapshot.buildingType?.["specifications"])
     ? (snapshot.buildingType["specifications"] as Array<Record<string, unknown>>)
     : [];
-  // The unit's own row first, then the type's typical rows: listing only the type
-  // put a 118 m² unit beside the building's 84 m² standard.
-  const rows: Array<[string, string, string]> = specificationRows(specs, {
+  const rows = specificationRows(specs, {
     floor: snapshot.unit.floor,
     area: snapshot.unit.area,
     bedrooms: snapshot.unit.bedrooms,
   });
-
-  const colX = [panelX, panelX + panelW * 0.44, panelX + panelW * 0.74];
-  doc.setFillColor(...brandColor);
-  doc.rect(panelX, ty, panelW, 6.5, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.8);
-  doc.setTextColor(...WHITE);
-  doc.text("Floor", colX[0]! + 2, ty + 4.5);
-  doc.text("Area", colX[1]! + 2, ty + 4.5);
-  doc.text("Beds", colX[2]! + 2, ty + 4.5);
-  ty += 6.5;
-  for (const row of rows) {
-    if (ty + 6.5 > contentBottom(page)) {
-      drawGeneratedFooter(
+  if (rows.length > 0) {
+    tracked(doc, theme, "Typical specifications", panelX, y, {
+      size: theme.size.eyebrow,
+      color: theme.color.brand,
+    });
+    y += 7;
+    const colX = [panelX, panelX + panelW * 0.42, panelX + panelW * 0.74];
+    tableHeader(
+      doc,
+      theme,
+      panelX,
+      y - 4,
+      panelW,
+      6,
+      [
+        { key: "floor", label: "Floor", x: colX[0]!, align: "left" },
+        { key: "area", label: "Area", x: colX[1]!, align: "left" },
+        { key: "beds", label: "Beds", x: colX[2]!, align: "left" },
+      ],
+      { fillColor: theme.color.tint, textColor: theme.color.muted },
+    );
+    y += 2;
+    rows.forEach((row, index) => {
+      tableRow(
         doc,
-        page,
-        currentOfferRef.offer,
-        brandColor,
-        breakFooterLabel(),
+        theme,
+        panelX,
+        y,
+        panelW,
+        6,
+        [
+          { text: row[0]!, x: colX[0]!, align: "left", maxWidth: panelW * 0.4 },
+          { text: row[1]!, x: colX[1]!, align: "left" },
+          { text: row[2]!, x: colX[2]!, align: "left" },
+        ],
+        { band: index % 2 === 1 },
       );
-      openOfferPage(doc, page);
-      planContinuations += 1;
-      drawSpreadTitle(
-        doc,
-        page,
-        "Architectural Floor Plan & Dimensions (continued)",
-        `Unit ${snapshot.unit.code} · Specification`,
-        "19 · PER-UNIT FLOOR PLAN",
-      );
-      ty = 32;
-      if (ty + 6.5 > contentBottom(page)) forcedBlocks += 1;
-    }
-    doc.setFillColor(...WHITE);
-    doc.setDrawColor(...BORDER);
-    doc.rect(panelX, ty, panelW, 6.5, "FD");
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.setTextColor(...INK);
-    doc.text(row[0], colX[0]! + 2, ty + 4.5, { maxWidth: panelW * 0.4 });
-    doc.text(row[1], colX[1]! + 2, ty + 4.5);
-    doc.text(row[2], colX[2]! + 2, ty + 4.5);
-    ty += 6.5;
+      y += 6;
+    });
   }
 
-  // No closing block here. Finishing and delivery are already cells in the callout and the
-  // unit code is the page header, so the block only ever existed to spill onto a nearly
-  // empty page of its own and make the reader turn it.
-  return planContinuations;
+  return continuations;
 }
 
+/**
+ * The payment summary: what the unit costs, and what the chosen schedule adds up to.
+ */
 function drawPaymentComparisonFallbackSpread(
   doc: jsPDF,
   page: PageFormat,
   snapshot: OfferSnapshotInput,
   brandColor: RgbTuple,
 ) {
+  const theme = offerTheme;
+  const m = PAGE.margin;
   const currency = readText(snapshot.project, "currency") || "USD";
-  drawSpreadSpine(doc, page);
   drawSpreadTitle(
     doc,
     page,
     "Standard List Price",
-    `Unit ${snapshot.unit.code} · Comparison with the full-settlement price`,
-    "21 · Per-Offer Payment Summary",
+    `Unit ${snapshot.unit.code} · the price, and what the chosen schedule comes to`,
+    "21 · Payment summary",
   );
-  const leftX = 14;
-  const leftW = page.w / 2 - 22;
-  const rightX = page.w / 2 + 8;
-  const rightW = page.w - 14 - rightX;
 
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.roundedRect(leftX, 34, leftW, 68, 2, 2, "FD");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.setTextColor(...brandColor);
-  doc.text("SELECTED SCHEDULE SUMMARY", leftX + 6, 44);
-  const firstPlan = snapshot.plans[0];
-  if (firstPlan) {
-    drawSpecCells(
-      doc,
-      [
-        ["Plan Name", firstPlan.plan.name],
-        ...(firstPlan.plan.discountPercent > 0
-          ? ([["Discount", `${firstPlan.plan.discountPercent}%`]] as Array<[string, string]>)
-          : []),
-        ["Unit Price", formatCurrency(firstPlan.calculation.planPrice, currency)],
-        ...(firstPlan.calculation.garagePrice > 0
-          ? ([["Garage", formatCurrency(firstPlan.calculation.garagePrice, currency)]] as Array<[string, string]>)
-          : []),
+  const top = PAGE.contentTop + 26;
+  const colW = (page.w - m * 2 - 18) / 2;
+  const leftX = m;
+  const rightX = m + colW + 18;
 
-        ["Scheduled payments", scheduleCounts(firstPlan.calculation.installments)],
-      ],
-      leftX + 6,
-      54,
-      leftW - 12,
-      2,
-    );
-  }
-
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.roundedRect(rightX, 34, rightW, 68, 2, 2, "FD");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.setTextColor(...brandColor);
-  doc.text("STANDARD LIST REFERENCE", rightX + 6, 44);
-  // Where the developer splits the price, print it split: base plus finishing is
-  // the figure beside it. Where there is no split, the single figure stands alone.
+  // Left: the price as the developer splits it.
+  tracked(doc, theme, "Price build-up", leftX, top + 6, {
+    size: theme.size.eyebrow,
+    color: theme.color.brand,
+  });
   const split = priceBreakdown(snapshot.unit);
-  // A zero line is noise dressed as information, the same rule as the garage column
-  // on the schedule: a unit with no garage has nothing to say about a garage price.
   const garage = snapshot.unit.garagePrice > 0;
-  const referenceRows: Array<[string, string]> = split
-    ? [
-        ["Base Price", formatCurrency(split.base, currency)],
-        ["Finishing", formatCurrency(split.finishing, currency)],
-        ["Standard List Price", formatCurrency(split.total, currency)],
-        ...(garage ? [["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)] as [string, string]] : []),
-      ]
-    : [
-        ["Standard List Price", formatCurrency(snapshot.unit.listPrice, currency)],
-        ...(garage
-          ? ([
-              ["Garage Price", formatCurrency(snapshot.unit.garagePrice, currency)],
-              ["Combined List + Garage", formatCurrency(snapshot.unit.listPrice + snapshot.unit.garagePrice, currency)],
-            ] as Array<[string, string]>)
-          : []),
-        ["Maintenance Base", `${snapshot.unit.maintenancePercent}%`],
-      ];
-  drawSpecCells(doc, referenceRows, rightX + 6, 54, rightW - 12, 2);
-  drawExtraCostsBlock(doc, page, snapshot, currency, brandColor);
-}
-
-/**
- * Costs the developer charges that sit outside the unit price.
- *
- * The 320,000 EGP club membership had no place on the page, so it either vanished
- * from the document or looked as if the unit price covered it. This block carries
- * those figures and states in the same breath that they are not part of the price
- * or the schedule above.
- */
-function drawExtraCostsBlock(
-  doc: jsPDF,
-  page: PageFormat,
-  snapshot: OfferSnapshotInput,
-  currency: string,
-  brandColor: RgbTuple,
-) {
   const unit = snapshot.unit as unknown as Record<string, unknown>;
   const clubFee = Number(unit["clubFee"] ?? 0);
-  // The price list's column header is provenance for the operator, not something to
-  // print at a buyer. The buyer-facing label is what the charge is.
-  const clubLabel = "Club membership";
-  // The club fee is a real per-unit charge the developer's price list states, so it
-  // sits in this block beside the others and never inside the instalment arithmetic.
-  // The maintenance deposit belongs here, once: it is charged outside the unit price.
-  // The qualifier travels with it so the figure is never asserted on one spread and
-  // hedged on another.
   const maintenanceAmount = snapshot.plans[0]?.calculation.maintenanceAmount ?? 0;
-  const costs = [
-    ...(maintenanceAmount > 0
-      ? [{
-          label: "Maintenance deposit",
-          amount: maintenanceAmount,
-          note: maintenanceQualifier(
-            ((snapshot.unit as unknown as Record<string, unknown>)["maintenanceSource"] as never) ?? null,
-          ) || "",
-        }]
-      : []),
-    ...(clubFee > 0 ? [{ label: clubLabel, amount: clubFee, note: "" as string | null }] : []),
-    // The same club membership must never print twice: once from the unit's price-list
-    // column and once as an entered cost. Any entered club charge is dropped when the
-    // unit carries one, because printing it twice reads as two separate fees.
-    ...normaliseExtraCosts(snapshot.extraCosts).filter(
-      (cost) =>
-        !(clubFee > 0 && /club/i.test(cost.label)) &&
-        cost.label !== clubLabel &&
-        // The maintenance deposit prints once: the calculated line, or the entered one.
-        !(maintenanceAmount > 0 && /maintenance/i.test(cost.label)),
-    ),
-  ];
-  if (costs.length === 0) return;
-
-  const x = 14;
-  const width = page.w - 28;
-  const rowsTop = 108;
-  const rowHeight = 7;
-  const captionLines = doc.splitTextToSize(extraCostsCaption(), width - 12) as string[];
-  const height = 10 + costs.length * rowHeight + captionLines.length * 4 + 4;
-  guardWithin(page, rowsTop + height, "the separately charged costs block");
-
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.roundedRect(x, rowsTop, width, height, 2, 2, "FD");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  doc.setTextColor(...brandColor);
-  doc.text("CHARGED SEPARATELY BY THE DEVELOPER", x + 6, rowsTop + 8);
-
-  let y = rowsTop + 16;
-  doc.setFontSize(8.5);
-  for (const cost of costs) {
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(...INK);
-    doc.text(cost.label, x + 6, y);
-    doc.setFont("helvetica", "normal");
-    doc.text(formatCurrency(cost.amount, currency), x + width - 6, y, { align: "right" });
-    if (cost.note) {
-      doc.setTextColor(...MUTED);
-      doc.text(cost.note, x + 6, y + 3.6);
-    }
-    y += rowHeight;
+  const priceRows: Array<[string, string, boolean]> = split
+    ? [
+        ["Base price", formatCurrency(split.base, currency), false],
+        ["Finishing", formatCurrency(split.finishing, currency), false],
+        ["Standard list price", formatCurrency(split.total, currency), true],
+      ]
+    : [["Standard list price", formatCurrency(snapshot.unit.listPrice, currency), true]];
+  if (garage) priceRows.push(["Garage", formatCurrency(snapshot.unit.garagePrice, currency), false]);
+  if (clubFee > 0) priceRows.push(["Club membership", formatCurrency(clubFee, currency), false]);
+  if (maintenanceAmount > 0) {
+    priceRows.push(["Maintenance deposit", formatCurrency(maintenanceAmount, currency), false]);
   }
+  let y = top + 14;
+  for (const [label, value, strong] of priceRows) {
+    if (strong) hairline(doc, leftX, y - 4.4, leftX + colW, y - 4.4, theme.color.ruleStrong, 0.4);
+    typeLine(doc, theme, label, leftX, y + 1.6, {
+      size: theme.size.small,
+      role: strong ? "bold" : "text",
+      color: strong ? theme.color.ink : theme.color.body,
+      maxWidth: colW * 0.6,
+    });
+    typeLine(doc, theme, value, leftX + colW, y + 1.6, {
+      size: theme.size.small,
+      role: strong ? "bold" : "text",
+      color: strong ? theme.color.ink : theme.color.body,
+      align: "right",
+    });
+    y += 8;
+    hairline(doc, leftX, y - 3.4, leftX + colW, y - 3.4, theme.color.rule, 0.2);
+  }
+  // The two halves of the list price, to scale: base price and finishing.
+  if (split && split.total > 0) {
+    const barY = y + 7;
+    const baseW = Math.max(0, Math.min(colW, colW * (split.base / split.total)));
+    fill(doc, leftX, barY, baseW, 3, theme.color.brand);
+    fill(doc, leftX + baseW, barY, colW - baseW, 3, theme.color.brandSoft);
+    const basePct = Math.round((split.base / split.total) * 100);
+    tracked(doc, theme, `Base price ${basePct}%`, leftX, barY + 9, {
+      size: theme.size.micro,
+      color: theme.color.muted,
+      maxWidth: Math.max(12, baseW - 2),
+    });
+    tracked(doc, theme, `Finishing ${100 - basePct}%`, leftX + colW, barY + 9, {
+      size: theme.size.micro,
+      color: theme.color.muted,
+      align: "right",
+      maxWidth: Math.max(12, colW - baseW - 2),
+    });
+    y = barY + 12;
+  }
+  paragraph(
+    doc,
+    theme,
+    "Charged separately by the developer and not part of the unit price or the schedule.",
+    leftX,
+    y + 5,
+    colW,
+    { size: theme.size.micro, role: "italic", color: theme.color.muted, leading: 3.6, maxLines: 3 },
+  );
 
-  doc.setFont("helvetica", "italic");
-  doc.setFontSize(7.5);
-  doc.setTextColor(...MUTED);
-  doc.text(captionLines, x + 6, y + 1);
+  // Right: what the selected schedule asks for.
+  const plan = snapshot.plans[0];
+  tracked(doc, theme, "Selected schedule", rightX, top + 6, {
+    size: theme.size.eyebrow,
+    color: theme.color.brand,
+  });
+  if (plan) {
+    let ry = top + 14;
+    const rowsToPrint: Array<[string, string]> = [
+      ["Plan", plan.plan.name],
+      ...(plan.plan.discountPercent > 0
+        ? ([[
+            "Discount",
+            `${plan.plan.discountPercent}%`,
+          ]] as Array<[string, string]>)
+        : []),
+      ["Unit price", formatCurrency(plan.calculation.planPrice, currency)],
+      ["Payments", scheduleCounts(plan.calculation.installments)],
+      [
+        "Down payment",
+        `${plan.calculation.installments[0]?.percentage.toFixed(2) ?? "0"}% · ${formatCurrency(
+          plan.calculation.installments[0]?.totalAmount ?? 0,
+          currency,
+        )}`,
+      ],
+    ];
+    for (const [label, value] of rowsToPrint) {
+      hairline(doc, rightX, ry - 4.4, rightX + colW, ry - 4.4, theme.color.rule, 0.2);
+      tracked(doc, theme, label, rightX, ry + 1.6, {
+        size: theme.size.micro,
+        color: theme.color.muted,
+        maxWidth: colW * 0.4,
+      });
+      paragraph(doc, theme, value, rightX + colW * 0.46, ry + 1.6, colW * 0.54, {
+        size: theme.size.small,
+        role: "bold",
+        color: theme.color.ink,
+        leading: 4.2,
+        maxLines: 2,
+      });
+      ry += value.length > 46 ? 13 : 8;
+    }
+    const total = plan.calculation.installments.reduce((sum, row) => sum + row.totalAmount, 0);
+    hairline(doc, rightX, ry + 1, rightX + colW, ry + 1, theme.color.ruleStrong, 0.4);
+    tracked(doc, theme, "Scheduled total", rightX, ry + 8, {
+      size: theme.size.eyebrow,
+      color: theme.color.muted,
+    });
+    useFont(doc, theme, "bold", 13);
+    doc.setTextColor(...theme.color.ink);
+    doc.text(formatCurrency(total, currency), rightX, ry + 18);
+
+    // When the money lands: the first and last payments of the chosen plan.
+    const schedule = plan.calculation.installments;
+    const firstDate = schedule[0]?.date;
+    const lastDate = schedule[schedule.length - 1]?.date;
+    if (firstDate && lastDate) {
+      const years = Math.round(
+        (new Date(lastDate).getTime() - new Date(firstDate).getTime()) / (365.25 * 24 * 3600 * 1000),
+      );
+      const trioY = ry + 34;
+      hairline(doc, rightX, trioY - 8, rightX + colW, trioY - 8, theme.color.rule, 0.2);
+      const trio: Array<[string, string]> = [
+        ["First payment", docDateShort(firstDate)],
+        ["Final payment", docDateShort(lastDate)],
+        ["Term", `${years} ${years === 1 ? "year" : "years"}`],
+      ];
+      const trioW = colW / 3;
+      trio.forEach(([label, value], index) => {
+        factCell(doc, theme, label, value, rightX + index * trioW, trioY, {
+          width: trioW - 4,
+          valueSize: theme.size.h3,
+        });
+      });
+    }
+  }
 }
 
-/**
- * The footer on a page the payment table overflowed onto.
- *
- * It names the spread it belongs to and which continuation it is, and it drops the
- * "/ 23" total: a 50-row plan is 25 pages, and the page a reader is holding should
- * not be told the document is 23 pages long.
- */
 export function continuationLabel(
   spreadLabel: string | undefined,
   position: number,
@@ -2372,11 +2434,6 @@ export function continuationLabel(
   return spread ? `${spread} · ${continuation}` : continuation;
 }
 
-/**
- * The frequency word, hedged when the sales desk chose it rather than the developer.
- * "12 years quarterly (indicative)" tells the buyer which part is ours without the
- * document disowning the broker's own offer.
- */
 /** "estimated" when the percentage is ours; nothing when the developer stated it. */
 function maintenanceMarker(snapshot: OfferSnapshotInput): string {
   const qualifier = maintenanceQualifier(
@@ -2388,11 +2445,26 @@ function maintenanceMarker(snapshot: OfferSnapshotInput): string {
 function frequencyNote(plan: PaymentPlan & { termsSource?: string | null }): string {
   const months = plan.monthsBetweenInstallments;
   const word =
-    months === 1 ? "monthly" : months === 3 ? "quarterly" : months === 6 ? "half-yearly" : months === 12 ? "yearly" : `every ${months} months`;
+    months === 1
+      ? "monthly"
+      : months === 3
+        ? "quarterly"
+        : months === 6
+          ? "half-yearly"
+          : months === 12
+            ? "yearly"
+            : `every ${months} months`;
   const qualifier = termQualifier((plan.termsSource as never) ?? null);
   return qualifier ? `  ·  ${word} (${qualifier})` : `  ·  ${word}`;
 }
 
+/**
+ * A payment schedule.
+ *
+ * The terms are set across the head of the page, and the schedule itself runs in three
+ * columns, which is what lets a twelve-year quarterly plan - fifty payments - sit on one
+ * page instead of four. A reader can see the whole commitment at once.
+ */
 function drawPaymentPlanSpread(
   doc: jsPDF,
   page: PageFormat,
@@ -2404,11 +2476,8 @@ function drawPaymentPlanSpread(
   deliveryTint: RgbTuple,
   spreadLabel?: string,
 ) {
-  // A 50-row plan legitimately runs past its spread. The continuation pages say so
-  // in their own footer ("continued 2 of 3") and the counter keeps naming the
-  // spread, so the document never claims to be 23 pages when it is 25.
-  const continuationPages: number[] = [];
-  const firstPage = doc.getCurrentPageInfo().pageNumber;
+  const theme = offerTheme;
+  const m = PAGE.margin;
   const currency = readText(snapshot.project, "currency") || "USD";
   const subtitle =
     label === "A"
@@ -2416,180 +2485,150 @@ function drawPaymentPlanSpread(
       : label === "B"
         ? "Shorter payment schedule"
         : "Additional payment schedule";
-  const eyebrow = label === "A" ? "20 · Per-Offer Payment Plan A" : label === "B" ? "21 · Per-Offer Payment Plan B" : "Per-Offer Payment Plan";
-  drawSpreadTitle(
-    doc,
-    page,
-    `Payment Plan ${label} · ${plan.name}`,
-    `${subtitle} · Unit ${snapshot.unit.code}`,
-    eyebrow,
-  );
+  drawSpreadTitle(doc, page, `Payment Plan ${label}`, `${plan.name} · ${subtitle}`, `${label === "B" ? 21 : 20} · Per offer`);
 
-  let y = 32;
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.rect(14, y, page.w - 28, 15, "FD");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.setTextColor(...INK);
-  // The name gets its own line and its own width: a long plan name used to run into
-  // the summary printed on the same baseline.
-  doc.text(ellipsize(doc, plan.name, page.w - 34), 17, y + 6.4);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.2);
-  doc.setTextColor(...MUTED);
-  doc.text(
-    `${plan.discountPercent}% discount  ·  Discounted Unit Price: ${formatCurrency(calculation.planPrice, currency)}  ·  ${scheduleSummary(calculation.installments)}${frequencyNote(plan)}`,
-    17,
-    y + 11.6,
-    { maxWidth: page.w - 34 },
-  );
-  y += 17;
+  const top = PAGE.contentTop + 26;
+  const rows = calculation.installments;
+  const down = rows[0];
+  const handover = rows.find((row) => row.deliveryMilestone);
+  const instalments = rows.filter((row) => !row.deliveryMilestone && row !== down);
+  const quarterly = instalments[0]?.totalAmount ?? 0;
+  const total = rows.reduce((sum, row) => sum + row.totalAmount, 0);
 
-  const tableW = page.w - 28;
-  // A unit with no garage showed a column of dashes and a garage total of 0.00,
-  // which leaves a client wondering what they are not being charged for. The column
-  // only exists when there is a garage charge somewhere in this schedule.
-  const showGarage =
-    snapshot.unit.garagePrice > 0 || calculation.installments.some((row) => row.garageAmount > 0);
-  const cols = showGarage
-    ? {
-        num: 16,
-        label: 24,
-        date: page.w * 0.42,
-        share: page.w * 0.55,
-        unit: page.w * 0.68,
-        garage: page.w * 0.81,
-        total: page.w - 16,
-      }
-    : {
-        num: 16,
-        label: 24,
-        date: page.w * 0.42,
-        share: page.w * 0.57,
-        unit: page.w * 0.74,
-        garage: page.w * 0.81,
-        total: page.w - 16,
-      };
-
-  const drawTableHeader = (currY: number): number => {
-    doc.setFillColor(...brandColor);
-    doc.rect(14, currY, tableW, 7.5, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(...WHITE);
-    doc.text("#", cols.num, currY + 5);
-    doc.text("Installment", cols.label, currY + 5);
-    doc.text("Due Date", cols.date, currY + 5);
-    doc.text("Share", cols.share, currY + 5, { align: "right" });
-    doc.text("Unit Payment", cols.unit, currY + 5, { align: "right" });
-    if (showGarage) doc.text("Garage", cols.garage, currY + 5, { align: "right" });
-    doc.text("Total", cols.total, currY + 5, { align: "right" });
-    return currY + 7.5;
-  };
-
-  y = drawTableHeader(y);
-  let printedRows = 0;
-  for (const row of calculation.installments) {
-    // The totals row needs 11mm under the last row, so the break reserves it.
-    if (y + 11 > contentBottom(page)) {
-      openOfferPage(doc, page);
-      continuationPages.push(doc.getCurrentPageInfo().pageNumber);
-      drawSpreadTitle(
-        doc,
-        page,
-        `Payment Plan ${label} · ${plan.name} (continued)`,
-        `Unit ${snapshot.unit.code}`,
-        `${eyebrow} · continued`,
-      );
-      y = drawTableHeader(32);
-      if (y + 11 > contentBottom(page)) forcedBlocks += 1;
-    }
-
-    if (row.deliveryMilestone) {
-      doc.setFillColor(...deliveryTint);
-    } else {
-      doc.setFillColor(...WHITE);
-    }
-    doc.setDrawColor(...BORDER);
-    doc.rect(14, y, tableW, 7, "FD");
-
-    doc.setFont("helvetica", row.deliveryMilestone ? "bold" : "normal");
-    doc.setFontSize(8.2);
-    doc.setTextColor(...INK);
-    // Numbered in print order: the handover row used to take number 2 and print
-    // further down, so the column read 1, 3, 4, 5.
-    doc.text(row.deliveryMilestone ? "H/O" : String(printedRows + 1), cols.num, y + 4.8);
-    // Derived at render, not carried from the row: an offer saved before the label
-    // fix still holds "Quarterly instalment 1-16 39/48" in its snapshot, and that
-    // must not reach a client because the stored row was never rebuilt.
-    const baseLabel = renderRowLabel(row.label);
-    const labelText = row.deliveryMilestone ? `${baseLabel} (Delivery)` : baseLabel;
-    doc.text(labelText, cols.label, y + 4.8, { maxWidth: cols.date - cols.label - 4 });
-    doc.setTextColor(...MUTED);
-    doc.text(formatDate(row.date), cols.date, y + 4.8);
-    doc.setTextColor(...INK);
-    doc.text(`${row.percentage.toFixed(2)}%`, cols.share, y + 4.8, { align: "right" });
-    doc.text(formatCurrency(row.amount, currency), cols.unit, y + 4.8, { align: "right" });
-    if (showGarage) {
-      doc.text(
-        row.garageAmount > 0 ? formatCurrency(row.garageAmount, currency) : "—",
-        cols.garage,
-        y + 4.8,
-        { align: "right" },
-      );
-    }
-    doc.setFont("helvetica", "bold");
-    doc.text(formatCurrency(row.totalAmount, currency), cols.total, y + 4.8, { align: "right" });
-    y += 7;
-    if (!row.deliveryMilestone) printedRows += 1;
-  }
-
-  const sumPrincipal = calculation.installments.reduce((s, r) => s + r.amount, 0);
-  const sumGarage = calculation.installments.reduce((s, r) => s + r.garageAmount, 0);
-  const sumTotal = calculation.installments.reduce((s, r) => s + r.totalAmount, 0);
-
-  doc.setFillColor(...SURFACE);
-  doc.setDrawColor(...BORDER);
-  doc.rect(14, y, tableW, 8, "FD");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...INK);
-  doc.text("Schedule Total", cols.label, y + 5.4);
-  doc.text(formatCurrency(sumPrincipal, currency), cols.unit, y + 5.4, { align: "right" });
-  if (showGarage) {
-    doc.text(formatCurrency(sumGarage, currency), cols.garage, y + 5.4, { align: "right" });
-  }
-  doc.text(formatCurrency(sumTotal, currency), cols.total, y + 5.4, { align: "right" });
-  y += 11;
-  guardWithin(page, y, "the payment schedule totals");
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...MUTED);
-  doc.text(
-    `Maintenance Reserve (separate lump sum): ${formatCurrency(calculation.maintenanceAmount, currency)}${maintenanceMarker(snapshot)}`,
-    14,
-    y,
-  );
-
-  // Footers last, once the page count is known. The spread keeps its own label and
-  // each continuation says which one it is, so a reader can tell where they are and
-  // the document never claims to be 23 pages when it is 25.
-  const total = continuationPages.length + 1;
-  doc.setPage(firstPage);
-  drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor, spreadLabel);
-  continuationPages.forEach((pageNumber, index) => {
-    doc.setPage(pageNumber);
-    drawGeneratedFooter(
-      doc,
-      page,
-      currentOfferRef.offer,
-      brandColor,
-      continuationLabel(spreadLabel, index + 2, total),
-    );
+  const terms: Array<[string, string]> = [
+    ["Unit price", formatCurrency(calculation.planPrice, currency)],
+    [
+      "Down payment",
+      down ? `${down.percentage.toFixed(2)}% · ${formatCurrency(down.totalAmount, currency)}` : "—",
+    ],
+    [
+      "Instalments",
+      instalments.length > 0
+        ? `${instalments.length} × ${formatCurrency(quarterly, currency)}`
+        : "—",
+    ],
+    ["Handover", handover ? docDateShort(handover.date) : "—"],
+    ["Scheduled total", formatCurrency(total, currency)],
+  ];
+  const termW = (page.w - m * 2) / terms.length;
+  terms.forEach(([label_, value], index) => {
+    factCell(doc, theme, label_, value, m + index * termW, top + 6, {
+      width: termW - 6,
+      valueSize: theme.size.h3,
+    });
   });
-  doc.setPage(doc.getNumberOfPages());
+  hairline(doc, m, top + 16, page.w - m, top + 16, theme.color.ruleStrong, 0.4);
+
+  const noteY = top + 22;
+  paragraph(
+    doc,
+    theme,
+    [
+      `${plan.discountPercent}% discount`,
+      scheduleSummary(calculation.installments) + frequencyNote(plan),
+      `Maintenance reserve ${formatCurrency(calculation.maintenanceAmount, currency)} (separate lump sum)${maintenanceMarker(snapshot)}`,
+    ].join("   ·   "),
+    m,
+    noteY,
+    page.w - m * 2,
+    { size: theme.size.micro, color: theme.color.muted, leading: 3.4, maxLines: 2 },
+  );
+
+  // The same table, read left to right and then down. Three columns hold a fifty-payment
+  // plan; a longer one gets a fourth or fifth column rather than a continuation page.
+  const tableTop = noteY + 7;
+  const tableBottom = PAGE.contentBottom - 7;
+  const headerH = 6;
+  const rowHeight = 5.2;
+  const perBlock = Math.max(1, Math.floor((tableBottom - tableTop - headerH) / rowHeight));
+  const columns = Math.min(5, Math.max(3, Math.ceil(rows.length / perBlock)));
+  const gutter = columns >= 5 ? 7 : 10;
+  const blockW = (page.w - m * 2 - gutter * (columns - 1)) / columns;
+  const capacity = perBlock * columns;
+  const printed = rows.slice(0, capacity);
+
+  printed.forEach((row, index) => {
+    const block = Math.floor(index / perBlock);
+    const rowIndex = index % perBlock;
+    const x = m + block * (blockW + gutter);
+    const y = tableTop + headerH + rowIndex * rowHeight;
+    if (rowIndex === 0) {
+      tableHeader(
+        doc,
+        theme,
+        x,
+        tableTop,
+        blockW,
+        headerH,
+        [
+          { key: "n", label: "#", x: x + 2, align: "left" },
+          { key: "d", label: "Due", x: x + 11, align: "left", maxWidth: blockW * 0.34 },
+          { key: "a", label: "Amount", x: x + blockW - 2, align: "right", maxWidth: blockW * 0.4 },
+        ],
+        { fillColor: theme.color.brand },
+      );
+    }
+    const special = row === down || row.deliveryMilestone;
+    tableRow(
+      doc,
+      theme,
+      x,
+      y,
+      blockW,
+      rowHeight,
+      [
+        {
+          text: row.deliveryMilestone ? "H/O" : row === down ? "DP" : String(index + 1),
+          x: x + 2,
+          align: "left",
+          role: special ? "bold" : "text",
+          color: special ? theme.color.brand : theme.color.muted,
+        },
+        {
+          text: docDateShort(row.date),
+          x: x + 11,
+          align: "left",
+          role: special ? "bold" : "text",
+          color: special ? theme.color.ink : theme.color.body,
+        },
+        {
+          text: formatCurrency(row.totalAmount, currency),
+          x: x + blockW - 2,
+          align: "right",
+          role: special ? "bold" : "text",
+          color: theme.color.ink,
+        },
+      ],
+      { fillColor: special ? deliveryTint : undefined, band: !special && index % 2 === 1 },
+    );
+    // The down payment and the handover are the two rows a buyer looks for first.
+    if (special) fill(doc, x, y, 1, rowHeight, theme.color.brand);
+    if (index === capacity - 1 && rows.length > capacity) {
+      // Never silently drop payments: say how many are not on the page.
+      paragraph(
+        doc,
+        theme,
+        `${rows.length - capacity} later payments are not shown on this page.`,
+        m,
+        PAGE.contentBottom - 2.5,
+        page.w - m * 2,
+        { size: theme.size.micro, color: theme.color.muted, leading: 3.2, maxLines: 1 },
+      );
+    }
+  });
+
+  paragraph(
+    doc,
+    theme,
+    printed.length < rows.length
+      ? `Showing ${printed.length} of ${rows.length} payments.`
+      : "DP down payment on signing · H/O handover milestone, no payment due.",
+    m,
+    PAGE.contentBottom - 4,
+    page.w - m * 2,
+    { size: theme.size.micro, color: theme.color.muted, leading: 3.2, maxLines: 1 },
+  );
+  drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor, spreadLabel);
 }
 
 // Mutable ref so the paginated table helper can stamp footers on overflow
@@ -2712,6 +2751,33 @@ function guardWithin(page: PageFormat, bottom: number, label: string): void {
   }
 }
 
+/**
+ * What the running head calls the page it is on.
+ *
+ * Taken from the slot the page occupies rather than from its position in the file, so a
+ * client copy that dropped empty spreads still names each page correctly.
+ */
+function sectionLabelFor(entry: OfferPagePlanEntry): string {
+  if (entry.kind === "brochure" || entry.kind === "studio_spread") {
+    const slot = PROPOSAL_SLOTS.find((candidate) => candidate.key === entry.slotKey);
+    return slot?.title ?? "";
+  }
+  switch (entry.kind) {
+    case "summary_cover":
+      return "Private client proposal";
+    case "unit_master_plan":
+      return "Per-unit location";
+    case "floor_plan":
+      return "Floor plan and dimensions";
+    case "payment_plan":
+      return `Payment plan ${entry.label}`;
+    case "payment_plan_comparison":
+      return "Payment summary";
+    default:
+      return "";
+  }
+}
+
 export async function buildOfferPdfDocument(
   offer: OfferRecord,
   snapshot: OfferSnapshotInput,
@@ -2800,6 +2866,14 @@ export async function buildOfferPdfDocument(
   const orientation = page.w >= page.h ? "landscape" : "portrait";
 
   const doc = new jsPDF({ orientation, unit: "mm", format: [page.w, page.h], compress: true });
+  // The document's own typeface, embedded. If it cannot be registered the export runs in
+  // Helvetica: a worse-looking document, never a broken one.
+  offerTheme = createTheme(readText(snapshot.project, "brand_color"));
+  await registerPdfFonts(doc, offerTheme);
+  pageChrome.logoImg = logoImg;
+  pageChrome.developerName = readText(snapshot.project, "developer_name");
+  pageChrome.projectName = readText(snapshot.project, "name");
+  pageChrome.section = "";
   currentOfferRef.offer = offer;
 
   // Every text call records its baseline, so the footer assertion covers every spread -
@@ -2877,6 +2951,13 @@ export async function buildOfferPdfDocument(
   printedPageNumbers.clear();
   for (const entry of printedPlan) {
     openPage();
+    // Every page carries the same running head, except the cover, which is its own
+    // full-page composition.
+    const isCover = entry.kind === "studio_spread" && entry.slotKey === "cover";
+    if (!isCover) {
+      pageChrome.section = sectionLabelFor(entry);
+      drawMasthead(doc, page);
+    }
     if (entry.kind === "studio_spread") {
       printedPageNumbers.set(entry.slotKey, doc.getNumberOfPages());
     }
@@ -2885,19 +2966,24 @@ export async function buildOfferPdfDocument(
       : undefined;
     switch (entry.kind) {
       case "brochure": {
-        const img = brochureImgs[entry.pageIndex];
-        if (img) {
-          drawFullBleedImage(doc, img, page);
-        } else {
-          doc.setFillColor(...SURFACE);
-          doc.rect(0, 0, page.w, page.h, "F");
-          doc.setFont("helvetica", "normal");
-          doc.setFontSize(10);
-          doc.setTextColor(...MUTED);
-          doc.text("Brochure page could not be loaded.", page.w / 2, page.h / 2, {
-            align: "center",
-          });
-        }
+        // A brochure page is a plate on the page, not the page itself: the developer's
+        // spread keeps its own proportions inside A4, on a pale mat, under the running
+        // head and above the running foot that tie it to the rest of the document.
+        plate(
+          doc,
+          offerTheme,
+          brochureImgs[entry.pageIndex] ?? null,
+          {
+            x: PAGE.margin,
+            y: PAGE.contentTop - 2,
+            w: CONTENT_W,
+            h: PAGE.contentBottom - PAGE.contentTop + 2,
+          },
+          {
+            matte: offerTheme.color.tint,
+            caption: "This brochure page could not be loaded.",
+          },
+        );
         break;
       }
       case "studio_spread":
@@ -2914,7 +3000,7 @@ export async function buildOfferPdfDocument(
         );
         break;
       case "summary_cover":
-        drawSummaryCoverPage(doc, page, offer, snapshot, logoImg, brandColor, brandMutedText);
+        drawCoverPage(doc, page, offer, snapshot, spreadAssets, offerTheme);
         break;
       case "unit_master_plan":
         drawUnitMasterPlanPage(doc, page, snapshot, masterImg, brandColor);
