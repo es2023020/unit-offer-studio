@@ -11,6 +11,7 @@
  * moment an operator types real content over a field it stops matching and starts
  * printing.
  */
+import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { templateDossierContent } from "@/lib/workspace-store";
 
 export type DossierProject = {
@@ -102,4 +103,16 @@ export function stripTemplateCopy<T extends Record<string, unknown>>(
     }
   }
   return clean as T;
+}
+
+/**
+ * The dossier as it may be printed or shown: known inventions removed, then copy the
+ * project was seeded with blanked. The PDF and the on-screen preview both read through
+ * this, so a template value cannot survive in one of them and print in the other.
+ */
+export function printableDossier(project: Record<string, unknown>): Record<string, unknown> {
+  const raw = project["proposal_dossier"];
+  if (!raw || typeof raw !== "object") return {};
+  const invented = stripInventedCopy(raw as Record<string, unknown>);
+  return stripTemplateCopy(invented, project as never) as Record<string, unknown>;
 }

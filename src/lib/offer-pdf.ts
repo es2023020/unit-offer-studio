@@ -4,7 +4,7 @@ import { priceBreakdown } from "@/lib/price-breakdown";
 import { poolsWording, renderDisclaimer } from "@/lib/render-labels";
 import { brochurePageSurvivesClientCopy, slotHasSourcedContent } from "@/lib/proposal-sourced";
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
-import { stripTemplateCopy } from "@/lib/dossier-sources";
+import { printableDossier } from "@/lib/dossier-sources";
 import { dossierAssetPaths } from "@/lib/asset-paths";
 import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS, developerAmenityLine } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
@@ -504,16 +504,10 @@ function drawBulletList(
 }
 
 function readDossier(project: Record<string, unknown>): Partial<ProposalDossier> {
-  const raw = project["proposal_dossier"];
-  if (raw && typeof raw === "object") {
-    // A dossier saved before the template was blanked still holds the old invented
-    // copy, and blanking the template cannot reach stored rows. The known
-    // inventions are removed here, so no deploy can resurrect them.
-    const invented = stripInventedCopy(raw as Record<string, unknown>);
-    // Copy the project was seeded with is not the operator's, so it does not print.
-    return stripTemplateCopy(invented, project as never) as Partial<ProposalDossier>;
-  }
-  return {};
+  // A dossier saved before the template was blanked still holds the old invented copy, and
+  // blanking the template cannot reach stored rows. The known inventions are removed, then
+  // copy the project was seeded with is blanked, by the same rule the preview uses.
+  return printableDossier(project) as Partial<ProposalDossier>;
 }
 
 /**

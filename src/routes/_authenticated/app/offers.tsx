@@ -2,6 +2,8 @@ import * as React from "react";
 import { recalculateSnapshot } from "@/lib/offer-engine";
 import { collectSnapshotAssetPaths } from "@/lib/asset-paths";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+
+import { printableDossier } from "@/lib/dossier-sources";
 import {
   approveOfferOnServer,
   createOfferOnServer,
@@ -95,6 +97,28 @@ import {
   reviewOfferApproval,
   updateOfferStatus,
 } from "@/lib/workspace-store";
+
+/**
+ * The dossier fields the preview prints. Read through the same strip the PDF uses, so a
+ * seeded value cannot show on screen and be absent from the document - or the other way
+ * round. The fallbacks that used to stand in here ("19840", "www.developer.example",
+ * "Signature Hospitality Partner") were the template's own inventions, and they printed
+ * on a real developer's cover.
+ */
+export function previewDossierFields(project: Record<string, unknown>): {
+  dossier: Partial<ProposalDossier>;
+  hotline: string;
+  website: string;
+  hotelBrand: string;
+} {
+  const dossier = printableDossier(project) as Partial<ProposalDossier>;
+  return {
+    dossier,
+    hotline: dossier.hotline?.trim() || readText(project, "developer_phone") || "",
+    website: dossier.website?.trim() || "",
+    hotelBrand: dossier.hotel_brand?.trim() || "",
+  };
+}
 
 /**
  * The offer's snapshot, recomputed from the plan it already holds, memoised on the offer
@@ -1500,13 +1524,7 @@ function OfferDocument({
   const floorPath = readText(snapshot.buildingType, "floor_plan_path");
   const currentStatus: OfferStatus = offer.status ?? "sent";
   const heldForApproval = offer.approval_status === "pending_approval";
-  const dossierRaw = snapshot.project["proposal_dossier"];
-  const dossier = (dossierRaw && typeof dossierRaw === "object"
-    ? dossierRaw
-    : {}) as Partial<ProposalDossier>;
-  const hotline = dossier.hotline || readText(snapshot.project, "developer_phone") || "19840";
-  const website = dossier.website || "www.developer.example";
-  const hotelBrand = dossier.hotel_brand?.trim() || "Signature Hospitality Partner";
+  const { dossier, hotline, website, hotelBrand } = previewDossierFields(snapshot.project);
   const [spreadGroup, setSpreadGroup] = useState<
     "all" | "cover" | "project" | "surroundings" | "homes" | "personalized" | "closing"
   >("all");
@@ -2111,7 +2129,13 @@ function SpreadBar({ title, badge }: { title: string; badge: string }) {
   );
 }
 
-function StudioSpreadPreviewCard({
+/** A developer's contact line, or nothing at all: the template's own numbers are not a fact. */
+function contactLine(hotline: string, website: string): string {
+  const parts = [hotline ? `Hotline: ${hotline}` : "", website].filter(Boolean);
+  return parts.join(" · ");
+}
+
+export function StudioSpreadPreviewCard({
   slotKey,
   slotNumber,
   slotTitle,
@@ -2174,9 +2198,11 @@ function StudioSpreadPreviewCard({
                   Developer
                 </p>
                 <p className="font-display text-2xl">{developerName}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Hotline: {hotline} · {website}
-                </p>
+                {contactLine(hotline, website) ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {contactLine(hotline, website)}
+                  </p>
+                ) : null}
               </div>
             </div>
             <div className="mt-8 rounded-xl border border-border/80 bg-card p-4 text-xs">
@@ -2315,12 +2341,12 @@ function StudioSpreadPreviewCard({
     case "hotel_retail":
       leftContent = spreadVisual(
         resolveSlotSrc(dossier.hotel_image_path),
-        `${hotelBrand} · ${dossier.hotel_rooms ?? ""} Rooms`,
+        [hotelBrand, dossier.hotel_rooms ? `${dossier.hotel_rooms} Rooms` : ""].filter(Boolean).join(" · "),
       );
       rightContent = (
         <div className="space-y-3 text-sm">
           <p className="text-xs font-semibold uppercase" style={{ color: brandColor }}>
-            Hotel Partner: {hotelBrand}
+            {hotelBrand ? `Hotel Partner: ${hotelBrand}` : "Hospitality partner not named"}
           </p>
           <p className="text-xs text-muted-foreground">
             {dossier.hotel_rooms ? `${dossier.hotel_rooms} rooms & suites · ` : ""}
@@ -2333,12 +2359,12 @@ function StudioSpreadPreviewCard({
     case "branded_apartments":
       leftContent = spreadVisual(
         resolveSlotSrc(dossier.branded_apartments_image_path),
-        `${hotelBrand} Branded Apartments`,
+        hotelBrand ? `${hotelBrand} Branded Apartments` : "Branded Residences",
       );
       rightContent = (
         <div className="space-y-3 text-sm">
           <h3 className="font-display text-2xl">
-            {dossier.branded_apartments_title || `${hotelBrand} Branded Apartments`}
+            {dossier.branded_apartments_title || (hotelBrand ? `${hotelBrand} Branded Apartments` : "Branded Residences")}
           </h3>
           <p className="leading-6 text-muted-foreground">{dossier.branded_apartments_text}</p>
           <ul className="space-y-1.5 text-xs">
@@ -2356,10 +2382,14 @@ function StudioSpreadPreviewCard({
       leftContent = (
         <div className="space-y-3 text-sm">
           <h3 className="font-display text-2xl">About {developerName}</h3>
-          <p className="leading-6 text-muted-foreground">{dossier.developer_history}</p>
-          <p className="text-xs text-muted-foreground">
-            Hotline: {hotline} · {website}
-          </p>
+          {dossier.developer_history?.trim() ? (
+            <p className="leading-6 text-muted-foreground">{dossier.developer_history}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">Company history has not been entered yet.</p>
+          )}
+          {contactLine(hotline, website) ? (
+            <p className="text-xs text-muted-foreground">{contactLine(hotline, website)}</p>
+          ) : null}
         </div>
       );
       rightContent = (
