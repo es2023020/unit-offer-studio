@@ -1999,7 +1999,8 @@ export function replaceBrochurePages(
     inserted.push(page);
   }
   writeData(data);
-  syncReplaceBrochurePagesToSupabase(projectId, inserted);
+  // Written through the awaited server path; the old fire-and-forget
+  // insert raced it and produced a duplicate-key error at the user.
   pruneUnreferencedAssets(
     data,
     removed.map((p) => p.image_path),
@@ -2028,7 +2029,8 @@ export function addBrochurePage(
   };
   data.brochurePages.push(page);
   writeData(data);
-  syncBrochurePagesToSupabase([page]);
+  // Written through the awaited server path; the old fire-and-forget
+  // insert raced it and produced a duplicate-key error at the user.
   return page;
 }
 
@@ -2071,7 +2073,8 @@ export function appendBrochurePages(
     nextNumber += 1;
   }
   writeData(data);
-  syncBrochurePagesToSupabase(added);
+  // Written through the awaited server path; the old fire-and-forget
+  // insert raced it and produced a duplicate-key error at the user.
   return added;
 }
 
@@ -2123,7 +2126,8 @@ export function updateBrochurePage(
   const updated = { ...data.brochurePages[index]!, ...patch };
   data.brochurePages[index] = updated;
   writeData(data);
-  syncBrochurePagesToSupabase([updated]);
+  // Written through the awaited server path; the old fire-and-forget
+  // insert raced it and produced a duplicate-key error at the user.
 }
 
 export function deleteBrochurePage(id: string): void {
@@ -2160,7 +2164,8 @@ export function reorderBrochurePage(id: string, direction: "up" | "down"): void 
   current.page_number = adjacent.page_number;
   adjacent.page_number = prevNumber;
   writeData(data);
-  syncBrochurePagesToSupabase([current, adjacent]);
+  // Written through the awaited server path; the old fire-and-forget
+  // insert raced it and produced a duplicate-key error at the user.
 }
 
 // --- Units ---

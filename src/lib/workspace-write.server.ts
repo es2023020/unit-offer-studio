@@ -106,6 +106,35 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
   return { id: userId, token, companyId: row.company_id, role: row.role ?? "agent" };
 }
 
+/**
+ * Postgres speaks in constraint names. Nobody using this product should ever see
+ * one, so the common failures are translated and anything unrecognised becomes a
+ * plain sentence that names no internals.
+ */
+function friendlyError(body: unknown, fallback: string): string {
+  const raw = messageFrom(body, "");
+  const code = (body && typeof body === "object" ? (body as Record<string, unknown>)["code"] : "") as string;
+  if (code === "23505" || /duplicate key value/i.test(raw)) {
+    return "That record already exists. Reload the page and try again.";
+  }
+  if (code === "23503" || /violates foreign key/i.test(raw)) {
+    return "Something this record depends on is missing. Reload the page and try again.";
+  }
+  if (code === "23502" || /null value in column/i.test(raw)) {
+    return "A required value is missing, so nothing was saved.";
+  }
+  if (code === "42501" || /row-level security/i.test(raw)) {
+    return "You do not have permission to change that.";
+  }
+  if (raw) {
+    // Anything else is still not shown verbatim if it looks like a database
+    // message; only messages written for people pass through.
+    if (/constraint|relation|column|pg_|SQLSTATE/i.test(raw)) return fallback;
+    return raw;
+  }
+  return fallback;
+}
+
 function messageFrom(body: unknown, fallback: string): string {
   if (body && typeof body === "object") {
     const record = body as Record<string, unknown>;
@@ -131,13 +160,23 @@ async function rest(
   method: "POST" | "PATCH" | "DELETE",
   body?: unknown,
 ): Promise<Response> {
-  const res = await fetch(`${cfg.url}/rest/v1/${path}`, {
+  // An insert is idempotent on the row's own id: the same row arriving twice
+  // updates it instead of failing with a duplicate key, which is what made a
+  // double upload show a raw database error to the user.
+  const target =
+    method === "POST" && !path.includes("?") && !path.startsWith("rpc/")
+      ? `${path}?on_conflict=id`
+      : path;
+  const res = await fetch(`${cfg.url}/rest/v1/${target}`, {
     method,
     headers: {
       apikey: cfg.anonKey,
       Authorization: `Bearer ${caller.token}`,
       "content-type": "application/json",
-      prefer: "return=representation",
+      prefer:
+        method === "POST"
+          ? "return=representation,resolution=merge-duplicates"
+          : "return=representation",
     },
     body: body === undefined ? null : JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
@@ -145,7 +184,7 @@ async function rest(
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
     return jsonResponse(
-      { error: "write_failed", message: messageFrom(payload, "That change was not saved.") },
+      { error: "write_failed", message: friendlyError(payload, "That change was not saved.") },
       res.status === 401 || res.status === 403 ? 403 : 400,
     );
   }

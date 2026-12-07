@@ -1,5 +1,7 @@
 import * as React from "react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { createOfferOnServer, updateOfferOnServer } from "@/lib/offers-write";
+import { hasServerSession } from "@/lib/workspace-write";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -421,7 +423,15 @@ function OffersPage() {
         note: offerNote.trim(),
         snapshot,
       });
-      setPreview(created);
+      // The offer only counts as saved once the database has the row. In local
+      // mode (no session) the local record is the record.
+      let saved = created;
+      if (await hasServerSession()) {
+        saved = (await createOfferOnServer(
+          created as unknown as Record<string, unknown>,
+        )) as unknown as typeof created;
+      }
+      setPreview(saved);
       setClientName("");
       setClientEmail("");
       setClientPhone("");
@@ -451,6 +461,9 @@ function OffersPage() {
     setError("");
     try {
       const updated = updateOfferStatus(offerId, nextStatus);
+      if (await hasServerSession()) {
+        await updateOfferOnServer(offerId, { status: nextStatus });
+      }
       if (preview?.id === offerId) {
         setPreview(updated);
       }
