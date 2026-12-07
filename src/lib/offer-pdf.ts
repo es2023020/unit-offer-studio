@@ -381,6 +381,13 @@ function ellipsize(doc: jsPDF, text: string, maxWidth: number): string {
   return `${cut.trimEnd()}…`;
 }
 
+/**
+ * A client document must never print an empty frame with a caption in it: an image that
+ * is not there is white space, not a reserved hole. The operator's draft still draws the
+ * frame so they can see which slot is empty.
+ */
+let drawPlaceholderFrames = true;
+
 function drawImageOrArchitecturalFrame(
   doc: jsPDF,
   img: LoadedImage | null | undefined,
@@ -393,6 +400,7 @@ function drawImageOrArchitecturalFrame(
   caption?: string,
 ) {
   const tint = mixWithWhite(brandColor, 0.93);
+  if (!img && !drawPlaceholderFrames) return;
   if (img) {
     doc.setFillColor(...SURFACE);
     doc.setDrawColor(...BORDER);
@@ -895,9 +903,11 @@ function drawStudioStaticSpread(
         `${location} · Master-planned community by ${developerName}`,
         "03 · The Project",
       );
+      const overviewImg =
+        slotImg(dossier.overview_image_path) ?? assets.unnumberedMasterImg ?? assets.masterImg;
       drawImageOrArchitecturalFrame(
         doc,
-        slotImg(dossier.overview_image_path) ?? assets.unnumberedMasterImg ?? assets.masterImg,
+        overviewImg,
         leftX,
         frameY,
         leftW,
@@ -905,24 +915,29 @@ function drawStudioStaticSpread(
         brandColor,
         `${projectName} · Architectural Illustration`,
       );
+      // With no render to show, the copy is the page: it takes the full width instead of
+      // sitting in half a spread next to white space.
+      const textOnly = !overviewImg;
+      const copyX = textOnly ? leftX : rightX;
+      const copyW = textOnly ? page.w - 28 : rightW;
       doc.setFont("helvetica", "bold");
       doc.setFontSize(9);
       doc.setTextColor(...brandColor);
-      doc.text("PROJECT OVERVIEW", rightX, frameY + 6);
+      doc.text("PROJECT OVERVIEW", copyX, frameY + 6);
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.5);
+      doc.setFontSize(textOnly ? 11.5 : 9.5);
       doc.setTextColor(...INK);
-      const ovLines = doc.splitTextToSize(dossier.overview_text || "", rightW) as string[];
-      doc.text(ovLines, rightX, frameY + 14);
-      const listY = frameY + 18 + ovLines.length * 4.8;
+      const ovLines = doc.splitTextToSize(dossier.overview_text || "", copyW) as string[];
+      doc.text(ovLines, copyX, frameY + 14);
+      const listY = frameY + 18 + ovLines.length * (textOnly ? 5.6 : 4.8);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
       // A heading with nothing under it is worse than no heading.
       const highlights = readStringArray(dossier.overview_highlights);
       if (highlights.length > 0) {
-        doc.text("KEY HIGHLIGHTS", rightX, listY);
-        drawBulletList(doc, highlights, rightX, listY + 7, rightW, brandColor);
+        doc.text("KEY HIGHLIGHTS", copyX, listY);
+        drawBulletList(doc, highlights, copyX, listY + 7, copyW, brandColor);
       }
       break;
     }
@@ -1082,10 +1097,11 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text("CONNECTED ROADS & ACCESS POINTS", rightX, frameY + 34);
+      const roadItems = readStringArray(dossier.access_roads);
+      if (roadItems.length > 0) doc.text("CONNECTED ROADS & ACCESS POINTS", rightX, frameY + 34);
       const nextY = drawBulletList(
         doc,
-        readStringArray(dossier.access_roads),
+        roadItems,
         rightX,
         frameY + 41,
         rightW,
@@ -1203,11 +1219,14 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text("FOOD & BEVERAGE OUTLETS", rightX, fbY);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.2);
-      doc.setTextColor(...INK);
-      doc.text(dossier.fb_outlets || "", rightX, fbY + 7, { maxWidth: rightW });
+      // A heading with nothing under it is a hole in a client document.
+      if ((dossier.fb_outlets || "").trim()) {
+        doc.text("FOOD & BEVERAGE OUTLETS", rightX, fbY);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9.2);
+        doc.setTextColor(...INK);
+        doc.text(dossier.fb_outlets || "", rightX, fbY + 7, { maxWidth: rightW });
+      }
       break;
     }
 
@@ -1243,11 +1262,13 @@ function drawStudioStaticSpread(
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor(...brandColor);
-      doc.text("VENUES & OUTLETS", rightX, outY);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(9.2);
-      doc.setTextColor(...INK);
-      doc.text(dossier.entertainment_outlets || "", rightX, outY + 7, { maxWidth: rightW });
+      if ((dossier.entertainment_outlets || "").trim()) {
+        doc.text("VENUES & OUTLETS", rightX, outY);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9.2);
+        doc.setTextColor(...INK);
+        doc.text(dossier.entertainment_outlets || "", rightX, outY + 7, { maxWidth: rightW });
+      }
       break;
     }
 
@@ -2512,6 +2533,7 @@ export async function buildOfferPdfDocument(
   };
 
   const mode = options.mode ?? "client";
+  drawPlaceholderFrames = mode === "draft";
   const projectRecord = snapshot.project as unknown as Record<string, unknown>;
   let droppedSpreads = 0;
 
