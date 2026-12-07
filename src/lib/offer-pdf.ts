@@ -314,16 +314,18 @@ function drawGeneratedFooter(
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...MUTED);
-  doc.text(parts.join("   ·   "), page.w / 2, page.h - 7.5, { align: "center" });
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(...brandColor);
-  doc.text("UNIT OFFER", 14, page.h - 7.5);
-  if (spreadLabel) {
+  chromeText(() => {
+    doc.text(parts.join("   ·   "), page.w / 2, page.h - 7.5, { align: "center" });
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(...MUTED);
-    doc.text(spreadLabel, page.w - 14, page.h - 7.5, { align: "right" });
-  }
+    doc.setTextColor(...brandColor);
+    doc.text("UNIT OFFER", 14, page.h - 7.5);
+    if (spreadLabel) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(...MUTED);
+      doc.text(spreadLabel, page.w - 14, page.h - 7.5, { align: "right" });
+    }
+  });
 }
 
 function drawSpreadTitle(
@@ -372,7 +374,7 @@ function drawRenderDisclaimerOnce(doc: jsPDF) {
   doc.setFont("helvetica", "italic");
   doc.setFontSize(7);
   doc.setTextColor(...MUTED);
-  doc.text(renderDisclaimer(), width - 14, height - 15, { align: "right" });
+  chromeText(() => doc.text(renderDisclaimer(), width - 14, height - 15, { align: "right" }));
 }
 
 /** Text that fits the width, ending in an ellipsis rather than cut mid-word. */
@@ -859,7 +861,7 @@ function drawStudioStaticSpread(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(...brandMutedText);
-    doc.text(spreadBadge, page.w - 14, page.h - 10, { align: "right" });
+    chromeText(() => doc.text(spreadBadge, page.w - 14, page.h - 10, { align: "right" }));
     return;
   }
 
@@ -882,7 +884,7 @@ function drawStudioStaticSpread(
     doc.setTextColor(...brandMutedText);
     doc.text(sub, page.w / 2, startY + lines.length * 11 + 8, { align: "center" });
     doc.setFontSize(7.5);
-    doc.text(spreadBadge, page.w - 18, page.h - 16, { align: "right" });
+    chromeText(() => doc.text(spreadBadge, page.w - 18, page.h - 16, { align: "right" }));
     return;
   }
 
@@ -909,28 +911,30 @@ function drawStudioStaticSpread(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8);
     doc.setTextColor(...brandMutedText);
-    doc.text("14 · THE HOMES — RESIDENTIAL APARTMENTS", 20, page.h - 32);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9.5);
-    doc.setTextColor(...WHITE);
-    if (dossier.apartments_render_caption?.trim()) {
-      doc.text(dossier.apartments_render_caption, 20, page.h - 25, { maxWidth: page.w - 40 });
-    }
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    doc.setTextColor(...brandMutedText);
-    doc.text(
-      [
-        `Prepared exclusively for ${offer.client_name}`,
-        `Ref #${offer.id.slice(0, 8).toUpperCase()}`,
-        `Issued ${formatDate(offer.offer_date)}`,
-        `Valid until ${formatDate(offer.valid_until)}`,
-        spreadBadge,
-      ].join("   ·   "),
-      20,
-      page.h - 20,
-      { maxWidth: page.w - 40 },
-    );
+    chromeText(() => {
+      doc.text("14 · THE HOMES — RESIDENTIAL APARTMENTS", 20, page.h - 32);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...WHITE);
+      if (dossier.apartments_render_caption?.trim()) {
+        doc.text(dossier.apartments_render_caption, 20, page.h - 25, { maxWidth: page.w - 40 });
+      }
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7);
+      doc.setTextColor(...brandMutedText);
+      doc.text(
+        [
+          `Prepared exclusively for ${offer.client_name}`,
+          `Ref #${offer.id.slice(0, 8).toUpperCase()}`,
+          `Issued ${formatDate(offer.offer_date)}`,
+          `Valid until ${formatDate(offer.valid_until)}`,
+          spreadBadge,
+        ].join("   ·   "),
+        20,
+        page.h - 20,
+        { maxWidth: page.w - 40 },
+      );
+    });
     return;
   }
 
@@ -1686,34 +1690,69 @@ function drawStudioStaticSpread(
         dossier.developer_history?.trim() || "Not provided",
         leftW,
       ) as string[];
-      doc.text(histLines, leftX, histY + 7);
 
-      const contactY = page.h - 52;
-      doc.setFillColor(...SURFACE);
-      doc.setDrawColor(...BORDER);
-      doc.roundedRect(leftX, contactY, leftW, 34, 1.5, 1.5, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(...brandColor);
-      doc.text("SALES DESK & ADVISOR", leftX + 4, contactY + 7);
+      // The sales desk card is sized by its own copy. It used to be a fixed 34mm box, which
+      // printed the disclaimer over its own bottom edge and onto the footer whenever the
+      // project's wording ran longer than the fixture's.
+      const cardPadX = 4;
+      const cardTextW = leftW - 8;
+      const leading = (pt: number) => (pt * 1.15 * 25.4) / 72;
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8.5);
-      doc.setTextColor(...INK);
-      doc.text(salesDeskLine({ hotline, website }), leftX + 4, contactY + 14, {
-        maxWidth: leftW - 8,
-      });
-      doc.text(
+      const deskLines = doc.splitTextToSize(
+        salesDeskLine({ hotline, website }),
+        cardTextW,
+      ) as string[];
+      const advisorLines = doc.splitTextToSize(
         advisorLine({
           name: offer.agent_name,
           contact: offer.agent_contact || devEmail,
         }),
-        leftX + 4,
-        contactY + 21,
-        { maxWidth: leftW - 8 },
-      );
+        cardTextW,
+      ) as string[];
+      doc.setFontSize(7.4);
+      const disclaimerLines = doc.splitTextToSize(disclaimer, cardTextW) as string[];
+      const deskH = deskLines.length * leading(8.5);
+      const advisorH = advisorLines.length * leading(8.5);
+      const disclaimerH = disclaimerLines.length * leading(7.4);
+      const cardH = 17 + deskH + advisorH + disclaimerH;
+      const cardBottom = contentBottom(page) - 1;
+      const contactY = cardBottom - cardH;
+      guardWithin(page, cardBottom, "Sales desk card");
+
+      // The history runs into whatever room is left above the card; copy that does not fit is
+      // cut with an ellipsis rather than allowed to collide with it.
+      const histTop = histY + 7;
+      const histRoom = contactY - 4 - histTop;
+      const maxHistLines = Math.max(0, Math.floor(histRoom / leading(9.4)) + 1);
+      if (histLines.length > maxHistLines) {
+        const kept = histLines.slice(0, maxHistLines);
+        if (kept.length > 0) {
+          kept[kept.length - 1] = ellipsize(doc, `${kept[kept.length - 1]} …`, leftW);
+        }
+        histLines.length = 0;
+        histLines.push(...kept);
+      }
+      if (histLines.length > 0) doc.text(histLines, leftX, histTop);
+
+      doc.setFillColor(...SURFACE);
+      doc.setDrawColor(...BORDER);
+      doc.roundedRect(leftX, contactY, leftW, cardH, 1.5, 1.5, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(...brandColor);
+      doc.text("SALES DESK & ADVISOR", leftX + cardPadX, contactY + 6);
+      let cardY = contactY + 6 + leading(8);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...INK);
+      doc.text(deskLines, leftX + cardPadX, cardY);
+      cardY += deskH + 2;
+      doc.text(advisorLines, leftX + cardPadX, cardY);
+      cardY += advisorH + 3;
       doc.setFontSize(7.4);
       doc.setTextColor(...MUTED);
-      doc.text(disclaimer, leftX + 4, contactY + 28, { maxWidth: leftW - 8 });
+      doc.text(disclaimerLines, leftX + cardPadX, cardY);
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
@@ -1747,12 +1786,13 @@ function drawStudioStaticSpread(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.8);
     doc.setTextColor(...MUTED);
-    doc.text(
+    // A credit line, not body copy: it sits in the footer band by design, so it is held to
+    // one line rather than allowed to wrap down onto the footer rule.
+    const credit = doc.splitTextToSize(
       `Quoted from the developer's brochure: ${developerCopy.sources.join(" | ")}`,
-      14,
-      page.h - 14,
-      { maxWidth: page.w - 28 },
-    );
+      page.w - 28,
+    ) as string[];
+    chromeText(() => doc.text(credit[0] ?? "", 14, page.h - 14, { maxWidth: page.w - 28 }));
   }
 
   drawGeneratedFooter(doc, page, offer, brandColor, spreadBadge);
@@ -2005,7 +2045,7 @@ function drawFloorPlanPage(
       const rowH = Math.max(6.2, Math.max(labelLines.length, valueLines.length) * 3.6 + 2.6);
       if (ty + rowH > contentBottom(page)) {
         drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
-        doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+        openOfferPage(doc, page);
         drawSpreadTitle(
           doc,
           page,
@@ -2014,6 +2054,7 @@ function drawFloorPlanPage(
           "19 · PER-UNIT FLOOR PLAN",
         );
         ty = 32;
+        if (ty + rowH > contentBottom(page)) forcedBlocks += 1;
         doc.setFont("helvetica", "bold");
         doc.setFontSize(8.5);
         doc.setTextColor(...brandColor);
@@ -2065,7 +2106,7 @@ function drawFloorPlanPage(
   for (const row of rows) {
     if (ty + 6.5 > contentBottom(page)) {
       drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
-      doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+      openOfferPage(doc, page);
       drawSpreadTitle(
         doc,
         page,
@@ -2074,6 +2115,7 @@ function drawFloorPlanPage(
         "19 · PER-UNIT FLOOR PLAN",
       );
       ty = 32;
+      if (ty + 6.5 > contentBottom(page)) forcedBlocks += 1;
     }
     doc.setFillColor(...WHITE);
     doc.setDrawColor(...BORDER);
@@ -2092,7 +2134,7 @@ function drawFloorPlanPage(
   const deliveryBlockH = 5 + 17;
   if (ty + deliveryBlockH > contentBottom(page)) {
     drawGeneratedFooter(doc, page, currentOfferRef.offer, brandColor);
-    doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+    openOfferPage(doc, page);
     drawSpreadTitle(
       doc,
       page,
@@ -2431,7 +2473,7 @@ function drawPaymentPlanSpread(
   for (const row of calculation.installments) {
     // The totals row needs 11mm under the last row, so the break reserves it.
     if (y + 11 > contentBottom(page)) {
-      doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+      openOfferPage(doc, page);
       continuationPages.push(doc.getCurrentPageInfo().pageNumber);
       drawSpreadTitle(
         doc,
@@ -2441,6 +2483,7 @@ function drawPaymentPlanSpread(
         `${eyebrow} · continued`,
       );
       y = drawTableHeader(32);
+      if (y + 11 > contentBottom(page)) forcedBlocks += 1;
     }
 
     if (row.deliveryMilestone) {
@@ -2553,6 +2596,51 @@ let sequenceShrank = false;
  */
 const printedPageNumbers = new Map<string, number>();
 
+/**
+ * The lowest baseline drawn on each page. The document instruments its own text calls so
+ * the guard sees every block, including the ones on spreads nobody has rebuilt yet.
+ */
+const pageTextBottom = new Map<number, number>();
+
+/**
+ * Page furniture - the footer's own labels, the spread badge, the full-bleed strip - sits
+ * below the footer line on purpose. Those calls are marked while they draw so the document
+ * assertion exempts them by identity. Exempting by position would also hide body copy that
+ * had overflowed into the same band, which is the defect the assertion exists to catch.
+ */
+let chromeTextDepth = 0;
+function chromeText<T>(draw: () => T): T {
+  chromeTextDepth += 1;
+  try {
+    return draw();
+  } finally {
+    chromeTextDepth -= 1;
+  }
+}
+
+/**
+ * A hard ceiling on the pages one offer may produce. A layout bug that keeps opening pages
+ * used to run until the browser gave up, which reads as a dead button rather than a failure.
+ * This turns that into a named error the operator can report.
+ */
+const MAX_OFFER_PAGES = 60;
+
+/**
+ * Blocks that could not fit even on a fresh page and were placed on it anyway. Placing them
+ * keeps the export finite; recording them keeps the overflow visible instead of silent.
+ */
+let forcedBlocks = 0;
+
+/** Open the next page, or fail loudly once the ceiling is reached. */
+function openOfferPage(doc: jsPDF, page: PageFormat): void {
+  if (doc.getNumberOfPages() >= MAX_OFFER_PAGES) {
+    throw new Error(
+      `Layout overflow: the export reached its ${MAX_OFFER_PAGES}-page ceiling. Nothing was saved. Report this offer rather than sending it.`,
+    );
+  }
+  doc.addPage([page.w, page.h], page.w >= page.h ? "landscape" : "portrait");
+}
+
 /** The last baseline anything may be drawn on. The footer strip sits below it. */
 function contentBottom(page: PageFormat): number {
   return page.h - 22;
@@ -2565,6 +2653,26 @@ function contentBottom(page: PageFormat): number {
  */
 export function fitsAboveFooter(pageHeight: number, bottom: number): boolean {
   return bottom <= pageHeight - 22 + 0.5;
+}
+
+/**
+ * The whole-document version of the same rule. Every page's lowest text baseline must clear
+ * the footer line, with room for the descenders that hang below a baseline. It runs once,
+ * after the last spread, so it covers pages whose layout has not been rebuilt yet.
+ */
+export function assertTextAboveFooter(
+  pageBottoms: Iterable<[number, number]>,
+  pageHeight: number,
+): void {
+  const limit = pageHeight - 22;
+  for (const [pageNumber, bottom] of pageBottoms) {
+    const glyphBottom = bottom + 3;
+    if (!fitsAboveFooter(pageHeight, glyphBottom)) {
+      throw new Error(
+        `Layout overflow: page ${pageNumber} sets text on a baseline at ${bottom.toFixed(1)}mm (glyph bottom ${glyphBottom.toFixed(1)}mm), past the footer line at ${limit.toFixed(1)}mm on a ${pageHeight.toFixed(0)}mm page.`,
+      );
+    }
+  }
 }
 
 function guardWithin(page: PageFormat, bottom: number, label: string): void {
@@ -2666,12 +2774,47 @@ export async function buildOfferPdfDocument(
   const doc = new jsPDF({ orientation, unit: "mm", format: [page.w, page.h], compress: true });
   currentOfferRef.offer = offer;
 
+  // Every text call records its baseline, so the footer assertion covers every spread -
+  // including the ones whose layout has not been rebuilt yet.
+  pageTextBottom.clear();
+  forcedBlocks = 0;
+  const rawText = doc.text.bind(doc);
+  const rawSplit = doc.splitTextToSize.bind(doc);
+  // Wrapped copy grows downward from its first baseline, so the recorded bottom is the last
+  // line's baseline. Without this a paragraph could start above the line and finish under it.
+  const textLineCount = (text: unknown, maxWidth?: number): number => {
+    const parts = Array.isArray(text) ? text.map((part) => String(part)) : [String(text)];
+    if (maxWidth == null) return parts.length;
+    let lines = 0;
+    for (const part of parts) {
+      const split = rawSplit(part, maxWidth) as string[];
+      lines += Math.max(1, split.length);
+    }
+    return lines;
+  };
+  doc.text = ((text: unknown, x: number, y: number, options?: unknown) => {
+    const maxWidth = (options as { maxWidth?: number } | undefined)?.maxWidth;
+    // jsPDF reports its line height in points; the page is drawn in millimetres.
+    const lineHeightMm = doc.getLineHeight() / doc.internal.scaleFactor;
+    const baseline = y + (textLineCount(text, maxWidth) - 1) * lineHeightMm;
+    if (chromeTextDepth === 0) {
+      const pageNumber = doc.getNumberOfPages();
+      pageTextBottom.set(pageNumber, Math.max(pageTextBottom.get(pageNumber) ?? 0, baseline));
+    }
+    return (rawText as unknown as (t: unknown, x: number, y: number, o?: unknown) => jsPDF)(
+      text,
+      x,
+      y,
+      options,
+    );
+  }) as typeof doc.text;
+
   let firstPage = true;
   const openPage = () => {
     if (firstPage) {
       firstPage = false;
     } else {
-      doc.addPage([page.w, page.h], orientation);
+      openOfferPage(doc, page);
     }
   };
 
@@ -2777,9 +2920,20 @@ export async function buildOfferPdfDocument(
     }
   }
 
+  // One assertion for the whole document: no page may carry text below its footer line.
+  // It fails the render, with the page number and the measurements, rather than shipping a
+  // page whose copy sits on the footer.
+  assertTextAboveFooter(pageTextBottom, page.h);
+
   // How many spreads came out, so the operator is told rather than left to count.
   (doc as unknown as { droppedSpreads?: number }).droppedSpreads = droppedSpreads;
+  (doc as unknown as { forcedBlocks?: number }).forcedBlocks = forcedBlocks;
   return doc;
+}
+
+/** Blocks placed on a page they did not fit, so the operator is not told a clean story. */
+export function forcedBlockCount(doc: jsPDF): number {
+  return (doc as unknown as { forcedBlocks?: number }).forcedBlocks ?? 0;
 }
 
 export function droppedSpreadCount(doc: jsPDF): number {
