@@ -37,6 +37,15 @@ function installFetch() {
           return json(rows.map((row, index) => ({ ...row, id: `saved-${index}` })));
         }
         if (method === "DELETE") return json([]);
+        // The route reads its own write back to count what the table holds.
+        const ids = /id=in\.\(([^)]*)\)/.exec(url)?.[1]?.split(",") ?? [];
+        return new Response(JSON.stringify(ids.map((id) => ({ id }))), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "content-range": `0-0/${ids.length}`,
+          },
+        });
       }
       return json({});
     }),

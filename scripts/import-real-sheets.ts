@@ -68,10 +68,12 @@ async function run(file: string) {
     headers: { authorization: "Bearer token" },
     body: form,
   });
+  const started = Date.now();
   const response = await handleUnitsImport(request);
+  const elapsed = Date.now() - started;
   const payload = (await response.json()) as Record<string, unknown>;
   const unitPosts = recorded.filter((call) => call.url.includes("/rest/v1/units") && call.method === "POST");
-  console.log(`\n== ${basename(file)}  HTTP ${response.status}`);
+  console.log(`\n== ${basename(file)}  HTTP ${response.status}  ${elapsed} ms (stub database)`);
   console.log(
     JSON.stringify(
       {

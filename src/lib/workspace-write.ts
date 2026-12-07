@@ -65,6 +65,14 @@ async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELE
     }
     throw new ServerWriteError(payload?.message ?? "That change was not saved.", response.status);
   }
+  // A write the server could not confirm is not a save, even when it answers 2xx:
+  // the rows may be in the database and the screen still must not claim they are.
+  if (payload?.error === "unverified") {
+    throw new ServerWriteError(
+      payload.message ?? "That change could not be confirmed. Reload the page to check.",
+      response.status,
+    );
+  }
   return (payload?.rows ?? payload) as T;
 }
 

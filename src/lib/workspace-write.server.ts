@@ -191,6 +191,39 @@ async function rest(
   return jsonResponse({ ok: true, rows: payload }, 200);
 }
 
+/**
+ * Read a set of rows back from the database, by id, and return how many the
+ * caller can actually see.
+ *
+ * The insert's response is what PostgREST chose to return, not what the table
+ * holds: with row level security, an insert can succeed and return nothing, and
+ * the screen then says "saved" while the table stays empty. This asks the
+ * database directly, so the answer is the row count rather than our own optimism.
+ */
+async function countRows(
+  cfg: SupabaseConfig,
+  caller: Caller,
+  table: string,
+  ids: string[],
+): Promise<number | null> {
+  if (!ids.length) return 0;
+  const list = ids.slice(0, 500).map((id) => encodeURIComponent(id)).join(",");
+  const res = await fetch(`${cfg.url}/rest/v1/${table}?select=id&id=in.(${list})`, {
+    headers: {
+      apikey: cfg.anonKey,
+      Authorization: `Bearer ${caller.token}`,
+      prefer: "count=exact",
+      range: "0-0",
+      "range-unit": "items",
+    },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return null;
+  const range = res.headers.get("content-range") ?? "";
+  const total = Number(range.split("/")[1]);
+  return Number.isFinite(total) ? total : null;
+}
+
 export async function handleWorkspaceWrite(request: Request): Promise<Response> {
   const cfg = config();
   if (!cfg) {
@@ -236,7 +269,39 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
       for (const key of keys) filled[key] = key in row ? row[key] : null;
       return filled;
     });
-    return rest(cfg, caller, table, "POST", uniform);
+    const response = await rest(cfg, caller, table, "POST", uniform);
+    if (!response.ok) return response;
+    const payload = (await response.clone().json().catch(() => null)) as
+      | { rows?: Array<{ id?: string }> }
+      | null;
+    const insertedIds = (payload?.rows ?? [])
+      .map((row) => row?.id)
+      .filter((id): id is string => typeof id === "string");
+    const written = await countRows(cfg, caller, table, insertedIds);
+    if (written === null) {
+      // The read-back could not run. Say so instead of claiming a save we did not
+      // confirm; the rows may well be there, and a reload will show them.
+      return jsonResponse(
+        {
+          error: "unverified",
+          message: `The rows were sent but could not be read back from the database. Reload the page to check.`,
+          rows: payload?.rows ?? [],
+        },
+        202,
+      );
+    }
+    if (written !== insertedIds.length) {
+      return jsonResponse(
+        {
+          error: "write_unverified",
+          message: `The database kept ${written} of ${insertedIds.length} rows. Nothing was reported as saved.`,
+          rows: payload?.rows ?? [],
+          written,
+        },
+        409,
+      );
+    }
+    return jsonResponse({ ok: true, rows: payload?.rows ?? [], written }, 200);
   }
 
   if (request.method === "PATCH") {
