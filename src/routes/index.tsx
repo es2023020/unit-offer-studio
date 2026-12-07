@@ -12,7 +12,13 @@ import {
   signInWorkspaceAsync,
   signUpWorkspaceAsync,
 } from "@/lib/workspace-store";
-import { isSupabaseConfigured } from "@/lib/supabase";
+import {
+  isRecoveryLink,
+  isSupabaseConfigured,
+  requestPasswordReset,
+  updatePassword,
+} from "@/lib/supabase";
+import { PasswordResetPanel, SetNewPasswordPanel } from "@/components/password-reset";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -33,7 +39,13 @@ export const Route = createFileRoute("/")({
 
 function SignInPage() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [mode, setMode] = useState<"signin" | "signup" | "reset" | "set-password">(
+    // A recovery link carries its tokens in the URL hash, and the Supabase client
+    // clears them the first time it reads the session. This runs before that, so the
+    // page opens on the password form instead of treating the link's session as a
+    // normal sign-in and dropping the user into the workspace with the old password.
+    () => (isRecoveryLink() ? "set-password" : "signin"),
+  );
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -42,10 +54,11 @@ function SignInPage() {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    if (mode === "set-password") return;
     if (getCurrentUser()) {
       void navigate({ to: "/app" });
     }
-  }, [navigate]);
+  }, [navigate, mode]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -205,118 +218,150 @@ function SignInPage() {
             </div>
           </div>
 
-          <div className="mb-6 grid grid-cols-2 rounded-lg bg-muted p-1">
-            <button
-              className={`rounded-md py-2 text-sm font-medium transition-colors ${
-                mode === "signin"
-                  ? "bg-card text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => {
-                setMode("signin");
-                setError("");
-              }}
-              type="button"
-            >
-              Sign in
-            </button>
-            <button
-              className={`rounded-md py-2 text-sm font-medium transition-colors ${
-                mode === "signup"
-                  ? "bg-card text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-              onClick={() => {
-                setMode("signup");
-                setError("");
-              }}
-              type="button"
-            >
-              Create account
-            </button>
-          </div>
-
-          <div className="mb-6">
-            <h2 className="font-display text-3xl text-balance sm:text-4xl">
-              {mode === "signin" ? "Welcome back" : "Accounts are created by an administrator"}
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              {mode === "signin"
-                ? "Sign in to manage developments, pricing rules, and client proposals."
-                : "Nobody signs themselves up. An administrator at your company adds your account and gives you a sign-in."}
-            </p>
-          </div>
-
-          {mode === "signin" ? (
-          <form className="space-y-4" onSubmit={(event) => void submit(event)}>
-            <div className="space-y-2">
-              <Label htmlFor="email">Work email</Label>
-              <Input
-                autoComplete="email"
-                id="email"
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="name@company.com"
-                required
-                type="email"
-                value={email}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                id="password"
-                minLength={8}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Minimum 8 characters"
-                required
-                type="password"
-                value={password}
-              />
-            </div>
-            {notice ? (
-              <p
-                className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-foreground"
-                data-testid="auth-notice"
-                role="status"
-              >
-                {notice}
-              </p>
-            ) : null}
-            {error ? (
-              <p
-                className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-                role="alert"
-              >
-                {error}
-              </p>
-            ) : null}
-            <Button className="h-11 w-full whitespace-nowrap" disabled={busy} type="submit">
-              {busy ? "Please wait…" : "Sign in"}
-            </Button>
-          </form>
-          ) : (
-            <div
-              className="rounded-lg border border-border bg-muted/40 p-4 text-sm leading-6"
-              data-testid="admin-creates-accounts"
-            >
-              <p className="font-medium text-foreground">No sign-up form, by design.</p>
-              <p className="mt-2 text-muted-foreground">
-                Your company's administrator creates every account in Settings, under Team, and tells
-                you the email and password to sign in with. If you do not have one yet, ask them.
-              </p>
-              <Button
-                className="mt-4 whitespace-nowrap"
+          {mode === "reset" || mode === "set-password" ? null : (
+            <div className="mb-6 grid grid-cols-2 rounded-lg bg-muted p-1">
+              <button
+                className={`rounded-md py-2 text-sm font-medium transition-colors ${
+                  mode === "signin"
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
                 onClick={() => {
                   setMode("signin");
                   setError("");
                 }}
                 type="button"
-                variant="outline"
               >
-                Back to sign in
-              </Button>
+                Sign in
+              </button>
+              <button
+                className={`rounded-md py-2 text-sm font-medium transition-colors ${
+                  mode === "signup"
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => {
+                  setMode("signup");
+                  setError("");
+                }}
+                type="button"
+              >
+                Create account
+              </button>
             </div>
+          )}
+
+          {mode === "reset" ? (
+            <PasswordResetPanel
+              onBack={() => {
+                setMode("signin");
+                setError("");
+              }}
+              requestReset={requestPasswordReset}
+            />
+          ) : mode === "set-password" ? (
+            <SetNewPasswordPanel
+              onDone={() => void navigate({ to: "/app" })}
+              setPassword={updatePassword}
+            />
+          ) : (
+            <>
+              <div className="mb-6">
+                <h2 className="font-display text-3xl text-balance sm:text-4xl">
+                  {mode === "signin" ? "Welcome back" : "Accounts are created by an administrator"}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  {mode === "signin"
+                    ? "Sign in to manage developments, pricing rules, and client proposals."
+                    : "Nobody signs themselves up. An administrator at your company adds your account and gives you a sign-in."}
+                </p>
+              </div>
+
+              {mode === "signin" ? (
+                <form className="space-y-4" onSubmit={(event) => void submit(event)}>
+                  <div className="space-y-2">
+                    <Label htmlFor="email">Work email</Label>
+                    <Input
+                      autoComplete="email"
+                      id="email"
+                      onChange={(event) => setEmail(event.target.value)}
+                      placeholder="name@company.com"
+                      required
+                      type="email"
+                      value={email}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="password">Password</Label>
+                    <Input
+                      autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                      id="password"
+                      minLength={8}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="Minimum 8 characters"
+                      required
+                      type="password"
+                      value={password}
+                    />
+                  </div>
+                  {notice ? (
+                    <p
+                      className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-foreground"
+                      data-testid="auth-notice"
+                      role="status"
+                    >
+                      {notice}
+                    </p>
+                  ) : null}
+                  {error ? (
+                    <p
+                      className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+                      role="alert"
+                    >
+                      {error}
+                    </p>
+                  ) : null}
+                  <Button className="h-11 w-full whitespace-nowrap" disabled={busy} type="submit">
+                    {busy ? "Please wait…" : "Sign in"}
+                  </Button>
+                  <button
+                    className="w-full text-center text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    data-testid="forgot-password"
+                    onClick={() => {
+                      setMode("reset");
+                      setError("");
+                      setNotice("");
+                    }}
+                    type="button"
+                  >
+                    Forgot your password?
+                  </button>
+                </form>
+              ) : (
+                <div
+                  className="rounded-lg border border-border bg-muted/40 p-4 text-sm leading-6"
+                  data-testid="admin-creates-accounts"
+                >
+                  <p className="font-medium text-foreground">No sign-up form, by design.</p>
+                  <p className="mt-2 text-muted-foreground">
+                    Your company's administrator creates every account in Settings, under Team, and
+                    tells you the email and password to sign in with. If you do not have one yet,
+                    ask them.
+                  </p>
+                  <Button
+                    className="mt-4 whitespace-nowrap"
+                    onClick={() => {
+                      setMode("signin");
+                      setError("");
+                    }}
+                    type="button"
+                    variant="outline"
+                  >
+                    Back to sign in
+                  </Button>
+                </div>
+              )}
+            </>
           )}
 
           {!isSupabaseConfigured() ? (

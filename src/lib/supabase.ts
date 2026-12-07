@@ -34,6 +34,8 @@ export function getSupabaseClient(): SupabaseClient | null {
     cachedClient = null;
     return null;
   }
+  // Read the link before the client consumes it.
+  if (readRecoveryLink()) recoveryLinkSeen = true;
   cachedClient = createClient(url, key, {
     auth: {
       persistSession: true,
@@ -42,6 +44,53 @@ export function getSupabaseClient(): SupabaseClient | null {
     },
   });
   return cachedClient;
+}
+
+/**
+ * Sends the recovery email. The address is not confirmed either way: a caller learns
+ * nothing about whether an account exists, and the account owner gets the only signal.
+ * The sender is Supabase's default until the product has a verified sending domain, so
+ * the message reads as coming from the product, not from a developer's company.
+ */
+export async function requestPasswordReset(email: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error("Password reset is not configured on this deployment.");
+  }
+  const options = typeof window === "undefined" ? {} : { redirectTo: `${window.location.origin}/` };
+  const { error } = await client.auth.resetPasswordForEmail(email.trim(), options);
+  if (error) throw new Error(error.message);
+}
+
+/** Sets the new password on the session the recovery link opened. */
+export async function updatePassword(password: string): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error("Password reset is not configured on this deployment.");
+  }
+  const { error } = await client.auth.updateUser({ password });
+  if (error) throw new Error(error.message);
+}
+
+/**
+ * A recovery link puts its tokens in the URL, and the Supabase client strips them the
+ * first time it reads the session. This is captured at that moment so the page can
+ * still tell a reset link from an ordinary visit after the address bar is clean.
+ */
+let recoveryLinkSeen = false;
+
+function readRecoveryLink(): boolean {
+  if (typeof window === "undefined") return false;
+  const hash = window.location.hash.replace(/^#/, "");
+  const query = window.location.search.replace(/^\?/, "");
+  const params = new URLSearchParams(hash || query);
+  return params.get("type") === "recovery";
+}
+
+/** True while the page is holding a recovery link's session rather than a normal one. */
+export function isRecoveryLink(): boolean {
+  if (readRecoveryLink()) recoveryLinkSeen = true;
+  return recoveryLinkSeen;
 }
 
 type WorkspaceIdentity = {
@@ -162,7 +211,7 @@ export async function signUpWithSupabaseAuth(
   return {
     id: data.user.id,
     email: identity?.email ?? data.user.email ?? email,
-    name: identity?.name ?? name?.trim() ?? (email.split("@")[0] ?? "Team Member"),
+    name: identity?.name ?? name?.trim() ?? email.split("@")[0] ?? "Team Member",
     role: identity?.role ?? "agent",
     needsEmailConfirmation,
   };
@@ -212,12 +261,10 @@ export async function uploadSupabaseStorageAsset(
       .pop()
       ?.replace(/[^a-zA-Z0-9]/g, "") || "bin";
   const objectPath = `${companyId}/${projectId}/${category}/${crypto.randomUUID()}.${extension}`;
-  const { error } = await client.storage
-    .from(SUPABASE_ASSET_BUCKET)
-    .upload(objectPath, file, {
-      contentType: file.type || "application/octet-stream",
-      upsert: true,
-    });
+  const { error } = await client.storage.from(SUPABASE_ASSET_BUCKET).upload(objectPath, file, {
+    contentType: file.type || "application/octet-stream",
+    upsert: true,
+  });
   if (error) {
     throw new Error(`Supabase Storage upload failed: ${error.message}`);
   }
