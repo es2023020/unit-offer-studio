@@ -80,6 +80,8 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
     "finalunitprice",
     "grandtotal",
     "unittotal",
+    "nominalprice",
+    "priceafterdiscount",
   ],
   garage_price: ["garageprice", "parkingprice", "parking", "garage"],
   price_valid_until: ["pricevaliduntil", "validuntil", "pricevalidity", "validto"],
@@ -281,6 +283,48 @@ export type UnitChange = {
 
 export type PendingBuilding = { key: string; project: string; code: string };
 
+/**
+ * Header cells and data cells do not always line up: workbooks with merged
+ * header cells put a name in the first column of the merge while the values sit
+ * in a later one. Each numeric column is therefore matched to the column that is
+ * actually full of numbers near where its name says it should be. Only that
+ * column moves, so a sheet whose price is five columns off still imports its
+ * area, code and floor correctly.
+ */
+function refineNumericColumn(
+  headers: string[],
+  rows: string[][],
+  startIndex: number,
+  minimum: number,
+): number {
+  let best = startIndex;
+  let bestScore = 0;
+  let startScore = 0;
+  for (const row of rows.slice(0, 300)) {
+    const value = numberFrom(row[startIndex] ?? "");
+    if (Number.isFinite(value) && value >= minimum) startScore += 1;
+  }
+  for (let offset = -6; offset <= 6; offset += 1) {
+    const index = startIndex + offset;
+    if (index < 0 || index >= headers.length) continue;
+    let score = 0;
+    for (const row of rows.slice(0, 300)) {
+      const value = numberFrom(row[index] ?? "");
+      if (Number.isFinite(value) && value >= minimum) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = index;
+    }
+  }
+  // Only move when the candidate is clearly better than where the name points,
+  // never on a tie: a blank column must stay blank rather than borrow a number
+  // from the column beside it.
+  if (best === startIndex) return startIndex;
+  const clearlyBetter = bestScore > startScore && bestScore - startScore >= 3;
+  return clearlyBetter ? best : startIndex;
+}
+
 export type ImportPlan = {
   headerRow: number;
   /** Projects the sheet names that do not exist yet. */
@@ -358,11 +402,31 @@ export function buildImportPlan(input: {
   );
   const seen = new Set<string>();
 
+  const columnIndex = new Map<ImportField, number>();
+  for (const field of IMPORT_FIELDS) {
+    const base = headers.indexOf(mapping[field.key]);
+    if (base >= 0) columnIndex.set(field.key, base);
+  }
+  for (const field of ["area", "list_price"] as const) {
+    const base = columnIndex.get(field);
+    if (base === undefined) continue;
+    columnIndex.set(field, refineNumericColumn(headers, rows, base, 1));
+  }
+  const baseIndex = new Map<ImportField, number>();
+  for (const field of IMPORT_FIELDS) {
+    const base = headers.indexOf(mapping[field.key]);
+    if (base >= 0) baseIndex.set(field.key, base);
+  }
   const read = (row: string[], field: ImportField): string => {
-    const header = mapping[field];
-    if (!header) return "";
-    const index = headers.indexOf(header);
-    return index < 0 ? "" : (row[index] ?? "").trim();
+    const index = columnIndex.get(field);
+    if (index === undefined) return "";
+    const value = (row[index] ?? "").trim();
+    if (value) return value;
+    // Some sheets change layout partway down (a second project with its own
+    // columns); fall back to where the header says the column is before giving up.
+    const base = baseIndex.get(field);
+    if (base !== undefined && base !== index) return (row[base] ?? "").trim();
+    return value;
   };
 
   const baseLine = (input.headerRow ?? 0) + 2;

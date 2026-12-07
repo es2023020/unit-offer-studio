@@ -110,30 +110,16 @@ export type WorkbookSheet = { name: string; rows: string[][] };
 export async function parseSpreadsheetWorkbook(file: File): Promise<WorkbookSheet[]> {
   const lowerName = file.name.toLowerCase();
   if (lowerName.endsWith(".xlsx") || file.type.includes("spreadsheetml")) {
-    const mod = (await import("read-excel-file/browser")) as unknown as {
-      default?: (input: File) => Promise<unknown>;
-      readSheet?: (input: File) => Promise<unknown>;
-    };
-    const read = mod.default ?? mod.readSheet;
-    if (!read) throw new Error("The spreadsheet reader is unavailable.");
-    const result = (await read(file)) as unknown;
-    const asSheets = (value: unknown): WorkbookSheet[] => {
-      if (!Array.isArray(value) || !value.length) return [];
-      const first = value[0] as unknown;
-      if (first && typeof first === "object" && "data" in (first as Record<string, unknown>)) {
-        return (value as Array<{ sheet?: string; data?: unknown[][] }>).map((sheet, index) => ({
-          name: String(sheet.sheet ?? `Sheet ${index + 1}`),
-          rows: (sheet.data ?? []).map((row) => row.map((cell) => formatSpreadsheetCell(cell))),
-        }));
-      }
-      return [
-        {
-          name: "Sheet 1",
-          rows: (value as unknown[][]).map((row) => row.map((cell) => formatSpreadsheetCell(cell))),
-        },
-      ];
-    };
-    return asSheets(result);
+    // Our own reader, not the library: workbooks written by a streaming exporter
+    // leave the entry sizes in a data descriptor, which the library's unzip
+    // refuses even though the file is valid.
+    const { readXlsxSheets } = await import("@/lib/xlsx");
+    const buffer = await file.arrayBuffer();
+    const sheets = await readXlsxSheets(buffer);
+    return sheets.map((sheet) => ({
+      name: sheet.name,
+      rows: sheet.rows.map((row) => row.map((cell) => (cell ?? "").trim())),
+    }));
   }
   const parsed = await parseSpreadsheetFile(file);
   return [{ name: file.name, rows: [parsed.headers, ...parsed.rows] }];

@@ -40,6 +40,7 @@ import {
   getServerWorkspacePayload,
   setServerWorkspacePayload,
   workspaceSourceMode,
+  workspaceSourceModeFor,
 } from "@/lib/workspace-source";
 
 export type AppRole = "admin" | "agent";
@@ -1502,18 +1503,21 @@ export function applyServerWorkspace(data: WorkspaceData): void {
 
 export async function hydrateFromSupabase(): Promise<boolean> {
   if (!isSupabaseConfigured()) return false;
-  if (workspaceSourceMode() === "server") {
-    // Server rows need a signed-in user to be worth anything: without a session
-    // every table reads as empty under row level security, and an empty
-    // workspace is worse than the browser's copy. Keep the local copy instead.
-    const client = getSupabaseClient();
-    const session = client ? await client.auth.getSession() : null;
-    if (!session?.data.session) return false;
+  const client = getSupabaseClient();
+  const session = client ? await client.auth.getSession() : null;
+  const signedIn = Boolean(session?.data.session);
+  // A signed-in session reads the server: the company's data lives there, and a
+  // browser copy that disagrees with it is how a saved offer looked unsaved.
+  const mode = workspaceSourceModeFor(signedIn);
+  if (mode === "server" && !signedIn) {
+    // Without a session every table reads as empty under row level security, and
+    // an empty workspace is worse than the browser's copy.
+    return false;
   }
   const remote = await fetchWorkspaceFromSupabase();
   if (!remote) return false;
   const current = readData();
-  if (workspaceSourceMode() === "server") {
+  if (mode === "server") {
     // Replace, never merge. Merging browser rows into server rows is what made
     // the old path show local data as if it had come from the database. Users
     // fall back to the browser's copy when the server returns none, because the

@@ -77,3 +77,26 @@ export function setServerWorkspacePayload(payload: WorkspaceData | null): void {
 export function isServingFromServer(): boolean {
   return serverPayload !== null;
 }
+
+/**
+ * The mode for a session that is already signed in.
+ *
+ * An explicit choice always wins: the query parameter, a stored value, or the
+ * build variable. When none of them says anything, a signed-in session reads the
+ * server, because that is where the company's data actually is, and a signed-out
+ * browser keeps using the local copy.
+ */
+export function workspaceSourceModeFor(signedIn: boolean): WorkspaceSourceMode {
+  const explicit = workspaceSourceMode();
+  if (explicit === "server") return "server";
+  if (typeof window !== "undefined") {
+    try {
+      if (normalize(new URLSearchParams(window.location.search).get(QUERY_PARAM))) return explicit;
+      if (normalize(window.localStorage.getItem(STORAGE_KEY))) return explicit;
+    } catch {
+      // fall through
+    }
+  }
+  if (fromEnv()) return explicit;
+  return signedIn ? "server" : "local";
+}
