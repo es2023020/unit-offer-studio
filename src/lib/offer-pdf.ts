@@ -1925,12 +1925,14 @@ function drawPaymentComparisonFallbackSpread(
       doc,
       [
         ["Plan Name", firstPlan.plan.name],
-        ["Discount", `${firstPlan.plan.discountPercent}%`],
+        ...(firstPlan.plan.discountPercent > 0
+          ? ([["Discount", `${firstPlan.plan.discountPercent}%`]] as Array<[string, string]>)
+          : []),
         ["Unit Price", formatCurrency(firstPlan.calculation.planPrice, currency)],
         ...(firstPlan.calculation.garagePrice > 0
           ? ([["Garage", formatCurrency(firstPlan.calculation.garagePrice, currency)]] as Array<[string, string]>)
           : []),
-        ["Maintenance", formatCurrency(firstPlan.calculation.maintenanceAmount, currency)],
+
         ["Scheduled payments", scheduleCounts(firstPlan.calculation.installments)],
       ],
       leftX + 6,
@@ -1991,11 +1993,25 @@ function drawExtraCostsBlock(
 ) {
   const unit = snapshot.unit as unknown as Record<string, unknown>;
   const clubFee = Number(unit["clubFee"] ?? 0);
-  const clubLabel =
-    (typeof unit["clubFeeLabel"] === "string" && unit["clubFeeLabel"].trim()) || "Club membership";
+  // The price list's column header is provenance for the operator, not something to
+  // print at a buyer. The buyer-facing label is what the charge is.
+  const clubLabel = "Club membership";
   // The club fee is a real per-unit charge the developer's price list states, so it
   // sits in this block beside the others and never inside the instalment arithmetic.
+  // The maintenance deposit belongs here, once: it is charged outside the unit price.
+  // The qualifier travels with it so the figure is never asserted on one spread and
+  // hedged on another.
+  const maintenanceAmount = snapshot.plans[0]?.calculation.maintenanceAmount ?? 0;
   const costs = [
+    ...(maintenanceAmount > 0
+      ? [{
+          label: "Maintenance deposit",
+          amount: maintenanceAmount,
+          note: maintenanceQualifier(
+            ((snapshot.unit as unknown as Record<string, unknown>)["maintenanceSource"] as never) ?? null,
+          ) || "",
+        }]
+      : []),
     ...(clubFee > 0 ? [{ label: clubLabel, amount: clubFee, note: "" as string | null }] : []),
     // The same club membership must never print twice: once from the unit's price-list
     // column and once as an entered cost. Any entered club charge is dropped when the
