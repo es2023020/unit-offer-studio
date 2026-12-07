@@ -318,6 +318,9 @@ function OffersPage() {
     setPlanIds((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     );
+    // The "choose a payment plan" refusal is about the state before this click,
+    // so it must not stay on screen once a plan is chosen.
+    setError("");
   }
 
   async function handleCreateOffer(event: FormEvent<HTMLFormElement>) {

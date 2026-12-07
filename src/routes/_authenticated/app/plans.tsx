@@ -801,6 +801,7 @@ function PlansPage() {
                       </Field>
                       <label className="flex h-9 items-center gap-2 text-xs text-muted-foreground">
                         <input
+                          className="size-4 shrink-0"
                           checked={row.remainder}
                           onChange={(event) =>
                             updateRow(index, {
@@ -814,6 +815,7 @@ function PlansPage() {
                       </label>
                       <label className="flex h-9 items-center gap-2 text-xs text-muted-foreground">
                         <input
+                          className="size-4 shrink-0"
                           checked={row.deliveryMilestone}
                           onChange={(event) =>
                             updateRow(index, {

@@ -12,7 +12,7 @@
  * did.
  */
 
-type SupabaseConfig = { url: string; anonKey: string };
+type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -28,11 +28,15 @@ function config(): SupabaseConfig | null {
     process.env["SUPABASE_PUBLISHABLE_KEY"] ??
     ""
   ).trim();
+  // The audit row is written with the service key: an agent creating an offer
+  // must still leave a trail, and the audit table's own policy only lets an
+  // admin write to it. The key never leaves the server.
+  const serviceKey = (process.env["SUPABASE_SERVICE_ROLE_KEY"] ?? "").trim();
   if (!url || !anonKey) return null;
-  return { url, anonKey };
+  return { url, anonKey, serviceKey };
 }
 
-type Caller = { id: string; token: string };
+type Caller = { id: string; token: string; email: string };
 
 async function verifyCaller(request: Request, cfg: SupabaseConfig): Promise<Caller | Response> {
   const header = request.headers.get("authorization") ?? "";
@@ -51,14 +55,14 @@ async function verifyCaller(request: Request, cfg: SupabaseConfig): Promise<Call
         401,
       );
     }
-    const user = (await res.json()) as { id?: string };
+    const user = (await res.json()) as { id?: string; email?: string };
     if (!user?.id) {
       return jsonResponse(
         { error: "session_expired", message: "Your session has expired. Sign in again." },
         401,
       );
     }
-    return { id: user.id, token };
+    return { id: user.id, token, email: user.email ?? "" };
   } catch {
     return jsonResponse(
       { error: "session_expired", message: "Could not check your session. Sign in again." },
@@ -136,6 +140,74 @@ async function restWrite(
   return jsonResponse({ ok: true, rows: payload }, 200);
 }
 
+
+/**
+ * Leave a trail for what just happened.
+ *
+ * Returns the failure instead of throwing: the offer is already saved by the
+ * time this runs, and a missing audit row must be reported, not turned into a
+ * failed save the person would retry and duplicate.
+ */
+async function recordAudit(
+  cfg: SupabaseConfig,
+  caller: Caller,
+  companyId: string,
+  entry: { action: string; entityId: string; summary: string },
+): Promise<string | null> {
+  const key = cfg.serviceKey || caller.token;
+  try {
+    const res = await fetch(`${cfg.url}/rest/v1/audit_logs`, {
+      method: "POST",
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+        prefer: "return=minimal",
+      },
+      body: JSON.stringify([
+        {
+          actor_id: caller.id,
+          actor_email: caller.email,
+          action: entry.action,
+          entity_type: "offer",
+          entity_id: entry.entityId,
+          summary: entry.summary,
+          company_id: companyId,
+        },
+      ]),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      const detail = (await res.json().catch(() => null)) as { message?: string } | null;
+      console.error("[audit]", detail?.message ?? res.status);
+      return "That action was saved, but its audit entry was not.";
+    }
+    return null;
+  } catch {
+    console.error("[audit] unreachable");
+    return "That action was saved, but its audit entry was not.";
+  }
+}
+
+/** Attach the audit outcome to a write that already succeeded. */
+async function afterWrite(
+  response: Response,
+  cfg: SupabaseConfig,
+  caller: Caller,
+  companyId: string,
+  entry: { action: string; entityId: string; summary: string },
+): Promise<Response> {
+  if (!response.ok) return response;
+  const auditError = await recordAudit(cfg, caller, companyId, entry);
+  if (!auditError) return response;
+  const body = (await response.json().catch(() => null)) as unknown;
+  const payload =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? { ...(body as Record<string, unknown>), auditError }
+      : { rows: body, auditError };
+  return jsonResponse(payload, response.status);
+}
+
 export async function handleOffersWrite(request: Request): Promise<Response> {
   const cfg = config();
   if (!cfg) {
@@ -182,7 +254,12 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
       company_id: company.companyId,
       created_by: caller.id,
     };
-    return restWrite(cfg, caller, "offers", "POST", row);
+    const saved = await restWrite(cfg, caller, "offers", "POST", row);
+    return await afterWrite(saved, cfg, caller, company.companyId, {
+      action: "offer.created",
+      entityId: String(body["id"]),
+      summary: `Created an offer for ${String(body["client_name"] ?? "a client")}`,
+    });
   }
 
   if (url.pathname === "/api/offers" && request.method === "PATCH") {
@@ -196,13 +273,20 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     delete fields["company_id"];
     delete fields["created_by"];
     delete fields["offer_number"];
-    return restWrite(
+    const saved = await restWrite(
       cfg,
       caller,
       `offers?id=eq.${encodeURIComponent(body.id)}`,
       "PATCH",
       fields,
     );
+    const status = typeof fields["status"] === "string" ? fields["status"] : "";
+    if (!status) return saved;
+    return await afterWrite(saved, cfg, caller, company.companyId, {
+      action: "offer.status_changed",
+      entityId: body.id,
+      summary: `Offer marked as ${status}`,
+    });
   }
 
   return jsonResponse({ error: "not_found", message: "Unknown offer write." }, 404);

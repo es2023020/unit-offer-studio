@@ -196,14 +196,28 @@ function ProjectsPage() {
     let active = true;
     setMasterPlanUrl(null);
     if (activeProject?.master_plan_path) {
-      void signedAssetUrl(activeProject.master_plan_path)
-        .then((url) => {
-          if (active) setMasterPlanUrl(url);
-        })
-        .catch((cause: unknown) => {
-          if (active)
-            setError(cause instanceof Error ? cause.message : "Could not open the master plan.");
+      const path = activeProject.master_plan_path;
+      // A plan uploaded a second ago can come back with no signed URL yet; one
+      // retry is what turns "uploaded but blank" into the plan on screen.
+      const load = (attempt: number): void => {
+        void signedAssetUrl(path).then((url) => {
+          if (!active) return;
+          if (url) {
+            setMasterPlanUrl(url);
+            return;
+          }
+          if (attempt < 1) {
+            setTimeout(() => load(attempt + 1), 1_200);
+            return;
+          }
+          setMasterPlanUrl(null);
         });
+      };
+      void signedAssetUrl(path).catch((cause: unknown) => {
+        if (active)
+          setError(cause instanceof Error ? cause.message : "Could not open the master plan.");
+      });
+      load(0);
     }
     return () => {
       active = false;
@@ -1785,6 +1799,18 @@ function ProjectsPage() {
                         Select a building to place or move its pin
                       </span>
                     ) : null}
+                  </div>
+                ) : activeProject?.master_plan_path ? (
+                  // The plan is saved; the preview is still being signed. Saying
+                  // "No master plan uploaded" here reads as a failed upload.
+                  <div className="grid aspect-[4/3] place-items-center p-6 text-center">
+                    <div>
+                      <MapPin aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
+                      <p className="mt-3 text-sm font-medium">Master plan uploaded</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Preparing the preview. It appears here in a moment.
+                      </p>
+                    </div>
                   </div>
                 ) : (
                   <div className="grid aspect-[4/3] place-items-center p-6 text-center">
