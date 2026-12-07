@@ -378,7 +378,12 @@ function ProjectsPage() {
   }
 
   async function handleDeleteProject() {
-    if (!activeProject) return;
+    if (!activeProject) {
+      // A silent return here is indistinguishable from a dead button: the probe
+      // clicked, nothing happened, and there was nothing on screen to say why.
+      setError("Choose a project in the list before deleting one.");
+      return;
+    }
     setError("");
     setNotice("");
     setBusy(true);
