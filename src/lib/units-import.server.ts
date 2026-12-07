@@ -92,6 +92,58 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
   };
 }
 
+
+/**
+ * Read a whole table, not the first page of it.
+ *
+ * PostgREST returns at most 1,000 rows per request unless the caller asks for a
+ * range, and answers 206 with a Content-Range header when it truncated. A dedupe
+ * against the first 1,000 units would happily re-insert the other 3,822, so every
+ * read here pages until the reported total is reached.
+ */
+const REST_PAGE_SIZE = 1000;
+
+async function restAll<T>(
+  cfg: SupabaseConfig,
+  path: string,
+  label: string,
+  key = cfg.serviceKey,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let from = 0;
+  for (let pages = 0; pages < 200; pages += 1) {
+    const res = await fetch(`${cfg.url}/rest/v1/${path}`, {
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        "Range-Unit": "items",
+        Range: `${from}-${from + REST_PAGE_SIZE - 1}`,
+        Prefer: "count=exact",
+      },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      const detail = (await res.json().catch(() => null)) as { message?: string } | null;
+      throw new Error(detail?.message ?? `The database refused the ${label} read (${res.status}).`);
+    }
+    const batch = ((await res.json().catch(() => null)) as T[] | null) ?? [];
+    rows.push(...batch);
+    const range = res.headers.get("content-range") ?? "";
+    const total = Number(range.split("/")[1]);
+    if (Number.isFinite(total) && rows.length >= total) return rows;
+    if (batch.length < REST_PAGE_SIZE) {
+      if (Number.isFinite(total) && rows.length < total) {
+        throw new Error(
+          `Read ${rows.length} of ${total} ${label} rows. A partial read would import duplicates.`,
+        );
+      }
+      return rows;
+    }
+    from += REST_PAGE_SIZE;
+  }
+  throw new Error(`Gave up reading ${label} after 200 pages.`);
+}
+
 async function rest<T>(
   cfg: SupabaseConfig,
   path: string,
@@ -201,10 +253,26 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
 
   const company = encodeURIComponent(caller.companyId);
   const [projects, buildings, buildingTypes, units] = await Promise.all([
-    rest<Array<{ id: string; name: string }>>(cfg, `projects?company_id=eq.${company}&select=id,name`),
-    rest<Array<Record<string, unknown>>>(cfg, `buildings?company_id=eq.${company}&select=*`),
-    rest<Array<Record<string, unknown>>>(cfg, `building_types?company_id=eq.${company}&select=*`),
-    rest<Array<Record<string, unknown>>>(cfg, `units?company_id=eq.${company}&select=*`),
+    restAll<{ id: string; name: string }>(
+      cfg,
+      `projects?company_id=eq.${company}&select=id,name&order=id`,
+      "projects",
+    ),
+    restAll<Record<string, unknown>>(
+      cfg,
+      `buildings?company_id=eq.${company}&select=*&order=id`,
+      "buildings",
+    ),
+    restAll<Record<string, unknown>>(
+      cfg,
+      `building_types?company_id=eq.${company}&select=*&order=id`,
+      "building types",
+    ),
+    restAll<Record<string, unknown>>(
+      cfg,
+      `units?company_id=eq.${company}&select=*&order=id`,
+      "units",
+    ),
   ]);
 
   const effectiveMapping = mapping ?? suggestMapping(combined.headers);

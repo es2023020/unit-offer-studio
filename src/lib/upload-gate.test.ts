@@ -30,3 +30,23 @@ describe("the upload gate", () => {
     expect(started).toEqual([1]);
   });
 });
+
+describe("a selection that reaches the handler twice", () => {
+  it("uploads one file once, so one file leaves one object in the bucket", async () => {
+    const gate = createUploadGate();
+    let posts = 0;
+    const upload = async () => {
+      if (!gate.enter()) return;
+      try {
+        posts += 1;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      } finally {
+        gate.leave();
+      }
+    };
+    // The two invocations the probe saw for one file: two POSTs, one object
+    // orphaned. The second must find the gate closed.
+    await Promise.all([upload(), upload()]);
+    expect(posts).toBe(1);
+  });
+});

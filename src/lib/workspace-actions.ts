@@ -24,6 +24,7 @@ import type { Unit } from "@/lib/workspace-store";
 
 type NewUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 type Plan = ReturnType<typeof duplicatePaymentPlan>;
+import { refreshWorkspace } from "@/lib/workspace-store";
 import {
   deleteProjectCascade,
   deleteRow,
@@ -66,6 +67,10 @@ export async function saveUnitDelete(id: string): Promise<void> {
 export async function saveProjectPatch(id: string, values: Record<string, unknown>): Promise<void> {
   updateProject(id, values as never);
   await patch("projects", id, values);
+  // While the store serves the database's rows, the local update above is not
+  // what the screen reads. Re-read them once the write returns, so a panel cannot
+  // contradict the toast that just said the upload worked.
+  await refreshWorkspace(0);
 }
 
 export async function saveProjectDelete(id: string): Promise<{

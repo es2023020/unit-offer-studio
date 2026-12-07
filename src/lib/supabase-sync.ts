@@ -14,66 +14,150 @@ import type {
   WorkspaceUser,
 } from "@/lib/workspace-store";
 
+/**
+ * PostgREST answers a big table with a prefix: 1,000 rows and a 206, unless the
+ * caller asks for a range. A single unpaged select therefore looks like success
+ * while holding only the first page, which is how 4,822 units rendered as 1,000
+ * and a project showed 45 units where the database had 338.
+ *
+ * Every read of a table that can grow goes through this. It treats the reported
+ * total as the contract: if the rows collected do not reach it, the read fails
+ * loudly instead of handing back a prefix.
+ */
+export const REST_PAGE_SIZE = 1000;
+const MAX_PAGES = 200;
+
+export type PageResponse = {
+  data: unknown;
+  error: { message?: string; code?: string } | null;
+  count: number | null;
+};
+
+export async function fetchAllPages<T>(
+  label: string,
+  page: (from: number, to: number) => PromiseLike<PageResponse>,
+  pageSize = REST_PAGE_SIZE,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let from = 0;
+  for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+    const { data, error, count } = await page(from, from + pageSize - 1);
+    if (error) {
+      throw new Error(
+        `Supabase hydration failed on ${label}: ${error.message ?? "unknown error"}${
+          error.code ? ` (${error.code})` : ""
+        }`,
+      );
+    }
+    const batch = (data ?? []) as T[];
+    rows.push(...batch);
+    if (count !== null && rows.length >= count) return rows;
+    if (batch.length < pageSize) {
+      if (count !== null) {
+        throw new Error(
+          `Supabase hydration stopped short on ${label}: read ${rows.length} of ${count} rows. ` +
+            "A partial read is never presented as the whole table.",
+        );
+      }
+      return rows;
+    }
+    from += pageSize;
+  }
+  throw new Error(
+    `Supabase hydration gave up on ${label} after ${MAX_PAGES} pages (${rows.length} rows).`,
+  );
+}
+
 export async function fetchWorkspaceFromSupabase(): Promise<Partial<WorkspaceData> | null> {
   const client = getSupabaseClient();
   if (!client) return null;
 
-  const [
-    projectsRes,
-    buildingsRes,
-    typesRes,
-    unitsRes,
-    brochureRes,
-    docsRes,
-    plansRes,
-    offersRes,
-    rolesRes,
-    invitesRes,
-    auditRes,
-  ] = await Promise.all([
-    client.from("projects").select("*").order("created_at", { ascending: false }),
-    client.from("buildings").select("*"),
-    client.from("building_types").select("*"),
-    client.from("units").select("*").order("code", { ascending: true }),
-    client.from("brochure_pages").select("*").order("page_number", { ascending: true }),
-    client.from("project_documents").select("*").order("created_at", { ascending: false }),
-    client.from("payment_plans").select("*").order("created_at", { ascending: false }),
-    client.from("offers").select("*").order("created_at", { ascending: false }),
-    // Roles live in memberships now. user_roles was revoked from authenticated
-    // in the tenancy migration, and a query to it here failed every hydration
-    // with 42501 "permission denied", which took the whole batch down with it.
-    client.from("memberships").select("user_id, email, name, role, created_at"),
-    client.from("project_invites").select("*").order("created_at", { ascending: false }),
-    client.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(200),
-  ]);
+  // Ordered by id and paged: a stable order is what makes a page boundary safe.
+  const [projects, buildings, buildingTypes, units, brochurePages, projectDocuments, plans, offers, memberships, invites, auditLogs] =
+    await Promise.all([
+      fetchAllPages<Project>("projects", (from, to) =>
+        client
+          .from("projects")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<Building>("buildings", (from, to) =>
+        client
+          .from("buildings")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<BuildingType>("building_types", (from, to) =>
+        client
+          .from("building_types")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<Unit>("units", (from, to) =>
+        client
+          .from("units")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<BrochurePage>("brochure_pages", (from, to) =>
+        client
+          .from("brochure_pages")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<ProjectDocument>("project_documents", (from, to) =>
+        client
+          .from("project_documents")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<PlanRecord>("payment_plans", (from, to) =>
+        client
+          .from("payment_plans")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<OfferRecord>("offers", (from, to) =>
+        client
+          .from("offers")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      // Roles live in memberships now. user_roles was revoked from authenticated
+      // in the tenancy migration, and a query to it here failed every hydration
+      // with 42501 "permission denied", which took the whole batch down with it.
+      fetchAllPages<Record<string, unknown>>("memberships", (from, to) =>
+        client
+          .from("memberships")
+          .select("user_id, email, name, role, created_at", { count: "exact" })
+          .order("user_id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<ProjectInvite>("project_invites", (from, to) =>
+        client
+          .from("project_invites")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+      fetchAllPages<AuditLogEntry>("audit_logs", (from, to) =>
+        client
+          .from("audit_logs")
+          .select("*", { count: "exact" })
+          .order("id")
+          .range(from, to) as unknown as PromiseLike<PageResponse>,
+      ),
+    ]);
 
-  // Name the table that refused. Hydration is all-or-nothing on purpose: a table
-  // that cannot be read must not arrive as "no rows", which is how an empty list
-  // gets mistaken for an empty database.
-  const failures: Array<[string, { message?: string; code?: string } | null]> = [
-    ["projects", projectsRes.error],
-    ["buildings", buildingsRes.error],
-    ["building_types", typesRes.error],
-    ["units", unitsRes.error],
-    ["brochure_pages", brochureRes.error],
-    ["project_documents", docsRes.error],
-    ["payment_plans", plansRes.error],
-    ["offers", offersRes.error],
-    ["memberships", rolesRes.error],
-    ["project_invites", invitesRes.error],
-    ["audit_logs", auditRes.error],
-  ];
-  const failed = failures.find(([, error]) => Boolean(error));
-  if (failed) {
-    const [table, error] = failed;
-    throw new Error(
-      `Supabase hydration failed on ${table}: ${error?.message ?? "unknown error"}${
-        error?.code ? ` (${error.code})` : ""
-      }`,
-    );
-  }
-
-  const users: WorkspaceUser[] = (rolesRes.data ?? []).map((row) => ({
+  const users: WorkspaceUser[] = (memberships ?? []).map((row) => ({
     id: String(row["user_id"]),
     email: String(row["email"] ?? ""),
     name: String(row["name"] ?? ""),
@@ -83,16 +167,16 @@ export async function fetchWorkspaceFromSupabase(): Promise<Partial<WorkspaceDat
 
   return {
     ...(users.length ? { users } : {}),
-    invites: (invitesRes.data ?? []) as ProjectInvite[],
-    projects: (projectsRes.data ?? []) as Project[],
-    buildings: (buildingsRes.data ?? []) as Building[],
-    buildingTypes: (typesRes.data ?? []) as BuildingType[],
-    units: (unitsRes.data ?? []) as Unit[],
-    brochurePages: (brochureRes.data ?? []) as BrochurePage[],
-    projectDocuments: (docsRes.data ?? []) as ProjectDocument[],
-    paymentPlans: (plansRes.data ?? []) as PlanRecord[],
-    offers: (offersRes.data ?? []) as OfferRecord[],
-    auditLogs: (auditRes.data ?? []) as AuditLogEntry[],
+    invites,
+    projects,
+    buildings,
+    buildingTypes,
+    units,
+    brochurePages,
+    projectDocuments,
+    paymentPlans: plans,
+    offers,
+    auditLogs,
   };
 }
 

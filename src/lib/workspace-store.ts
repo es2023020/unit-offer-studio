@@ -2189,7 +2189,7 @@ export function replaceBrochurePages(
     include_in_offer: boolean;
     use_studio_layout?: boolean;
   }>,
-): void {
+): BrochurePage[] {
   const data = readData();
   const now = new Date().toISOString();
   const removed = data.brochurePages.filter((p) => p.project_id === projectId);
@@ -2221,6 +2221,11 @@ export function replaceBrochurePages(
     data,
     removed.map((p) => p.image_path),
   );
+  // The rows this call just created, returned so the caller can write them to
+  // the database. Reading them back out of the store instead is how a refresh
+  // that lands mid-upload emptied the payload and the save reported success
+  // while writing nothing.
+  return inserted;
 }
 
 export function addBrochurePage(
@@ -2291,7 +2296,9 @@ export function appendBrochurePages(
   writeData(data);
   // Written through the awaited server path; the old fire-and-forget
   // insert raced it and produced a duplicate-key error at the user.
-  return added;
+  // Every page for the project: the server route replaces the whole set, so a
+  // caller that saved only the new rows would delete the existing ones.
+  return [...existing, ...added];
 }
 
 // --- Project Documents (Upload Everything Vault) ---
