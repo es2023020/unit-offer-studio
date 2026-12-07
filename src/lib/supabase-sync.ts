@@ -39,13 +39,38 @@ export async function fetchWorkspaceFromSupabase(): Promise<Partial<WorkspaceDat
     client.from("project_documents").select("*").order("created_at", { ascending: false }),
     client.from("payment_plans").select("*").order("created_at", { ascending: false }),
     client.from("offers").select("*").order("created_at", { ascending: false }),
-    client.from("user_roles").select("*"),
+    // Roles live in memberships now. user_roles was revoked from authenticated
+    // in the tenancy migration, and a query to it here failed every hydration
+    // with 42501 "permission denied", which took the whole batch down with it.
+    client.from("memberships").select("user_id, email, name, role, created_at"),
     client.from("project_invites").select("*").order("created_at", { ascending: false }),
     client.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(200),
   ]);
 
-  if (projectsRes.error) {
-    throw new Error(`Supabase hydration failed: ${projectsRes.error.message}`);
+  // Name the table that refused. Hydration is all-or-nothing on purpose: a table
+  // that cannot be read must not arrive as "no rows", which is how an empty list
+  // gets mistaken for an empty database.
+  const failures: Array<[string, { message?: string; code?: string } | null]> = [
+    ["projects", projectsRes.error],
+    ["buildings", buildingsRes.error],
+    ["building_types", typesRes.error],
+    ["units", unitsRes.error],
+    ["brochure_pages", brochureRes.error],
+    ["project_documents", docsRes.error],
+    ["payment_plans", plansRes.error],
+    ["offers", offersRes.error],
+    ["memberships", rolesRes.error],
+    ["project_invites", invitesRes.error],
+    ["audit_logs", auditRes.error],
+  ];
+  const failed = failures.find(([, error]) => Boolean(error));
+  if (failed) {
+    const [table, error] = failed;
+    throw new Error(
+      `Supabase hydration failed on ${table}: ${error?.message ?? "unknown error"}${
+        error?.code ? ` (${error.code})` : ""
+      }`,
+    );
   }
 
   const users: WorkspaceUser[] = (rolesRes.data ?? []).map((row) => ({

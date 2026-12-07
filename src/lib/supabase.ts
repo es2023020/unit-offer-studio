@@ -76,20 +76,9 @@ async function loadWorkspaceIdentity(
     };
   }
 
-  const legacy = await client
-    .from("user_roles")
-    .select("role, name, email")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (!legacy.error && legacy.data) {
-    return {
-      role: legacy.data.role === "admin" ? "admin" : "agent",
-      name: String(legacy.data.name ?? "") || fallbackName,
-      email: String(legacy.data.email ?? "") || fallbackEmail,
-      companyId: null,
-    };
-  }
-
+  // No user_roles fallback: the table was revoked from authenticated when roles
+  // moved to memberships, so asking it can only ever return 42501. An account
+  // without a membership has no role in this app.
   return null;
 }
 
