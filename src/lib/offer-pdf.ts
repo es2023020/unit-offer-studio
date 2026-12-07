@@ -453,12 +453,16 @@ export function describeEmptyProposalExport(snapshot: OfferSnapshotInput): strin
   if (hasBrochureImage || hasDossierImage) return null;
 
   const gaps: string[] = [];
+  const projectName = readText(snapshot.project, "name") || "this project";
+  const brochurePdfPath = readText(snapshot.project, "brochure_pdf_path");
   const includedPages = snapshot.includedBrochurePages.length;
   const taggedPages = pagePlan.filter((entry) => entry.kind === "brochure").length;
 
   if (includedPages === 0) {
     gaps.push(
-      "no brochure pages are included in this offer (add them in Projects → Brochure pages, then set each page's Proposal page)",
+      brochurePdfPath
+        ? `a brochure PDF is uploaded for ${projectName} but none of its pages are imported into the offer (open Projects → Brochure pages, import the pages, then set each page's Proposal page)`
+        : "no brochure pages are included in this offer (add them in Projects → Brochure pages, then set each page's Proposal page)",
     );
   } else if (taggedPages === 0) {
     gaps.push(
@@ -472,7 +476,6 @@ export function describeEmptyProposalExport(snapshot: OfferSnapshotInput): strin
     );
   }
 
-  const projectName = readText(snapshot.project, "name") || "this project";
   gaps.push(
     `no spread images are uploaded for ${projectName} (open Projects → 23-page proposal dossier studio, then "Edit 23-page content")`,
   );
