@@ -4,6 +4,7 @@ import {
   UNSET_FINANCIAL_POLICY,
   readFinancialPolicy,
 } from "@/lib/offer-financial-policy";
+import { normaliseClientRecords } from "@/lib/client-records";
 import { projectReadiness } from "@/lib/project-readiness";
 import {
   MAX_UPLOAD_BYTES,
@@ -136,6 +137,7 @@ import {
   listBuildings,
   listProjectDocuments,
   listProjects,
+  listPaymentPlans,
   listUnits,
   subscribeWorkspace,
   reorderBrochurePage,
@@ -1765,6 +1767,16 @@ function ProjectsPage() {
               {projectReadiness({
                 project: activeProject,
                 types: projectTypes,
+                // Everything the offer will print, read from the rows the app stores:
+                // a price on the unit, a plan for the project, the brochure pages, and
+                // the client saved on its dossier.
+                units: listUnits().filter((unit) => unit.project_id === activeProject?.id),
+                plans: listPaymentPlans().filter((plan) => plan.project_id === activeProject?.id),
+                brochurePages: projectPages,
+                clients: normaliseClientRecords(
+                  (activeProject?.proposal_dossier ??
+                    {}) as Parameters<typeof normaliseClientRecords>[0],
+                ),
                 accessPage,
                 unitPlanPage,
                 floorPlanPage,
