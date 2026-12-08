@@ -120,7 +120,11 @@ describe("writing a batch of units", () => {
         if (url.includes("/rest/v1/memberships")) {
           return json([{ company_id: "company-1", role: "admin" }]);
         }
-        calls.push(`${(init?.method ?? "GET").toUpperCase()} ${url}`);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push(`${method} ${url}`);
+        // PostgREST answers a delete with the rows it removed, which is how the
+        // route tells a real delete from one that matched nothing.
+        if (method === "DELETE") return json([{ id: "a" }, { id: "b" }, { id: "c" }]);
         return json([]);
       }),
     );

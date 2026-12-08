@@ -3,13 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The store's delete has to reach the database. It used to rewrite the local copy
 // only, so the row was back on the next refresh: the button looked like it worked
 // and the offer was still there.
+//
+// It also has to go by id. It went through the filter path with {id}, which the
+// route only allows a project id on, so the button answered "Nothing to delete."
+// and the offer stayed on screen.
 const state = { session: true, refuse: false };
-const deleteWhere = vi.fn(async (_table: string, _filter: Record<string, string>) => {
+const deleteRow = vi.fn(async (_table: string, _id: string) => {
   if (state.refuse) throw new Error("That change was not saved.");
 });
 
 vi.mock("@/lib/workspace-write", () => ({
-  deleteWhere: (table: string, filter: Record<string, string>) => deleteWhere(table, filter),
+  deleteRow: (table: string, id: string) => deleteRow(table, id),
   hasServerSession: async () => state.session,
   writesPending: () => false,
 }));
@@ -42,13 +46,13 @@ describe("deleting an offer", () => {
   beforeEach(() => {
     state.session = true;
     state.refuse = false;
-    deleteWhere.mockClear();
+    deleteRow.mockClear();
   });
 
-  it("sends the delete to the database, then drops the local copy", async () => {
+  it("sends the delete by id, then drops the local copy", async () => {
     const offer = commitOffer(throwawayOffer("Checkpoint one"));
     await deleteOffer(offer.id);
-    expect(deleteWhere).toHaveBeenCalledWith("offers", { id: offer.id });
+    expect(deleteRow).toHaveBeenCalledWith("offers", offer.id);
     expect(listOffers().some((item) => item.id === offer.id)).toBe(false);
   });
 
@@ -64,7 +68,7 @@ describe("deleting an offer", () => {
     const offer = commitOffer(throwawayOffer("Checkpoint three"));
     state.session = false;
     await deleteOffer(offer.id);
-    expect(deleteWhere).not.toHaveBeenCalled();
+    expect(deleteRow).not.toHaveBeenCalled();
     expect(listOffers().some((item) => item.id === offer.id)).toBe(false);
   });
 });

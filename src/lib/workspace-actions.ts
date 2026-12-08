@@ -8,12 +8,15 @@ import {
   createProject,
   createBuildingType,
   createUnits,
+  deleteBrochurePage,
   deleteBuilding,
   deleteBuildingType,
   deletePaymentPlan,
   deleteProject,
+  deleteProjectDocument,
   deleteUnit,
   duplicatePaymentPlan,
+  listBrochurePages,
   updateBuilding,
   updateBuildingType,
   updatePaymentPlan,
@@ -30,6 +33,7 @@ import {
   deleteRow,
   hasServerSession,
   persistRows,
+  replaceRowsForProject,
   updateRow,
 } from "@/lib/workspace-write";
 
@@ -140,6 +144,40 @@ export async function saveBuildingTypePatch(
 export async function saveBuildingTypeDelete(id: string): Promise<void> {
   deleteBuildingType(id);
   await remove("building_types", id);
+}
+
+/**
+ * Remove a brochure page from the database, not only from the screen.
+ *
+ * The page numbers are unique per project, so the removed row cannot simply be
+ * deleted and the rest renumbered one write at a time: the old number is still
+ * taken while the new one is written. A brochure upload already clears the
+ * project's set and writes the whole renumbered set in one request, and that is
+ * the same path here. With nothing left to renumber, the row goes on its own.
+ */
+export async function saveBrochurePageDelete(id: string): Promise<void> {
+  const page = listBrochurePages().find((candidate) => candidate.id === id);
+  deleteBrochurePage(id);
+  if (!page) return;
+  const remaining = listBrochurePages().filter(
+    (candidate) => candidate.project_id === page.project_id,
+  );
+  if (!(await hasServerSession())) return;
+  if (!remaining.length) {
+    await deleteRow("brochure_pages", id);
+    return;
+  }
+  await replaceRowsForProject(
+    "brochure_pages",
+    page.project_id,
+    remaining as unknown as Array<Record<string, unknown>>,
+  );
+}
+
+/** Remove a project document from the database, not only from the screen. */
+export async function saveProjectDocumentDelete(id: string): Promise<void> {
+  deleteProjectDocument(id);
+  await remove("project_documents", id);
 }
 
 export async function saveNewProject(values: Parameters<typeof createProject>[0]) {

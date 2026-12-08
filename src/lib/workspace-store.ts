@@ -5,7 +5,7 @@ import {
 } from "@/lib/offer-engine";
 import { withOnlyEnteredFacts } from "@/lib/offer-dossier-facts";
 import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
-import { deleteWhere, hasServerSession, writesPending } from "@/lib/workspace-write";
+import { deleteRow, hasServerSession, writesPending } from "@/lib/workspace-write";
 import {
   deleteSupabaseStorageAsset,
   getSupabaseClient,
@@ -2702,8 +2702,11 @@ export async function deleteOffer(id: string): Promise<void> {
   // and the offer was still there, for the one thing a person deletes an offer for.
   // The database goes first, and the local copy follows only once it accepted the
   // delete, so a refused delete leaves the offer on screen instead of pretending.
+  // It goes by id: the filter path is for clearing a project's rows, and a filter on
+  // a single id was refused there, which is what made this button answer
+  // "Nothing to delete." with the offer still on screen.
   if (await hasServerSession()) {
-    await deleteWhere("offers", { id });
+    await deleteRow("offers", id);
   }
   const data = readData();
   const target = data.offers.find((o) => o.id === id);

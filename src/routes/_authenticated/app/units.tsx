@@ -778,7 +778,7 @@ function UnitsPage() {
           for (const unit of inserted) deleteUnit(unit.id);
           if (writtenIds.length) {
             try {
-              await deleteRows("units", writtenIds);
+              await deleteRows("units", writtenIds, { missingIsFine: true });
             } catch {
               throw new Error(
                 `The import failed and ${writtenIds.length} units it had already written could not be removed. Check the units list before importing again.`,

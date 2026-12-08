@@ -37,17 +37,18 @@ import { projectSetupChanges } from "@/lib/project-setup-diff";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import { brochurePagesClaim } from "@/lib/brochure-import-notice";
 import {
-  deleteWhere,
   persistIfSignedIn,
   persistRows,
   replaceRowsForProject,
 } from "@/lib/workspace-write";
 import {
+  saveBrochurePageDelete,
   saveBuildingDelete,
   saveBuildingTypePatch,
   saveNewBuilding,
   saveNewBuildingType,
   saveProjectDelete,
+  saveProjectDocumentDelete,
   saveProjectPatch,
 } from "@/lib/workspace-actions";
 import { Input } from "@/components/ui/input";
@@ -104,11 +105,9 @@ import {
   createDefaultProposalDossier,
   createProject,
   createProjectDocument,
-  deleteBrochurePage,
   deleteBuilding,
   deleteBuildingType,
   deleteProject,
-  deleteProjectDocument,
   getWorkspaceSettings,
   listBrochurePages,
   listBuildingTypes,
@@ -1358,6 +1357,30 @@ function ProjectsPage() {
     }
   }
 
+  // A brochure page and a document are rows like any other: removing them has to
+  // reach the database, or the next read puts them back on screen.
+  async function handleDeleteBrochurePage(pageId: string) {
+    setError("");
+    try {
+      await saveBrochurePageDelete(pageId);
+      setNotice("Brochure page removed.");
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not remove that brochure page.");
+    }
+  }
+
+  async function handleDeleteProjectDocument(docId: string, docName: string) {
+    setError("");
+    try {
+      await saveProjectDocumentDelete(docId);
+      setNotice(`Removed ${docName}.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not remove that document.");
+    }
+  }
+
   async function handleAddBuildingType(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!activeProject || !newType.trim()) return;
@@ -2429,10 +2452,7 @@ function ProjectsPage() {
                             <button
                               aria-label={`Remove brochure page ${page.page_number}`}
                               className="p-1 text-muted-foreground hover:text-destructive"
-                              onClick={() => {
-                                deleteBrochurePage(page.id);
-                                void router.invalidate();
-                              }}
+                              onClick={() => void handleDeleteBrochurePage(page.id)}
                               title="Delete page"
                               type="button"
                             >
@@ -3001,10 +3021,7 @@ function ProjectsPage() {
                         <Button
                           aria-label={`Delete ${doc.name}`}
                           className="size-8 text-muted-foreground hover:text-destructive"
-                          onClick={() => {
-                            deleteProjectDocument(doc.id);
-                            void router.invalidate();
-                          }}
+                          onClick={() => void handleDeleteProjectDocument(doc.id, doc.name)}
                           size="icon"
                           type="button"
                           variant="ghost"

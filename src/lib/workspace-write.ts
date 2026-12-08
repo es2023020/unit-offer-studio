@@ -301,10 +301,27 @@ export async function deleteWhere(
  * Delete many rows in one request. Used to undo a batch write that failed, so a
  * half-finished import leaves nothing behind.
  */
-export async function deleteRows(table: string, ids: string[]): Promise<void> {
+/**
+ * Delete many rows in one request. Used to undo a batch write that failed, so a
+ * half-finished import leaves nothing behind.
+ *
+ * `missingIsFine` is for that undo: the server now answers 404 when a delete
+ * matches no rows, and during a rollback the rows already being gone is the
+ * outcome the caller wanted, not a second failure to report.
+ */
+export async function deleteRows(
+  table: string,
+  ids: string[],
+  options: { missingIsFine?: boolean } = {},
+): Promise<void> {
   if (!ids.length) return;
   for (let index = 0; index < ids.length; index += 400) {
-    await request("/api/workspace/write", "DELETE", { table, ids: ids.slice(index, index + 400) });
+    try {
+      await request("/api/workspace/write", "DELETE", { table, ids: ids.slice(index, index + 400) });
+    } catch (cause) {
+      if (options.missingIsFine && cause instanceof ServerWriteError && cause.status === 404) continue;
+      throw cause;
+    }
   }
 }
 

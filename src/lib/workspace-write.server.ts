@@ -204,6 +204,10 @@ async function rest(
   path: string,
   method: "POST" | "PATCH" | "DELETE",
   body?: unknown,
+  // A delete that names the rows it wants (by id, or by a column holding an id)
+  // must not report success when it matched nothing. The project-wide replace is
+  // the one delete that may legitimately clear zero rows, so it leaves this off.
+  expectRows = false,
 ): Promise<Response> {
   // An insert is idempotent on the row's own id: the same row arriving twice
   // updates it instead of failing with a duplicate key, which is what made a
@@ -248,9 +252,15 @@ async function rest(
   }
   // An update is scoped to the caller's company, so zero rows back means the row
   // is not theirs or no longer exists. Reporting "saved" would tell someone their
-  // change landed when nothing was touched. Deletes are deliberately left alone:
-  // replacing a project's rows clears zero rows on the first save of a new project.
-  if (method === "PATCH" && Array.isArray(payload) && payload.length === 0) {
+  // change landed when nothing was touched. The same is true of a delete that
+  // named its rows: answering ok for a row that is still there is what let a
+  // broken delete look like a working one. Only the project-wide replace stays
+  // quiet, because it clears zero rows on the first save of a new project.
+  if (
+    (method === "PATCH" || (method === "DELETE" && expectRows)) &&
+    Array.isArray(payload) &&
+    payload.length === 0
+  ) {
     return jsonResponse(
       { error: "not_found", message: "That row is not in your company, or it no longer exists." },
       404,
@@ -586,13 +596,14 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
         );
       }
       const list = ids.map((id) => encodeURIComponent(id)).join(",");
-      return rest(cfg, caller, `${table}?id=in.(${list})`, "DELETE");
+      return rest(cfg, caller, `${table}?id=in.(${list})`, "DELETE", undefined, true);
     }
     // Delete everything matching a column, for a replace: brochure page numbers
-    // are unique per project, so re-uploading over the old set conflicts.
+    // are unique per project, so re-uploading over the old set conflicts. A
+    // filter on `id` names rows too, and gets the same zero-row check.
     const filter = (body?.["filter"] ?? null) as Record<string, unknown> | null;
     if (filter && typeof filter === "object") {
-      const allowed = ["project_id"];
+      const allowed = ["id", "project_id"];
       const parts = Object.entries(filter).filter(
         (entry): entry is [string, string] =>
           allowed.includes(entry[0]) && typeof entry[1] === "string",
@@ -603,13 +614,14 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
       const query = parts
         .map(([column, value]) => `${column}=eq.${encodeURIComponent(value)}`)
         .join("&");
-      return rest(cfg, caller, `${table}?${query}`, "DELETE");
+      const named = parts.some(([column]) => column === "id");
+      return rest(cfg, caller, `${table}?${query}`, "DELETE", undefined, named);
     }
     const id = typeof body?.["id"] === "string" ? (body["id"] as string) : "";
     if (!id) {
       return jsonResponse({ error: "bad_request", message: "Nothing to delete." }, 400);
     }
-    return rest(cfg, caller, `${table}?id=eq.${encodeURIComponent(id)}`, "DELETE");
+    return rest(cfg, caller, `${table}?id=eq.${encodeURIComponent(id)}`, "DELETE", undefined, true);
   }
 
   return jsonResponse({ error: "not_found", message: "Unknown workspace write." }, 404);
