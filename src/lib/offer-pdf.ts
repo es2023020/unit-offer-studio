@@ -2443,11 +2443,9 @@ function drawPaymentComparisonFallbackSpread(
   // The rows that make up the list price, then the rows charged on top of it. A rule
   // between the two groups is what stops five amounts in one column reading as one sum.
   const priceGroupRows = split ? 3 : 1;
+  const hasSecondGroup = priceRows.length > priceGroupRows;
   for (const [index, [label, value, strong]] of priceRows.entries()) {
-    if (index === priceGroupRows && index < priceRows.length) {
-      y += 3.4;
-      hairline(doc, leftX, y - 4.6, leftX + colW, y - 4.6, theme.color.ruleStrong, 0.3);
-    }
+    if (index === priceGroupRows && hasSecondGroup) y += 3.4;
     if (strong) hairline(doc, leftX, y - 4.4, leftX + colW, y - 4.4, theme.color.ruleStrong, 0.4);
     typeLine(doc, theme, label, leftX, y + 1.6, {
       size: theme.size.small,
@@ -2462,7 +2460,18 @@ function drawPaymentComparisonFallbackSpread(
       align: "right",
     });
     y += 8;
-    hairline(doc, leftX, y - 3.4, leftX + colW, y - 3.4, theme.color.rule, 0.2);
+    // The row that ends the list-price group closes with one stronger rule instead of its
+    // own hairline, so the break is a single line rather than two set close together.
+    const closesGroup = hasSecondGroup && index + 1 === priceGroupRows;
+    hairline(
+      doc,
+      leftX,
+      y - 3.4,
+      leftX + colW,
+      y - 3.4,
+      closesGroup ? theme.color.ruleStrong : theme.color.rule,
+      closesGroup ? 0.3 : 0.2,
+    );
   }
   // The two halves of the list price, to scale: base price and finishing.
   if (split && split.total > 0) {
