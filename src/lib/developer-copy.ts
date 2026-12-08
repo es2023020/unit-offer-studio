@@ -64,6 +64,19 @@ export const DEVELOPER_PARAGRAPHS = {
     text: "BADYA is accessible from 4 different routes.",
     source: `${BADYA}, p5 - BADYA Is Central`,
   },
+  cityOfNewWorlds: {
+    text: "A CITY OF NEW WORLDS",
+    source: `${BADYA}, p1 - Cover`,
+  },
+  connectivity: {
+    text:
+      "• BADYA is interconnected by a green spine and main pathway\n" +
+      "• The Boulevard will be accessible via each district and zones, following the 5-10-15 principle where you are always:\n" +
+      "- 5 mins away from your daily needs\n" +
+      "- 10 mins away from your weekly needs\n" +
+      "- 15 mins away from your monthly needs",
+    source: `${BADYA}, p7 - Inside Connectivity`,
+  },
   moonHeightsAmenities: {
     text:
       "Moon Heights is adorned with a variety of amenities, ensuring an enriched lifestyle for its residents including; Clubhouse, Outdoor Gym, Padel Court, Community Park, Day Care, Kids Playground.",
@@ -87,7 +100,11 @@ const SLOT_COPY: Partial<
     { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 0 },
     { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
   ],
-  access: [{ field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.accessRoutes }],
+  access: [
+    { field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.accessRoutes },
+    { field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.connectivity },
+  ],
+  tagline: [{ field: "tagline", paragraph: DEVELOPER_PARAGRAPHS.cityOfNewWorlds }],
   facilities: [
     { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
     { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.moonHeightsAmenities },
