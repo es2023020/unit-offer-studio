@@ -703,7 +703,10 @@ function ProjectsPage() {
     }
   }
 
-  async function handleSaveDossier(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveDossier(
+    event: FormEvent<HTMLFormElement>,
+    saved = "23-page proposal dossier content saved.",
+  ) {
     event.preventDefault();
     if (!activeProject || !dossierDraft) return;
     const projectId = activeProject.id;
@@ -712,7 +715,7 @@ function ProjectsPage() {
     setBusy(true);
     try {
       await saveProjectPatch(projectId, { proposal_dossier: dossierDraft });
-      setNotice("23-page proposal dossier content saved.");
+      setNotice(saved);
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save proposal dossier.");
@@ -2671,7 +2674,9 @@ function ProjectsPage() {
               {isAdmin ? (
                 <form
                   className="mt-6 border-t border-border/80 pt-6"
-                  onSubmit={(e) => void handleSaveDossier(e)}
+                  onSubmit={(e) =>
+                    void handleSaveDossier(e, "Standard extra costs saved for this project.")
+                  }
                 >
                   <StandardExtraCostsPanel
                     currency={activeProject.currency}

@@ -14,3 +14,18 @@ export type StandardCostSource = { standard_extra_costs?: ExtraCost[] } | null |
 export function standardExtraCosts(source: StandardCostSource): ExtraCost[] {
   return normaliseExtraCosts(source?.standard_extra_costs);
 }
+
+/**
+ * What a new offer starts with, from the project row as the app loads it.
+ *
+ * The picker read the project list in the browser instead of the project record,
+ * and only when the project was changed by hand - so a project whose standard
+ * costs had just been saved started the offer at nothing, while the panel said a
+ * new offer starts with them.
+ */
+export type ProjectWithStandards = { proposal_dossier?: unknown } | null | undefined;
+
+export function offerStartExtraCosts(project: ProjectWithStandards): ExtraCost[] {
+  const dossier = (project?.proposal_dossier ?? null) as StandardCostSource;
+  return standardExtraCosts(dossier);
+}

@@ -45,7 +45,7 @@ import { planAvailability } from "@/lib/plan-availability";
 import { offerValidUntilDefault, offerValidityHint } from "@/lib/offer-validity";
 import { reviseSeed } from "@/lib/offer-revise";
 import { saveNewOffer } from "@/lib/offer-create";
-import { standardExtraCosts } from "@/lib/standard-extra-costs";
+import { offerStartExtraCosts } from "@/lib/standard-extra-costs";
 import { extraCostsCaption } from "@/lib/offer-extra-costs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1068,6 +1068,16 @@ function OffersPage() {
     );
   }
 
+  // A new offer starts with the project's standard extra costs, read from the
+  // project record rather than the browser list, and applied whether or not the
+  // project was picked by hand. An offer being edited keeps the costs it carries.
+  const projectStandardCosts = offerStartExtraCosts(project);
+  const projectStandardCostsKey = JSON.stringify(projectStandardCosts);
+  useEffect(() => {
+    if (editingId) return;
+    setExtraCosts(projectStandardCosts);
+  }, [project?.id, projectStandardCostsKey, editingId]);
+
   return (
     <div className="space-y-8">
       <div className="no-print flex flex-wrap items-end justify-between gap-4">
@@ -1212,12 +1222,6 @@ function OffersPage() {
                 <Select
                   onValueChange={(value) => {
                     setProjectId(value);
-                    // A new offer starts with the project's standard extra costs.
-                    // An offer being edited keeps the costs it already carries.
-                    if (!editingId) {
-                      const next = listProjects().find((item) => item.id === value);
-                      setExtraCosts(standardExtraCosts(next?.proposal_dossier));
-                    }
                   }}
                   value={project?.id ?? ""}
                 >
