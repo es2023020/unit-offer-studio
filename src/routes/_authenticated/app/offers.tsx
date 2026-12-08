@@ -41,6 +41,7 @@ import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
 import { reviseSeed } from "@/lib/offer-revise";
+import { saveNewOffer } from "@/lib/offer-create";
 import { standardExtraCosts } from "@/lib/standard-extra-costs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -577,13 +578,15 @@ function OffersPage() {
       });
       // Nothing is written until the server has the row. A refused insert used to
       // leave the offer on screen marked Sent, with a PDF button, while the table
-      // held nothing: the list now only ever shows what the database confirmed.
-      let saved = draft;
-      if (await hasServerSession()) {
-        saved = (await createOfferOnServer(
-          draft as unknown as Record<string, unknown>,
-        )) as unknown as typeof draft;
-      }
+      // held nothing; and with no session at all it was kept in the browser and
+      // still reported as created. Both are refusals with a reason now.
+      const saved = await saveNewOffer(draft, {
+        hasSession: hasServerSession,
+        create: async (pending) =>
+          (await createOfferOnServer(
+            pending as unknown as Record<string, unknown>,
+          )) as unknown as typeof draft,
+      });
       commitOffer(saved);
       setPreview(saved);
       setNotice(
