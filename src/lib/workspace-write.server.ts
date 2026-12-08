@@ -350,6 +350,31 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     return jsonResponse({ userId: caller.id, companyId: caller.companyId, role: caller.role });
   }
 
+  // The server's own read of one entity, so a screen can be filled from rows the
+  // server chose rather than from whatever the browser holds. The company comes
+  // from the caller's membership and the read runs as the caller, so row level
+  // security decides the rows; a company named in the request is ignored.
+  if (url.pathname === "/api/workspace/projects" && request.method === "GET") {
+    const caller = await identify(request, cfg);
+    if (caller instanceof Response) return caller;
+    const target =
+      `projects?company_id=eq.${encodeURIComponent(caller.companyId)}` + "&select=*&order=id.asc";
+    let res: Response;
+    try {
+      res = await fetch(`${cfg.url}/rest/v1/${target}`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${caller.token}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      return jsonResponse({ error: "read_failed", message: "Could not load the projects." }, 502);
+    }
+    if (!res.ok) {
+      return jsonResponse({ error: "read_failed", message: "Could not load the projects." }, 502);
+    }
+    const projects = (await res.json()) as Array<Record<string, unknown>>;
+    return jsonResponse({ companyId: caller.companyId, projects });
+  }
+
   const caller = await identify(request, cfg);
   if (caller instanceof Response) return caller;
 

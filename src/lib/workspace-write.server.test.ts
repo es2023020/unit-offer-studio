@@ -418,3 +418,56 @@ describe("writing as the service role, scoped to the caller's company", () => {
     expect(bodies[0]?.["company_id"]).toBe(COMPANY);
   });
 });
+
+describe("the server's own read of the projects", () => {
+  function readRequest(query = "") {
+    return new Request(`https://app.test/api/workspace/projects${query}`, {
+      method: "GET",
+      headers: { authorization: "Bearer token" },
+    });
+  }
+
+  it("asks for the caller's company and ignores a company named in the request", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships"))
+          return json([{ company_id: COMPANY, role: "admin" }]);
+        if (url.includes("/rest/v1/projects")) return json([{ id: "proj-1", name: "Mine" }]);
+        return json([]);
+      }),
+    );
+
+    const response = await handleWorkspaceWrite(readRequest("?company_id=company-2"));
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { companyId: string; projects: unknown[] };
+    expect(body.companyId).toBe(COMPANY);
+    expect(body.projects).toEqual([{ id: "proj-1", name: "Mine" }]);
+    const projectRead = calls.find((url) => url.includes("/rest/v1/projects"));
+    expect(projectRead).toContain(`company_id=eq.${COMPANY}`);
+    expect(projectRead).not.toContain("company-2");
+  });
+
+  it("reads nothing at all without a session", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return json({}, 401);
+      }),
+    );
+
+    const response = await handleWorkspaceWrite(
+      new Request("https://app.test/api/workspace/projects", { method: "GET" }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(calls.some((url) => url.includes("/rest/v1/projects"))).toBe(false);
+  });
+});
