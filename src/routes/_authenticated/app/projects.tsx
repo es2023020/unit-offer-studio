@@ -1,4 +1,5 @@
 import { StandardExtraCostsPanel } from "@/components/standard-extra-costs-panel";
+import { projectReadiness } from "@/lib/project-readiness";
 import {
   MAX_UPLOAD_LABEL,
   refusedByVaultType,
@@ -1710,36 +1711,21 @@ function ProjectsPage() {
             </div>
 
             <div className="mb-5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-              <ReadinessStep
-                detail={
-                  activeProject.unnumbered_master_plan_path
-                    ? `Page ${accessPage} unnumbered plan ready`
-                    : "Upload unnumbered site plan"
-                }
-                done={Boolean(activeProject.unnumbered_master_plan_path)}
-                label={`Unnumbered plan (Page ${accessPage})`}
-              />
-              <ReadinessStep
-                detail={
-                  activeProject.master_plan_path
-                    ? `${projectBuildings.filter((b) => b.master_plan_x !== null).length}/${projectBuildings.length} numbered pins`
-                    : "Upload numbered plan"
-                }
-                done={
-                  Boolean(activeProject.master_plan_path) &&
-                  projectBuildings.some((b) => b.master_plan_x !== null)
-                }
-                label={`Numbered pins (Page ${unitPlanPage})`}
-              />
-              <ReadinessStep
-                detail={
-                  projectTypes.length
-                    ? `${projectTypes.filter((t) => Boolean(t.floor_plan_path)).length}/${projectTypes.length} floor plans`
-                    : "Add floor-plan type"
-                }
-                done={projectTypes.some((t) => Boolean(t.floor_plan_path))}
-                label={`Floor plans (Page ${floorPlanPage})`}
-              />
+              {projectReadiness({
+                project: activeProject,
+                buildings: projectBuildings,
+                types: projectTypes,
+                accessPage,
+                unitPlanPage,
+                floorPlanPage,
+              }).map((step) => (
+                <ReadinessStep
+                  detail={step.detail}
+                  done={step.done}
+                  key={step.key}
+                  label={step.label}
+                />
+              ))}
             </div>
 
             {editOpen && isAdmin ? (
