@@ -41,6 +41,7 @@ import { OfferStatusControl } from "@/components/offer-status-control";
 import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
+import { planAvailability } from "@/lib/plan-availability";
 import { reviseSeed } from "@/lib/offer-revise";
 import { saveNewOffer } from "@/lib/offer-create";
 import { standardExtraCosts } from "@/lib/standard-extra-costs";
@@ -278,6 +279,21 @@ function OffersPage() {
     [plans, project?.id],
   );
   const selectedUnit = projectUnits.find((unit) => unit.id === unitId) ?? projectUnits[0] ?? null;
+
+  // Plans the picker may offer for this unit on this date. A plan that does not
+  // apply is not offered, and a plan already chosen stops being chosen when the
+  // unit or the date moves out of its window - so the refusal never waits for submit.
+  const planChoices = projectPlans.map((plan) => ({
+    plan,
+    ...planAvailability(plan, selectedUnit, offerDate),
+  }));
+  const selectablePlans = planChoices.filter((choice) => choice.selectable);
+  const unavailablePlans = planChoices.filter((choice) => !choice.selectable);
+
+  useEffect(() => {
+    const keep = planIds.filter((id) => selectablePlans.some((choice) => choice.plan.id === id));
+    if (keep.length !== planIds.length) setPlanIds(keep);
+  }, [planIds, selectablePlans]);
   const selectedBuilding = buildings.find((item) => item.id === selectedUnit?.building_id) ?? null;
   const setupIssues = project
     ? offerSetupIssues({
@@ -1262,11 +1278,20 @@ function OffersPage() {
             <fieldset className="space-y-3">
               <legend className="text-sm font-medium">Payment plans</legend>
               {projectPlans.length ? (
+                <>
+                  {unavailablePlans.length ? (
+                    <p className="text-xs text-muted-foreground">
+                      {unavailablePlans.length} plan
+                      {unavailablePlans.length === 1 ? "" : "s"} not offered for{" "}
+                      {selectedUnit ? selectedUnit.code : "this unit"} on {formatDate(offerDate)}:{" "}
+                      {unavailablePlans
+                        .map(({ plan, reason }) => `${plan.name} (${reason})`)
+                        .join("; ")}
+                      .
+                    </p>
+                  ) : null}
                 <div className="grid gap-2.5 sm:grid-cols-2">
-                  {projectPlans.map((plan) => {
-                    const applies =
-                      plan.applies_to_unit_ids.length === 0 ||
-                      (selectedUnit !== null && plan.applies_to_unit_ids.includes(selectedUnit.id));
+                  {selectablePlans.map(({ plan }) => {
                     const checked = planIds.includes(plan.id);
                     const discounted =
                       selectedUnit && project
@@ -1278,18 +1303,15 @@ function OffersPage() {
                     return (
                       <label
                         className={`flex items-start gap-3 rounded-xl border p-3.5 transition-all ${
-                          !applies
-                            ? "border-border/40 opacity-50"
-                            : checked
-                              ? "border-primary bg-primary/5 shadow-xs cursor-pointer"
-                              : "border-border/80 hover:border-primary/40 hover:bg-muted/30 cursor-pointer"
+                          checked
+                            ? "border-primary bg-primary/5 shadow-xs cursor-pointer"
+                            : "border-border/80 hover:border-primary/40 hover:bg-muted/30 cursor-pointer"
                         }`}
                         key={plan.id}
                       >
                         <input
                           checked={checked}
                           className="sr-only"
-                          disabled={!applies}
                           onChange={() => togglePlan(plan.id)}
                           type="checkbox"
                         />
@@ -1319,6 +1341,7 @@ function OffersPage() {
                     );
                   })}
                 </div>
+                </>
               ) : (
                 <p className="rounded-lg border border-border/80 px-4 py-3.5 text-sm text-muted-foreground">
                   Add a valid payment plan in Payment plans first.
