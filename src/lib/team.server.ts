@@ -641,6 +641,42 @@ async function handleSetStatus(
   return jsonResponse({ user_id: userId, active });
 }
 
+/**
+ * Which accounts are switched off.
+ *
+ * Deactivating someone bans their auth user; the membership row keeps no state
+ * of its own. Without this the team list cannot tell a deactivated person from
+ * an active one, and an admin who just deactivated someone sees the row come
+ * back exactly as it was. Returns null when auth cannot be read, so the screen
+ * shows no state rather than a wrong one.
+ */
+async function bannedUserIds(cfg: SupabaseConfig): Promise<Set<string> | null> {
+  if (!cfg.serviceKey) return null;
+  try {
+    const res = await fetch(`${cfg.url}/auth/v1/admin/users?per_page=200`, {
+      headers: { apikey: cfg.serviceKey, Authorization: `Bearer ${cfg.serviceKey}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as
+      | { users?: Array<{ id?: string; banned_until?: string | null }> }
+      | Array<{ id?: string; banned_until?: string | null }>
+      | null;
+    const users = Array.isArray(data) ? data : data?.users;
+    if (!Array.isArray(users)) return null;
+    const now = Date.now();
+    const banned = new Set<string>();
+    for (const user of users) {
+      if (!user?.id) continue;
+      const until = user.banned_until ? Date.parse(user.banned_until) : Number.NaN;
+      if (Number.isFinite(until) && until > now) banned.add(user.id);
+    }
+    return banned;
+  } catch {
+    return null;
+  }
+}
+
 async function handleMembers(cfg: SupabaseConfig, caller: Caller): Promise<Response> {
   // The caller's own token: the memberships policy lets a member read their
   // company's members and nothing else.
@@ -658,7 +694,13 @@ async function handleMembers(cfg: SupabaseConfig, caller: Caller): Promise<Respo
       400,
     );
   }
-  return jsonResponse({ members: data, you: caller.id, role: caller.role });
+  const banned = await bannedUserIds(cfg);
+  const members = (Array.isArray(data) ? data : []).map((row) => {
+    const record = row as Record<string, unknown>;
+    const id = String(record["user_id"] ?? "");
+    return { ...record, active: banned ? !banned.has(id) : null };
+  });
+  return jsonResponse({ members, you: caller.id, role: caller.role });
 }
 
 export async function handleTeamRequest(request: Request): Promise<Response> {

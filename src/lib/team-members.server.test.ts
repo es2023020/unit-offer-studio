@@ -22,7 +22,7 @@ const MEMBERS = [
   { user_id: "user-1", email: "a@one.test", name: "A", role: "admin", created_at: "2026-12-01" },
 ];
 
-function installFetch(options: { members: unknown[] }) {
+function installFetch(options: { members: unknown[]; authUsers?: unknown[] }) {
   const urls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -30,6 +30,7 @@ function installFetch(options: { members: unknown[] }) {
       const url = String(input);
       urls.push(url);
       if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "a@one.test" });
+      if (url.includes("/auth/v1/admin/users")) return json({ users: options.authUsers ?? [] });
       if (url.includes("/rest/v1/memberships") && url.includes("select=user_id")) {
         return json(options.members);
       }
@@ -84,5 +85,71 @@ describe("reading the team list", () => {
 
     expect(response.status).toBe(200);
     expect(body.members).toEqual([]);
+  });
+});
+
+describe("a deactivated member", () => {
+  const TWO_MEMBERS = [
+    { user_id: "user-1", email: "a@one.test", name: "A", role: "admin", created_at: "2026-12-01" },
+    { user_id: "user-2", email: "b@one.test", name: "B", role: "agent", created_at: "2026-12-02" },
+  ];
+
+  it("comes back marked inactive, and an active one stays active", async () => {
+    installFetch({
+      members: TWO_MEMBERS,
+      authUsers: [
+        { id: "user-1", banned_until: null },
+        { id: "user-2", banned_until: "2126-01-01T00:00:00Z" },
+      ],
+    });
+
+    const response = await handleTeamRequest(membersRequest());
+    const body = (await response.json()) as {
+      members: Array<{ user_id: string; active: boolean | null }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.members.find((m) => m.user_id === "user-1")?.active).toBe(true);
+    expect(body.members.find((m) => m.user_id === "user-2")?.active).toBe(false);
+  });
+
+  it("is shown as active again once the ban is lifted", async () => {
+    installFetch({
+      members: TWO_MEMBERS,
+      authUsers: [
+        { id: "user-1", banned_until: null },
+        { id: "user-2", banned_until: "2026-01-01T00:00:00Z" },
+      ],
+    });
+
+    const response = await handleTeamRequest(membersRequest());
+    const body = (await response.json()) as {
+      members: Array<{ user_id: string; active: boolean | null }>;
+    };
+
+    expect(body.members.find((m) => m.user_id === "user-2")?.active).toBe(true);
+  });
+
+  it("reports no state at all rather than a wrong one when auth cannot be read", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "a@one.test" });
+        if (url.includes("/auth/v1/admin/users")) return json({ message: "denied" }, 403);
+        if (url.includes("/rest/v1/memberships") && url.includes("select=user_id")) {
+          return json(TWO_MEMBERS);
+        }
+        return json([{ company_id: "company-1", role: "admin" }]);
+      }),
+    );
+
+    const response = await handleTeamRequest(membersRequest());
+    const body = (await response.json()) as {
+      members: Array<{ user_id: string; active: boolean | null }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.members.every((m) => m.active === null)).toBe(true);
   });
 });

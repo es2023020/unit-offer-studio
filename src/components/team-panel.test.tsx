@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   inviteByEmail: vi.fn(),
   createAgent: vi.fn(),
   listTeam: vi.fn(),
+  setAgentActive: vi.fn(),
 }));
 
 vi.mock("@/lib/team", async (importOriginal) => {
@@ -70,8 +71,7 @@ describe("TeamPanel", () => {
     expect(mocks.createAgent).not.toHaveBeenCalled();
   });
 
-  it("still creates an account with a password when the admin asks for that instead", async () => {
-    mocks.createAgent.mockResolvedValue({
+  it("still creates an account with a password when the admin asks for that instead", async () => {    mocks.createAgent.mockResolvedValue({
       user_id: "u1",
       email: "omar@company.com",
       role: "agent",
@@ -87,5 +87,75 @@ describe("TeamPanel", () => {
     await waitFor(() => expect(mocks.createAgent).toHaveBeenCalledTimes(1));
     expect(mocks.createAgent.mock.calls[0]![0]).toMatchObject({ email: "omar@company.com" });
     expect(mocks.inviteByEmail).not.toHaveBeenCalled();
+  });
+
+  it("shows a deactivated member as deactivated, and offers to bring them back", async () => {
+    mocks.listTeam.mockResolvedValue({
+      members: [
+        {
+          user_id: "u1",
+          email: "a@one.test",
+          name: "A",
+          role: "admin",
+          created_at: "2026-12-01",
+          active: true,
+        },
+        {
+          user_id: "u2",
+          email: "b@one.test",
+          name: "B",
+          role: "agent",
+          created_at: "2026-12-02",
+          active: false,
+        },
+      ],
+      you: "u1",
+      role: "admin",
+    });
+
+    render(<TeamPanel />);
+
+    expect(await screen.findByText(/Deactivated, cannot sign in/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Reactivate/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Deactivate" })).toBeNull();
+  });
+
+  it("shows the row as deactivated as soon as the account is switched off", async () => {
+    const active = {
+      members: [
+        {
+          user_id: "u1",
+          email: "a@one.test",
+          name: "A",
+          role: "admin",
+          created_at: "2026-12-01",
+          active: true,
+        },
+        {
+          user_id: "u2",
+          email: "b@one.test",
+          name: "B",
+          role: "agent",
+          created_at: "2026-12-02",
+          active: true,
+        },
+      ],
+      you: "u1",
+      role: "admin",
+    };
+    const deactivated = {
+      ...active,
+      members: [active.members[0]!, { ...active.members[1]!, active: false }],
+    };
+    mocks.listTeam.mockResolvedValueOnce(active).mockResolvedValue(deactivated);
+    mocks.setAgentActive.mockResolvedValue({ user_id: "u2", active: false });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<TeamPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deactivate" }));
+
+    await waitFor(() => expect(mocks.setAgentActive).toHaveBeenCalledWith("u2", false));
+    expect(await screen.findByText(/Deactivated, cannot sign in/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Reactivate/ })).toBeTruthy();
   });
 });

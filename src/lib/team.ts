@@ -12,6 +12,8 @@ export type TeamMember = {
   name: string;
   role: "admin" | "agent";
   created_at: string;
+  /** False when the account is deactivated. Null when the server could not tell. */
+  active?: boolean | null;
 };
 
 export type TeamList = { members: TeamMember[]; you: string; role: "admin" | "agent" };

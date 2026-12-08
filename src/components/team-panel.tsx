@@ -369,6 +369,12 @@ export function TeamPanel() {
                     {member.email} · {member.role === "admin" ? "Administrator" : "Sales agent"} ·
                     Added {formatDate(member.created_at)}
                   </p>
+                  {member.active === false ? (
+                    <p className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                      <UserMinus aria-hidden="true" className="size-3" />
+                      Deactivated, cannot sign in
+                    </p>
+                  ) : null}
                 </div>
                 {isAdmin ? (
                   <div className="flex items-center gap-2">
@@ -387,12 +393,22 @@ export function TeamPanel() {
                     {!isSelf ? (
                       <Button
                         disabled={working}
-                        onClick={() => void handleActive(member.user_id, false, member.email)}
+                        onClick={() =>
+                          void handleActive(member.user_id, member.active === false, member.email)
+                        }
                         size="sm"
                         type="button"
                         variant="ghost"
                       >
-                        <UserMinus aria-hidden="true" className="size-3.5" /> Deactivate
+                        {member.active === false ? (
+                          <>
+                            <UserCheck aria-hidden="true" className="size-3.5" /> Reactivate
+                          </>
+                        ) : (
+                          <>
+                            <UserMinus aria-hidden="true" className="size-3.5" /> Deactivate
+                          </>
+                        )}
                       </Button>
                     ) : null}
                   </div>
