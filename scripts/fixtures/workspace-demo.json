@@ -1,0 +1,716 @@
+{
+  "users": [
+    {
+      "id": "user-admin-001",
+      "email": "admin@unitoffer.studio",
+      "name": "Workspace Admin",
+      "role": "admin",
+      "created_at": "2026-12-08T22:05:36.385Z"
+    },
+    {
+      "id": "user-agent-002",
+      "email": "elena@unitoffer.studio",
+      "name": "Elena Rostova",
+      "role": "agent",
+      "created_at": "2026-12-08T22:05:36.385Z"
+    }
+  ],
+  "invites": [
+    {
+      "id": "invite-sample-001",
+      "email": "marcus.chen@unitoffer.studio",
+      "role": "agent",
+      "invited_by": "user-admin-001",
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "expires_at": "2026-12-15T22:05:36.386Z",
+      "accepted_at": null
+    }
+  ],
+  "projects": [
+    {
+      "id": "proj-northline-001",
+      "name": "Northline Residences",
+      "developer_name": "Northline Urban Developments",
+      "location": "West Harbor District",
+      "currency": "USD",
+      "status": "active",
+      "master_plan_path": "/images/master-site-plan.jpg",
+      "unnumbered_master_plan_path": "/images/master-site-plan.jpg",
+      "brochure_pdf_path": null,
+      "logo_path": null,
+      "project_logo_path": null,
+      "brand_color": "#1A3C34",
+      "developer_email": "sales@northline-residences.example",
+      "developer_phone": "+1 555 0148",
+      "disclaimer": "All prices, unit availability, specifications, and installment schedules shown in this proposal are subject to final reservation agreement and developer confirmation.",
+      "created_by": "user-admin-001",
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z",
+      "proposal_dossier": {
+        "hotline": "+1 555 0148",
+        "website": "",
+        "tagline": "",
+        "tagline_subtitle": "",
+        "overview_title": "",
+        "overview_text": "",
+        "overview_highlights": [],
+        "overview_image_path": null,
+        "location_text": "",
+        "location_map_path": null,
+        "landmarks": [],
+        "facilities_intro": "",
+        "facilities_image_path": null,
+        "neighboring_development": "",
+        "entry_points_count": 0,
+        "access_roads": [],
+        "access_disclaimer": "",
+        "hotel_brand": "",
+        "hotel_rooms": 0,
+        "hotel_services": [],
+        "retail_outlets": "",
+        "hotel_image_path": null,
+        "business_park_text": "",
+        "fb_outlets": "",
+        "business_dining_image_path": null,
+        "entertainment_area_text": "",
+        "entertainment_outlets": "",
+        "entertainment_image_path": null,
+        "clubhouse_text": "",
+        "clubhouse_image_path": null,
+        "pools_gym_text": "",
+        "pools_gym_highlights": [],
+        "pools_gym_image_path": null,
+        "lounges_coworking_text": "",
+        "lounges_coworking_image_path": null,
+        "restaurants_cafes_text": "",
+        "restaurants_cafes_image_path": null,
+        "apartments_render_caption": "",
+        "apartments_render_image_path": null,
+        "building_render_caption": "",
+        "building_render_image_path": null,
+        "interior_intro_text": "",
+        "interior_intro_image_path": null,
+        "interior_features_text": "",
+        "interior_features": [],
+        "interior_features_image_path": null,
+        "branded_apartments_title": "",
+        "branded_apartments_text": "",
+        "branded_apartments_features": [],
+        "branded_apartments_image_path": null,
+        "developer_history": "",
+        "developer_track_record": [],
+        "developer_image_path": null
+      }
+    }
+  ],
+  "buildings": [
+    {
+      "id": "bldg-a-001",
+      "project_id": "proj-northline-001",
+      "building_type_id": "btype-2br-001",
+      "code": "A",
+      "master_plan_x": 35,
+      "master_plan_y": 44,
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    },
+    {
+      "id": "bldg-b-002",
+      "project_id": "proj-northline-001",
+      "building_type_id": "btype-3br-002",
+      "code": "B",
+      "master_plan_x": 73,
+      "master_plan_y": 38,
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    }
+  ],
+  "buildingTypes": [
+    {
+      "id": "btype-2br-001",
+      "project_id": "proj-northline-001",
+      "name": "2-Bedroom Courtyard Residence",
+      "floor_plan_path": "/images/apartment-floor-plan.jpg",
+      "specifications": [
+        {
+          "floor": "Typical (Floors 2–8)",
+          "area": 84,
+          "bedrooms": 2
+        }
+      ],
+      "terrace_area": 12,
+      "dressing_room": "Walk-in dressing suite (6.2 m²)",
+      "bathrooms": 2,
+      "room_dimensions": [
+        {
+          "room": "Living & Dining",
+          "dimensions": "6.2 × 4.1 m"
+        },
+        {
+          "room": "Primary Bedroom",
+          "dimensions": "4.4 × 3.7 m"
+        },
+        {
+          "room": "Bedroom 2",
+          "dimensions": "3.8 × 3.3 m"
+        },
+        {
+          "room": "Kitchen",
+          "dimensions": "3.2 × 2.7 m"
+        },
+        {
+          "room": "Terrace",
+          "dimensions": "4.8 × 2.5 m"
+        }
+      ],
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    },
+    {
+      "id": "btype-3br-002",
+      "project_id": "proj-northline-001",
+      "name": "3-Bedroom Corner Suite",
+      "floor_plan_path": "/images/apartment-floor-plan.jpg",
+      "specifications": [
+        {
+          "floor": "Typical (Floors 2–6)",
+          "area": 118,
+          "bedrooms": 3
+        }
+      ],
+      "terrace_area": 18,
+      "dressing_room": "Master walk-in closet (8.4 m²)",
+      "bathrooms": 3,
+      "room_dimensions": [
+        {
+          "room": "Living & Dining",
+          "dimensions": "7.4 × 4.6 m"
+        },
+        {
+          "room": "Primary Bedroom",
+          "dimensions": "4.8 × 4.0 m"
+        },
+        {
+          "room": "Bedroom 2",
+          "dimensions": "4.0 × 3.5 m"
+        },
+        {
+          "room": "Bedroom 3",
+          "dimensions": "3.8 × 3.4 m"
+        },
+        {
+          "room": "Kitchen",
+          "dimensions": "3.8 × 2.9 m"
+        },
+        {
+          "room": "Corner Terrace",
+          "dimensions": "6.0 × 3.0 m"
+        }
+      ],
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    }
+  ],
+  "units": [
+    {
+      "id": "unit-a0703",
+      "project_id": "proj-northline-001",
+      "building_id": "bldg-a-001",
+      "code": "A-07-03",
+      "floor": "7",
+      "unit_number": "03",
+      "area": 84,
+      "bedrooms": 2,
+      "bathrooms": 2,
+      "terrace_area": 12,
+      "dressing_room": "Walk-in dressing suite (6.2 m²)",
+      "finishing": "Turnkey",
+      "delivery_period": "Q4 2027",
+      "status": "available",
+      "list_price": 248000,
+      "garage_price": 18000,
+      "price_valid_until": "2027-12-08",
+      "maintenance_percent": 5,
+      "maintenance_base": "list_plus_garage",
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    },
+    {
+      "id": "unit-a0801",
+      "project_id": "proj-northline-001",
+      "building_id": "bldg-a-001",
+      "code": "A-08-01",
+      "floor": "8",
+      "unit_number": "01",
+      "area": 92,
+      "bedrooms": 2,
+      "finishing": "Turnkey",
+      "delivery_period": "Q4 2027",
+      "status": "available",
+      "list_price": 274000,
+      "garage_price": 18000,
+      "price_valid_until": "2027-12-08",
+      "maintenance_percent": 5,
+      "maintenance_base": "list_plus_garage",
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    },
+    {
+      "id": "unit-b0402",
+      "project_id": "proj-northline-001",
+      "building_id": "bldg-b-002",
+      "code": "B-04-02",
+      "floor": "4",
+      "unit_number": "02",
+      "area": 118,
+      "bedrooms": 3,
+      "finishing": "Semi-finished",
+      "delivery_period": "Q2 2028",
+      "status": "reserved",
+      "list_price": 332000,
+      "garage_price": 20000,
+      "price_valid_until": "2027-12-08",
+      "maintenance_percent": 5,
+      "maintenance_base": "list_plus_garage",
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    },
+    {
+      "id": "unit-b0604",
+      "project_id": "proj-northline-001",
+      "building_id": "bldg-b-002",
+      "code": "B-06-04",
+      "floor": "6",
+      "unit_number": "04",
+      "area": 118,
+      "bedrooms": 3,
+      "finishing": "Turnkey",
+      "delivery_period": "Q2 2028",
+      "status": "available",
+      "list_price": 356000,
+      "garage_price": 20000,
+      "price_valid_until": "2027-12-08",
+      "maintenance_percent": 5,
+      "maintenance_base": "list_plus_garage",
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    }
+  ],
+  "paymentPlans": [
+    {
+      "id": "plan-standard-001",
+      "project_id": "proj-northline-001",
+      "name": "Standard Construction Plan",
+      "discount_percent": 5,
+      "start_date": "2026-12-08",
+      "months_between_installments": 3,
+      "schedule_rows": [
+        {
+          "label": "Down payment",
+          "percentage": 15,
+          "installments": 1,
+          "remainder": false,
+          "deliveryMilestone": false
+        },
+        {
+          "label": "Quarterly installment",
+          "percentage": null,
+          "installments": 6,
+          "remainder": true,
+          "deliveryMilestone": false
+        },
+        {
+          "label": "Handover milestone",
+          "percentage": 25,
+          "installments": 1,
+          "remainder": false,
+          "deliveryMilestone": true
+        }
+      ],
+      "delivery_milestone": "Handover milestone",
+      "garage_installments": 2,
+      "validity_start": "2026-12-08",
+      "validity_end": "2027-12-08",
+      "applies_to_unit_ids": [],
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    },
+    {
+      "id": "plan-cash-002",
+      "project_id": "proj-northline-001",
+      "name": "Accelerated Cash Advantage",
+      "discount_percent": 12,
+      "start_date": "2026-12-08",
+      "months_between_installments": 1,
+      "schedule_rows": [
+        {
+          "label": "Contract signing",
+          "percentage": 70,
+          "installments": 1,
+          "remainder": false,
+          "deliveryMilestone": false
+        },
+        {
+          "label": "Handover settlement",
+          "percentage": 30,
+          "installments": 1,
+          "remainder": false,
+          "deliveryMilestone": true
+        }
+      ],
+      "delivery_milestone": "Handover settlement",
+      "garage_installments": 1,
+      "validity_start": "2026-12-08",
+      "validity_end": "2027-12-08",
+      "applies_to_unit_ids": [],
+      "created_at": "2026-12-08T22:05:36.385Z",
+      "updated_at": "2026-12-08T22:05:36.385Z"
+    }
+  ],
+  "brochurePages": [],
+  "projectDocuments": [],
+  "offers": [
+    {
+      "id": "offer-sample-001",
+      "project_id": "proj-northline-001",
+      "unit_id": "unit-a0703",
+      "created_by": "user-admin-001",
+      "client_name": "Claire Bennett",
+      "client_email": "claire.bennett@example.com",
+      "client_phone": "+1 555 0194",
+      "agent_name": "Elena Rostova",
+      "agent_contact": "elena@northline-residences.example",
+      "offer_date": "2026-12-08",
+      "valid_until": "2026-12-22",
+      "status": "sent",
+      "note": "South-facing courtyard view with underground parking bay included in schedule.",
+      "snapshot": {
+        "fullProposal": true,
+        "project": {
+          "id": "proj-northline-001",
+          "name": "Northline Residences",
+          "developer_name": "Northline Urban Developments",
+          "location": "West Harbor District",
+          "currency": "USD",
+          "status": "active",
+          "master_plan_path": "/images/master-site-plan.jpg",
+          "unnumbered_master_plan_path": "/images/master-site-plan.jpg",
+          "brochure_pdf_path": null,
+          "logo_path": null,
+          "project_logo_path": null,
+          "brand_color": "#1A3C34",
+          "developer_email": "sales@northline-residences.example",
+          "developer_phone": "+1 555 0148",
+          "disclaimer": "All prices, unit availability, specifications, and installment schedules shown in this proposal are subject to final reservation agreement and developer confirmation.",
+          "created_by": "user-admin-001",
+          "created_at": "2026-12-08T22:05:36.385Z",
+          "updated_at": "2026-12-08T22:05:36.385Z",
+          "proposal_dossier": {
+            "hotline": "+1 555 0148",
+            "website": "",
+            "tagline": "",
+            "tagline_subtitle": "",
+            "overview_title": "",
+            "overview_text": "",
+            "overview_highlights": [],
+            "overview_image_path": null,
+            "location_text": "",
+            "location_map_path": null,
+            "landmarks": [],
+            "facilities_intro": "",
+            "facilities_image_path": null,
+            "neighboring_development": "",
+            "entry_points_count": 0,
+            "access_roads": [],
+            "access_disclaimer": "",
+            "hotel_brand": "",
+            "hotel_rooms": 0,
+            "hotel_services": [],
+            "retail_outlets": "",
+            "hotel_image_path": null,
+            "business_park_text": "",
+            "fb_outlets": "",
+            "business_dining_image_path": null,
+            "entertainment_area_text": "",
+            "entertainment_outlets": "",
+            "entertainment_image_path": null,
+            "clubhouse_text": "",
+            "clubhouse_image_path": null,
+            "pools_gym_text": "",
+            "pools_gym_highlights": [],
+            "pools_gym_image_path": null,
+            "lounges_coworking_text": "",
+            "lounges_coworking_image_path": null,
+            "restaurants_cafes_text": "",
+            "restaurants_cafes_image_path": null,
+            "apartments_render_caption": "",
+            "apartments_render_image_path": null,
+            "building_render_caption": "",
+            "building_render_image_path": null,
+            "interior_intro_text": "",
+            "interior_intro_image_path": null,
+            "interior_features_text": "",
+            "interior_features": [],
+            "interior_features_image_path": null,
+            "branded_apartments_title": "",
+            "branded_apartments_text": "",
+            "branded_apartments_features": [],
+            "branded_apartments_image_path": null,
+            "developer_history": "",
+            "developer_track_record": [],
+            "developer_image_path": null
+          }
+        },
+        "unit": {
+          "id": "unit-a0703",
+          "code": "A-07-03",
+          "floor": "7",
+          "unitNumber": "03",
+          "area": 84,
+          "bedrooms": 2,
+          "finishing": "Turnkey",
+          "deliveryPeriod": "Q4 2027",
+          "status": "available",
+          "listPrice": 248000,
+          "garagePrice": 18000,
+          "priceValidUntil": "2027-12-08",
+          "maintenancePercent": 5,
+          "maintenanceBase": "list_plus_garage"
+        },
+        "building": {
+          "id": "bldg-a-001",
+          "code": "A",
+          "master_plan_x": 35,
+          "master_plan_y": 44
+        },
+        "buildingType": {
+          "id": "btype-2br-001",
+          "project_id": "proj-northline-001",
+          "name": "2-Bedroom Courtyard Residence",
+          "floor_plan_path": "/images/apartment-floor-plan.jpg",
+          "specifications": [
+            {
+              "floor": "Typical (Floors 2–8)",
+              "area": 84,
+              "bedrooms": 2
+            }
+          ],
+          "terrace_area": 12,
+          "dressing_room": "Walk-in dressing suite (6.2 m²)",
+          "bathrooms": 2,
+          "room_dimensions": [
+            {
+              "room": "Living & Dining",
+              "dimensions": "6.2 × 4.1 m"
+            },
+            {
+              "room": "Primary Bedroom",
+              "dimensions": "4.4 × 3.7 m"
+            },
+            {
+              "room": "Bedroom 2",
+              "dimensions": "3.8 × 3.3 m"
+            },
+            {
+              "room": "Kitchen",
+              "dimensions": "3.2 × 2.7 m"
+            },
+            {
+              "room": "Terrace",
+              "dimensions": "4.8 × 2.5 m"
+            }
+          ],
+          "created_at": "2026-12-08T22:05:36.385Z",
+          "updated_at": "2026-12-08T22:05:36.385Z"
+        },
+        "includedBrochurePages": [],
+        "plans": [
+          {
+            "plan": {
+              "name": "Standard Construction Plan",
+              "discountPercent": 5,
+              "startDate": "2026-12-08",
+              "monthsBetweenInstallments": 3,
+              "scheduleRows": [
+                {
+                  "label": "Down payment",
+                  "percentage": 15,
+                  "installments": 1,
+                  "remainder": false,
+                  "deliveryMilestone": false
+                },
+                {
+                  "label": "Quarterly installment",
+                  "percentage": null,
+                  "installments": 6,
+                  "remainder": true,
+                  "deliveryMilestone": false
+                },
+                {
+                  "label": "Handover milestone",
+                  "percentage": 25,
+                  "installments": 1,
+                  "remainder": false,
+                  "deliveryMilestone": true
+                }
+              ],
+              "garageInstallments": 2,
+              "validityStart": "2026-12-08",
+              "validityEnd": "2027-12-08"
+            },
+            "calculation": {
+              "planPrice": 235600,
+              "garagePrice": 18000,
+              "maintenanceAmount": 13300,
+              "installments": [
+                {
+                  "number": 1,
+                  "label": "Down payment",
+                  "date": "2026-12-08",
+                  "percentage": 15,
+                  "amount": 35340,
+                  "garageAmount": 9000,
+                  "totalAmount": 44340,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 2,
+                  "label": "Quarterly installment 1/6",
+                  "date": "2027-03-08",
+                  "percentage": 10,
+                  "amount": 23560,
+                  "garageAmount": 9000,
+                  "totalAmount": 32560,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 3,
+                  "label": "Quarterly installment 2/6",
+                  "date": "2027-06-08",
+                  "percentage": 10,
+                  "amount": 23560,
+                  "garageAmount": 0,
+                  "totalAmount": 23560,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 4,
+                  "label": "Quarterly installment 3/6",
+                  "date": "2027-09-08",
+                  "percentage": 10,
+                  "amount": 23560,
+                  "garageAmount": 0,
+                  "totalAmount": 23560,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 5,
+                  "label": "Quarterly installment 4/6",
+                  "date": "2027-12-08",
+                  "percentage": 10,
+                  "amount": 23560,
+                  "garageAmount": 0,
+                  "totalAmount": 23560,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 6,
+                  "label": "Quarterly installment 5/6",
+                  "date": "2028-03-08",
+                  "percentage": 10,
+                  "amount": 23560,
+                  "garageAmount": 0,
+                  "totalAmount": 23560,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 7,
+                  "label": "Quarterly installment 6/6",
+                  "date": "2028-06-08",
+                  "percentage": 10,
+                  "amount": 23560,
+                  "garageAmount": 0,
+                  "totalAmount": 23560,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 8,
+                  "label": "Handover milestone",
+                  "date": "2028-09-08",
+                  "percentage": 25,
+                  "amount": 58900,
+                  "garageAmount": 0,
+                  "totalAmount": 58900,
+                  "deliveryMilestone": true
+                }
+              ]
+            }
+          },
+          {
+            "plan": {
+              "name": "Accelerated Cash Advantage",
+              "discountPercent": 12,
+              "startDate": "2026-12-08",
+              "monthsBetweenInstallments": 1,
+              "scheduleRows": [
+                {
+                  "label": "Contract signing",
+                  "percentage": 70,
+                  "installments": 1,
+                  "remainder": false,
+                  "deliveryMilestone": false
+                },
+                {
+                  "label": "Handover settlement",
+                  "percentage": 30,
+                  "installments": 1,
+                  "remainder": false,
+                  "deliveryMilestone": true
+                }
+              ],
+              "garageInstallments": 1,
+              "validityStart": "2026-12-08",
+              "validityEnd": "2027-12-08"
+            },
+            "calculation": {
+              "planPrice": 218240,
+              "garagePrice": 18000,
+              "maintenanceAmount": 13300,
+              "installments": [
+                {
+                  "number": 1,
+                  "label": "Contract signing",
+                  "date": "2026-12-08",
+                  "percentage": 70,
+                  "amount": 152768,
+                  "garageAmount": 18000,
+                  "totalAmount": 170768,
+                  "deliveryMilestone": false
+                },
+                {
+                  "number": 2,
+                  "label": "Handover settlement",
+                  "date": "2027-01-08",
+                  "percentage": 30,
+                  "amount": 65472,
+                  "garageAmount": 0,
+                  "totalAmount": 65472,
+                  "deliveryMilestone": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "created_at": "2026-12-08T22:05:36.385Z"
+    }
+  ],
+  "auditLogs": [],
+  "settings": {
+    "companyName": "Unit Offer Studio",
+    "defaultOfferValidityDays": 14,
+    "theme": "light",
+    "aiModel": "openai/gpt-4o-mini",
+    "aiLanguage": "English"
+  }
+}
