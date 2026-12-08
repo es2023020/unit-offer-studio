@@ -433,6 +433,83 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     return jsonResponse({ companyId: caller.companyId, projects });
   }
 
+  // A company's settings: read by any member, written only by an administrator.
+  // The company is the caller's own, from their membership, never the request.
+  if (url.pathname === "/api/workspace/settings") {
+    const member = await identify(request, cfg);
+    if (member instanceof Response) return member;
+    if (request.method === "GET") {
+      const key = cfg.serviceKey || member.token;
+      let row: Response;
+      try {
+        row = await fetch(
+          `${cfg.url}/rest/v1/companies?id=eq.${encodeURIComponent(member.companyId)}&select=id,settings&limit=1`,
+          {
+            headers: { apikey: key, Authorization: `Bearer ${key}` },
+            signal: AbortSignal.timeout(8_000),
+          },
+        );
+      } catch {
+        return jsonResponse({ error: "read_failed", message: "Could not load the settings." }, 502);
+      }
+      if (!row.ok) {
+        return jsonResponse({ error: "read_failed", message: "Could not load the settings." }, 502);
+      }
+      const rows = (await row.json()) as Array<{ settings?: Record<string, unknown> | null }>;
+      return jsonResponse({
+        companyId: member.companyId,
+        settings: rows[0]?.settings ?? {},
+      });
+    }
+    if (request.method !== "PATCH" && request.method !== "POST") {
+      return jsonResponse(
+        { error: "bad_request", message: "Settings are read with a GET and written with a PATCH." },
+        405,
+      );
+    }
+    if (member.role !== "admin") {
+      return jsonResponse(
+        {
+          error: "not_allowed",
+          message: "Only an administrator can change the company's settings.",
+        },
+        403,
+      );
+    }
+    const body = (await request.json().catch(() => null)) as { settings?: unknown } | null;
+    const settings = body?.settings;
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+      return jsonResponse(
+        { error: "bad_request", message: "Settings have to be an object." },
+        400,
+      );
+    }
+    const writeKey = cfg.serviceKey || member.token;
+    let written: Response;
+    try {
+      written = await fetch(
+        `${cfg.url}/rest/v1/companies?id=eq.${encodeURIComponent(member.companyId)}`,
+        {
+          method: "PATCH",
+          headers: {
+            apikey: writeKey,
+            Authorization: `Bearer ${writeKey}`,
+            "content-type": "application/json",
+            prefer: "return=representation",
+          },
+          body: JSON.stringify({ settings }),
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+    } catch {
+      return jsonResponse({ error: "write_failed", message: "The settings were not saved." }, 502);
+    }
+    if (!written.ok) {
+      return jsonResponse({ error: "write_failed", message: "The settings were not saved." }, 502);
+    }
+    return jsonResponse({ companyId: member.companyId, settings });
+  }
+
   // The rest of the workspace, read the same way the projects are: the company
   // comes from the caller's membership, the read runs as the caller so row level
   // security decides which rows come back, and a project filter is the only thing

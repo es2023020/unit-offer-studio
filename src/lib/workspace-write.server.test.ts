@@ -553,3 +553,90 @@ describe("reading a workspace collection", () => {
     expect(response.status).toBe(502);
   });
 });
+
+/**
+ * The company's settings.
+ *
+ * They lived in the browser's copy, so two people in the same company could work
+ * from two different answers. They belong to the company now: read by any member,
+ * written only by an administrator, always the caller's own company.
+ */
+describe("company settings", () => {
+  function install(role: string, options: { stored?: Record<string, unknown> } = {}) {
+    const writes: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role }]);
+        if (url.includes("/rest/v1/companies") && method === "PATCH") {
+          writes.push({ url, body: JSON.parse(String(init?.body)) });
+          return json([{ id: COMPANY }]);
+        }
+        if (url.includes("/rest/v1/companies")) {
+          return json([{ id: COMPANY, settings: options.stored ?? {} }]);
+        }
+        return json([]);
+      }),
+    );
+    return writes;
+  }
+
+  const call = (method: string, body?: unknown, token: string | null = "token") =>
+    new Request("https://app.test/api/workspace/settings", {
+      method,
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        "content-type": "application/json",
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  it("reads the company's stored settings", async () => {
+    install("agent", { stored: { defaultOfferValidityDays: 21 } });
+    const response = await handleWorkspaceWrite(call("GET"));
+    const body = (await response.json()) as { settings: Record<string, unknown> };
+    expect(response.status).toBe(200);
+    expect(body.settings["defaultOfferValidityDays"]).toBe(21);
+  });
+
+  it("reads an empty object for a company that never saved any", async () => {
+    install("agent");
+    const body = (await (await handleWorkspaceWrite(call("GET"))).json()) as {
+      settings: Record<string, unknown>;
+    };
+    expect(body.settings).toEqual({});
+  });
+
+  it("lets an administrator write them, on the caller's own company", async () => {
+    const writes = install("admin");
+    const response = await handleWorkspaceWrite(
+      call("PATCH", { settings: { aiModel: "openai/gpt-4o" } }),
+    );
+    expect(response.status).toBe(200);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.url).toContain(`companies?id=eq.${COMPANY}`);
+    expect(writes[0]?.body).toMatchObject({ settings: { aiModel: "openai/gpt-4o" } });
+  });
+
+  it("refuses a sales agent, and writes nothing", async () => {
+    const writes = install("agent");
+    const response = await handleWorkspaceWrite(call("PATCH", { settings: { aiModel: "x" } }));
+    expect(response.status).toBe(403);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("refuses something that is not an object", async () => {
+    install("admin");
+    const response = await handleWorkspaceWrite(call("PATCH", { settings: ["nope"] }));
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses a caller with no session", async () => {
+    install("admin");
+    const response = await handleWorkspaceWrite(call("GET", undefined, null));
+    expect(response.status).toBe(401);
+  });
+});
