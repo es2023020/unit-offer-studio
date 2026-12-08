@@ -987,27 +987,32 @@ function OffersPage() {
             </div>
 
             {selectedUnit && project ? (
-              <div className="grid grid-cols-2 gap-4 rounded-xl border border-border/80 bg-muted/35 p-4 text-sm sm:grid-cols-4">
-                <UnitDatum
-                  label="List price"
-                  value={formatCurrency(selectedUnit.list_price, project.currency)}
-                />
-                <UnitDatum
-                  label="Garage"
-                  value={formatCurrency(selectedUnit.garage_price, project.currency)}
-                />
-                <UnitDatum
-                  label="Dimensions"
-                  value={`${selectedUnit.area} m² · ${selectedUnit.bedrooms} bd`}
-                />
-                <UnitDatum
-                  label="Price valid through"
-                  value={
-                    selectedUnit.price_valid_until
-                      ? formatDate(selectedUnit.price_valid_until)
-                      : "No expiry"
-                  }
-                />
+              // A container query, not a viewport one: the card sits beside the saved-offer
+              // list, so at 1280px wide the four columns were ~125px each and the price ran
+              // into the garage figure. Four across only when the card itself has the room.
+              <div className="@container rounded-xl border border-border/80 bg-muted/35 p-4">
+                <div className="grid grid-cols-2 gap-4 text-sm @[42rem]:grid-cols-4">
+                  <UnitDatum
+                    label="List price"
+                    value={formatCurrency(selectedUnit.list_price, project.currency)}
+                  />
+                  <UnitDatum
+                    label="Garage"
+                    value={formatCurrency(selectedUnit.garage_price, project.currency)}
+                  />
+                  <UnitDatum
+                    label="Dimensions"
+                    value={`${selectedUnit.area} m² · ${selectedUnit.bedrooms} bd`}
+                  />
+                  <UnitDatum
+                    label="Price valid through"
+                    value={
+                      selectedUnit.price_valid_until
+                        ? formatDate(selectedUnit.price_valid_until)
+                        : "No expiry"
+                    }
+                  />
+                </div>
               </div>
             ) : (
               <p className="rounded-lg border border-border/80 bg-muted/30 px-4 py-3.5 text-sm text-muted-foreground">
@@ -2548,7 +2553,7 @@ function Field({
 
 function UnitDatum({ label, value }: { label: string; value: string }) {
   return (
-    <div>
+    <div className="min-w-0">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 font-medium tabular-nums">{value}</p>
     </div>
