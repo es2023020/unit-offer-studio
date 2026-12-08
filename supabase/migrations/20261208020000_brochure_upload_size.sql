@@ -1,15 +1,14 @@
--- A brochure is a print-ready PDF and they run to tens of megabytes. The bucket
--- was created without a size limit, so it inherited the project default (50 MB
--- on the free plan), and a brochure larger than that was refused at the storage
--- layer with "The object exceeded the maximum allowed size" after the whole file
--- had been sent.
+-- The bucket was created without a size limit of its own, so it inherited the
+-- project default and the number lived nowhere in the repository. This writes
+-- the limit down where it can be read: 50 MB per object, which is the number he
+-- chose and the project's own limit.
 --
--- This raises the per-bucket limit. It cannot go above the project's global
--- limit, which is set in the dashboard (Storage > Settings > Upload file size
--- limit); a bucket limit above it is accepted here and still enforced by the
--- global one, so the global limit has to be raised to the same number.
+-- A brochure larger than 50 MB is never uploaded whole. It is parsed in the
+-- browser and only the page images, renders, master plan and floor plans are
+-- uploaded, each far below this ceiling. A file that already fits is stored as
+-- it is; one that does not is stored as a compressed copy, and the UI says so.
 update storage.buckets
-set file_size_limit = 209715200, -- 200 MB
+set file_size_limit = 52428800, -- 50 MB
     allowed_mime_types = array[
       'application/pdf',
       'image/png',
