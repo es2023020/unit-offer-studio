@@ -83,8 +83,10 @@ export async function saveUnitHold(
         reserved_by: hold.reservedBy,
       }
     : { reservation_note: null, reserved_until: null, reserved_by: null };
-  updateUnit(id, fields as never);
+  // The server decides first. A refused hold (an agent-role caller) must leave the
+  // screen exactly as it was, so the local row is only touched after the write.
   await patch("units", id, fields);
+  updateUnit(id, fields as never);
   await refreshWorkspace(0);
 }
 

@@ -12,6 +12,7 @@
  */
 import { recordAudit, withAudit, type AuditEntry } from "@/lib/audit.server";
 import { writeFailure } from "@/lib/write-failure";
+import { HOLD_COLUMNS, holdWriteRefusal } from "@/lib/unit-hold-guard";
 
 type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
 
@@ -356,6 +357,19 @@ function auditEntryFor(
           : `Updated a payment plan${name ? ` "${name}"` : ""}.`,
     };
   }
+  if (table === "units" && HOLD_COLUMNS.some((column) => column in first)) {
+    const note = typeof first["reservation_note"] === "string" ? first["reservation_note"] : "";
+    const until = typeof first["reserved_until"] === "string" ? first["reserved_until"] : "";
+    const cleared = first["reservation_note"] === null;
+    return {
+      action: cleared ? "unit.hold_cleared" : "unit.held",
+      entityType: "unit",
+      entityId,
+      summary: cleared
+        ? `Cleared the hold on a unit.`
+        : `Held a unit${note ? `: ${note}` : ""}${until ? ` until ${until}` : ""}.`,
+    };
+  }
   if (table === "project_documents") {
     return {
       action: "document.added",
@@ -426,6 +440,12 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
       : null;
     if (!rows?.length) {
       return jsonResponse({ error: "bad_request", message: "Nothing to save." }, 400);
+    }
+    for (const row of rows) {
+      const refusal = holdWriteRefusal(caller.role, row);
+      if (refusal) {
+        return jsonResponse({ error: refusal.error, message: refusal.message }, refusal.status);
+      }
     }
     // A replace is one request, not two. The browser used to delete the old set
     // and then insert the new one, and two uploads interleaving could land the
@@ -568,6 +588,12 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     const fields = (body?.["fields"] ?? null) as Record<string, unknown> | null;
     if (!id || !fields) {
       return jsonResponse({ error: "bad_request", message: "Nothing to update." }, 400);
+    }
+    // A hold is an administrator's decision. This refuses a caller who was never
+    // shown the control, so the rule holds for a direct request too.
+    const refusal = holdWriteRefusal(caller.role, fields);
+    if (refusal) {
+      return jsonResponse({ error: refusal.error, message: refusal.message }, refusal.status);
     }
     const response = await rest(
       cfg,
