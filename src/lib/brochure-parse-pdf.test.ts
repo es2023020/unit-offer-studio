@@ -64,10 +64,25 @@ describe("parsing a brochure with pdf.js", () => {
   });
 
   it("skips an object that exists but holds no pixels", async () => {
-    // pdf.js can hand back a placeholder for an image it has not decoded. It has
-    // no size and no data, so there is nothing to show or upload.
+    // pdf.js can hand back a placeholder for an image it has not decoded: the
+    // name resolves, but there is no size and no data behind it, so there is
+    // nothing to show or upload.
+    const placeholder = {
+      OPS,
+      getDocument: () => ({
+        promise: Promise.resolve({
+          numPages: 1,
+          getPage: async () => ({
+            getTextContent: async () => ({ items: [{ str: "page" }] }),
+            getOperatorList: async () => ({ fnArray: [85], argsArray: [["Im9"]] }),
+            objs: { get: () => ({ width: 0, height: 0 }) },
+          }),
+        }),
+      }),
+    } as unknown as PdfJsLike;
+
     const parse = await parseBrochurePdf(new ArrayBuffer(8), {
-      pdfjs: fakePdf([{ text: ["page"], images: {}, ops: [85] }]),
+      pdfjs: placeholder,
       encodeImage: encode,
     });
     expect(parse.images).toEqual([]);
