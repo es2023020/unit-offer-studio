@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brochureImportNotice } from "@/lib/brochure-import-notice";
+import { brochureImportNotice, brochurePagesClaim } from "@/lib/brochure-import-notice";
 
 describe("what the import tells him", () => {
   it("counts one page as one page", () => {
@@ -55,5 +55,42 @@ describe("what the import tells him", () => {
   it("does not mention a database when nothing was filled", () => {
     const notice = brochureImportNotice({ pageCount: 3, provenanceStored: false });
     expect(notice).not.toContain("database");
+  });
+  it("says the pages are browser-only when there was no session", () => {
+    const notice = brochureImportNotice({ pageCount: 31, browserOnly: true });
+    expect(notice).toContain("31 brochure pages are ready to tag.");
+    expect(notice).toContain("in this browser only, not in the database");
+  });
+
+  it("does not mention the database when the save reached it", () => {
+    expect(brochureImportNotice({ pageCount: 31 })).not.toContain("browser only");
+  });
+});
+
+describe("what the AI panel says about the pages it tried to add", () => {
+  it("claims the pages only when the upload saved them", () => {
+    expect(brochurePagesClaim({ added: true, failed: false })).toBe(
+      "Its brochure pages were added.",
+    );
+  });
+
+  it("never claims pages that were not written", () => {
+    // The defect: the panel announced the pages whenever it entered the upload
+    // branch, so a 400 on the write still produced a green "Its brochure pages
+    // were added" under the red banner that said the upload failed.
+    const claim = brochurePagesClaim({ added: false, failed: true });
+    expect(claim).not.toMatch(/pages were added/);
+    expect(claim).toContain("were not added");
+    expect(claim).toContain("no pages to print");
+  });
+
+  it("says the pages are browser-only when they did not reach the database", () => {
+    expect(brochurePagesClaim({ added: true, failed: false, browserOnly: true })).toContain(
+      "in this browser only",
+    );
+  });
+
+  it("says nothing when no pages were attempted", () => {
+    expect(brochurePagesClaim({ added: false, failed: false })).toBe("");
   });
 });

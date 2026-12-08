@@ -11,6 +11,7 @@
  * cannot be written through this route by accident.
  */
 import { recordAudit, withAudit, type AuditEntry } from "@/lib/audit.server";
+import { writeFailure } from "@/lib/write-failure";
 
 type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
 
@@ -163,6 +164,16 @@ function messageFrom(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/** The code and column fields of an error body we produced ourselves. */
+type FailureBody = { message?: string; code?: string; column?: string } | null;
+
+function failureFields(body: FailureBody): { code?: string; column?: string } {
+  return {
+    ...(body?.code ? { code: body.code } : {}),
+    ...(body?.column ? { column: body.column } : {}),
+  };
+}
+
 function cleanRow(row: Record<string, unknown>, forUpdate: boolean): Record<string, unknown> {
   const clean: Record<string, unknown> = { ...row };
   for (const column of SERVER_OWNED) delete clean[column];
@@ -224,8 +235,14 @@ async function rest(
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
+    const failure = writeFailure(payload);
     return jsonResponse(
-      { error: "write_failed", message: friendlyError(payload, "That change was not saved.") },
+      {
+        error: "write_failed",
+        code: failure.code,
+        ...(failure.column ? { column: failure.column } : {}),
+        message: friendlyError(payload, "That change was not saved."),
+      },
       res.status === 401 || res.status === 403 ? 403 : 400,
     );
   }
@@ -433,12 +450,11 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
         const failure = (await patched
           .clone()
           .json()
-          .catch(() => null)) as {
-          message?: string;
-        } | null;
+          .catch(() => null)) as FailureBody;
         return jsonResponse(
           {
             error: "write_failed",
+            ...failureFields(failure),
             message:
               failure?.message ??
               "The brochure file could not be recorded on the project, so the pages were not saved.",
@@ -458,12 +474,11 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
         const failure = (await cleared
           .clone()
           .json()
-          .catch(() => null)) as {
-          message?: string;
-        } | null;
+          .catch(() => null)) as FailureBody;
         return jsonResponse(
           {
             error: "write_failed",
+            ...failureFields(failure),
             message:
               failure?.message ?? "The old rows could not be cleared, so nothing was replaced.",
           },

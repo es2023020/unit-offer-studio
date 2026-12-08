@@ -41,10 +41,24 @@ export class SessionExpiredError extends Error {
 
 export class ServerWriteError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  /**
+   * The server's stable reason for the failure, such as "unknown_column".
+   * Never shown to anyone: it exists so a caller can decide what to do when the
+   * sentence it *can* show has been sanitised into something unreadable.
+   */
+  readonly code: string | undefined;
+  /** The column a schema failure named, when the server knew it. */
+  readonly column: string | undefined;
+  constructor(
+    message: string,
+    status: number,
+    failure?: { code?: string | undefined; column?: string | undefined },
+  ) {
     super(message);
     this.name = "ServerWriteError";
     this.status = status;
+    this.code = failure?.code;
+    this.column = failure?.column;
   }
 }
 
@@ -98,7 +112,7 @@ async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELE
   }
 
   const payload = (await response.json().catch(() => null)) as
-    | { ok?: boolean; rows?: unknown; error?: string; message?: string }
+    | { ok?: boolean; rows?: unknown; error?: string; message?: string; code?: string; column?: string }
     | null;
 
   endWrite();
@@ -106,7 +120,10 @@ async function request<T>(path: string, method: "GET" | "POST" | "PATCH" | "DELE
     if (response.status === 401 || payload?.error === "session_expired") {
       throw new SessionExpiredError(payload?.message ?? undefined);
     }
-    throw new ServerWriteError(payload?.message ?? "That change was not saved.", response.status);
+    throw new ServerWriteError(payload?.message ?? "That change was not saved.", response.status, {
+      code: payload?.code,
+      column: payload?.column,
+    });
   }
   // A write the server could not confirm is not a save, even when it answers 2xx:
   // the rows may be in the database and the screen still must not claim they are.

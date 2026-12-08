@@ -2,13 +2,36 @@
  * Whether a brochure save that failed should be retried without the provenance.
  *
  * The page each value came from lives in a column that arrives with a migration.
- * If that migration has not been applied yet, the whole save used to fail with the
- * database's column error, which would have broken the import for a project he is
- * using right now. The pages and the copy must land either way; only the page
- * numbers wait for the database. So: retry exactly once, and only when the
- * failure names that column and there is provenance to drop.
+ * If that migration has not been applied, the whole save fails on that column and
+ * the pages and the copy would be lost for a project he is using right now. The
+ * pages and the copy must land either way; only the page numbers wait for the
+ * database. So: retry exactly once, and only when the failure is that column and
+ * there is provenance to drop.
+ *
+ * This used to read the failure's sentence and look for the column name in it.
+ * That could never work: the server sanitises database messages before they leave
+ * it, so the column name was replaced with "That change was not saved." and the
+ * retry never fired. The decision now comes from the code the server sends beside
+ * the sentence, which sanitising does not touch.
  */
-export function shouldRetryWithoutProvenance(message: string, hasProvenance: boolean): boolean {
+export const PROVENANCE_COLUMN = "field_sources";
+
+export type WriteFailureShape = { code?: string | undefined; column?: string | undefined };
+
+/** The machine-readable part of a failed write, whatever threw it. */
+export function writeFailureOf(cause: unknown): WriteFailureShape {
+  if (!cause || typeof cause !== "object") return {};
+  const record = cause as { code?: unknown; column?: unknown };
+  return {
+    code: typeof record.code === "string" ? record.code : undefined,
+    column: typeof record.column === "string" ? record.column : undefined,
+  };
+}
+
+export function shouldRetryWithoutProvenance(
+  failure: WriteFailureShape,
+  hasProvenance: boolean,
+): boolean {
   if (!hasProvenance) return false;
-  return /field_sources/i.test(message);
+  return failure.code === "unknown_column" && failure.column === PROVENANCE_COLUMN;
 }

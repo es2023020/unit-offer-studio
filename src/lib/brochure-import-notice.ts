@@ -15,6 +15,8 @@ export type ImportNoticeInput = {
   lifted?: NoticeItem[];
   /** False when the provenance column was missing, so pages could not be recorded. */
   provenanceStored?: boolean;
+  /** True when there was no session, so the pages are in this browser only. */
+  browserOnly?: boolean;
   /** True when no page of the file carried any text, which is a scanned brochure. */
   noTextLayer?: boolean;
 };
@@ -30,6 +32,11 @@ export function brochureImportNotice(input: ImportNoticeInput): string {
       : `${input.pageCount} brochure pages are ready to tag.`;
   const parts = [pages];
   if (input.compressedNote) parts.push(input.compressedNote);
+  if (input.browserOnly) {
+    // Nothing was written to the database: the pages exist in this browser only.
+    // Saying "ready to tag" without this reads as a save that will survive.
+    parts.push("They are in this browser only, not in the database.");
+  }
   const filled = input.filled ?? [];
   const lifted = input.lifted ?? [];
   if (filled.length) parts.push(`Filled from the brochure: ${list(filled)}.`);
@@ -46,4 +53,31 @@ export function brochureImportNotice(input: ImportNoticeInput): string {
     parts.push("The page for each value could not be recorded until the database is updated.");
   }
   return parts.join(" ");
+}
+
+/**
+ * What the AI panel says about the brochure pages it tried to add.
+ *
+ * The panel used to announce that the pages were added whenever it entered the
+ * upload branch, so a failed write still produced "Its brochure pages were added"
+ * under the red banner that said the upload failed. This takes what the upload
+ * actually reported and can only ever say that.
+ */
+export type BrochurePagesClaim = {
+  added: boolean;
+  failed: boolean;
+  /** True when the pages were saved in the browser only, with no session. */
+  browserOnly?: boolean;
+};
+
+export function brochurePagesClaim(outcome: BrochurePagesClaim): string {
+  if (outcome.added) {
+    return outcome.browserOnly
+      ? "Its brochure pages were added in this browser only, not in the database."
+      : "Its brochure pages were added.";
+  }
+  if (outcome.failed) {
+    return "Its brochure pages were not added, so this development still has no pages to print.";
+  }
+  return "";
 }

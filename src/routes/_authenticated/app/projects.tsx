@@ -35,6 +35,7 @@ import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
 import { brochurePagesToSign, stillExists } from "@/lib/project-presence";
 import { projectSetupChanges } from "@/lib/project-setup-diff";
 import { saveBrochurePages } from "@/lib/brochure-save";
+import { brochurePagesClaim } from "@/lib/brochure-import-notice";
 import {
   deleteWhere,
   persistIfSignedIn,
@@ -684,29 +685,49 @@ function ProjectsPage() {
     projectId: string,
     rows: BrochurePage[],
     projectFields?: Record<string, unknown>,
-  ) {
+  ): Promise<boolean> {
     // The pages are passed in, captured before any await: reading them from the
     // store here let a refresh empty the list mid-upload. One request clears the
     // old set, records the project fields and writes the new pages, and the count
     // comes back from the database.
-    await saveBrochurePages(
+    const saved = await saveBrochurePages(
       projectId,
       rows as unknown as Array<Record<string, unknown>>,
       undefined,
       projectFields,
     );
+    // Zero means there was no session: the pages are in this browser only, which
+    // the caller has to say out loud instead of calling it a save.
+    return saved.saved > 0;
   }
 
+  /**
+   * Import a brochure and report what actually happened.
+   *
+   * The failures below are shown as a banner and do not throw, so a caller that
+   * announces pages has to read the result: taking "it returned" as "it saved"
+   * is how the AI panel came to say the pages were added while the red banner
+   * said the upload failed.
+   */
   async function uploadBrochure(
     fileList: FileList | File[] | null,
     mode: "replace" | "append" = "replace",
-  ) {
+  ): Promise<{ saved: boolean; pageCount: number; persisted: boolean; reason?: string }> {
     // Three inputs feed this and `busy` only updates on the next render, so two
     // selections a moment apart both started: two uploads, two storage objects,
     // and two replaces racing each other. The ref is set synchronously.
     const projectId = activeProject?.id ?? "";
-    if (!projectId || !fileList?.length) return;
-    if (!uploadGate.current.enter()) return;
+    if (!projectId || !fileList?.length) {
+      return { saved: false, pageCount: 0, persisted: false, reason: "No brochure was chosen." };
+    }
+    if (!uploadGate.current.enter()) {
+      return {
+        saved: false,
+        pageCount: 0,
+        persisted: false,
+        reason: "Another brochure upload is already running.",
+      };
+    }
     const files = Array.from(fileList);
     const firstFile = files[0]!;
     const isPdf =
@@ -715,18 +736,30 @@ function ProjectsPage() {
 
     if (!isPdf && !allImages) {
       setError("Choose a PDF brochure or one or more image files.");
-      return;
+      return {
+        saved: false,
+        pageCount: 0,
+        persisted: false,
+        reason: "Choose a PDF brochure or one or more image files.",
+      };
     }
     // A PDF is never refused for its size: it is rendered here and only the
     // pieces are uploaded. Images are uploaded as they are, so they do have to
     // fit under the ceiling.
     if (allImages && tooLarge(files)) {
       setError(`Each image must be ${MAX_UPLOAD_LABEL} or smaller.`);
-      return;
+      return {
+        saved: false,
+        pageCount: 0,
+        persisted: false,
+        reason: `Each image must be ${MAX_UPLOAD_LABEL} or smaller.`,
+      };
     }
     setBusy(true);
     setError("");
     setNotice("Preparing brochure pages…");
+    // False when there was no session, so the pages are only in this browser.
+    let persisted = true;
     try {
       if (allImages) {
         if (mode === "replace") {
@@ -752,7 +785,7 @@ function ProjectsPage() {
           // out of the store: a refresh landing between the upload and the save
           // used to empty that read and the save wrote nothing.
           const written = replaceBrochurePages(projectId, rows);
-          await persistBrochurePages(projectId, written);
+          persisted = await persistBrochurePages(projectId, written);
         } else {
           const paths: string[] = [];
           for (const imageFile of files) {
@@ -762,13 +795,15 @@ function ProjectsPage() {
             projectId,
             paths.map((image_path) => ({ image_path })),
           );
-          await persistBrochurePages(projectId, written);
+          persisted = await persistBrochurePages(projectId, written);
         }
         setNotice(
-          files.length === 1 ? "Brochure page added." : `${files.length} brochure pages ready.`,
+          `${
+            files.length === 1 ? "Brochure page added." : `${files.length} brochure pages ready.`
+          }${persisted ? "" : " They are in this browser only, not in the database."}`,
         );
         await router.invalidate();
-        return;
+        return { saved: true, pageCount: files.length, persisted };
       }
 
       const { renderPdfPages, extractPdfPageTexts } = await import("@/lib/pdf-pages");
@@ -828,7 +863,7 @@ function ProjectsPage() {
       const [
         { extractProjectFields },
         { planProjectFill },
-        { shouldRetryWithoutProvenance },
+        { shouldRetryWithoutProvenance, writeFailureOf },
         { brochureImportNotice },
       ] = await Promise.all([
         import("@/lib/brochure-fields"),
@@ -938,19 +973,25 @@ function ProjectsPage() {
         ...fillPatch,
       };
       // field_sources arrives with a migration. Until it is applied the pages and
-      // the copy still have to save, so a refusal that names that column is retried
-      // without the provenance and the notice says the page could not be recorded.
+      // the copy still have to save, so a refusal that says the column is missing
+      // is retried without the provenance and the notice says the page could not
+      // be recorded. The decision reads the server's error code, not its sentence:
+      // the sentence is sanitised, so the column name is not in it.
       let provenanceStored = Boolean(fillPatch["field_sources"]);
       try {
-        await persistBrochurePages(projectId, written, projectFields);
+        persisted = await persistBrochurePages(projectId, written, projectFields);
       } catch (cause) {
-        const message = cause instanceof Error ? cause.message : "";
-        if (!shouldRetryWithoutProvenance(message, Boolean(fillPatch["field_sources"]))) {
+        if (
+          !shouldRetryWithoutProvenance(
+            writeFailureOf(cause),
+            Boolean(fillPatch["field_sources"]),
+          )
+        ) {
           throw cause;
         }
         const { field_sources: _dropped, ...withoutSources } = projectFields;
         projectFields = withoutSources;
-        await persistBrochurePages(projectId, written, projectFields);
+        persisted = await persistBrochurePages(projectId, written, projectFields);
         provenanceStored = false;
       }
       updateProject(projectId, projectFields as never);
@@ -961,13 +1002,17 @@ function ProjectsPage() {
           filled,
           lifted,
           provenanceStored,
+          browserOnly: !persisted,
           noTextLayer: pageTexts.every((text) => !text.trim()),
         }),
       );
       await router.invalidate();
+      return { saved: true, pageCount: rows.length, persisted };
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The brochure could not be prepared.");
+      const reason = cause instanceof Error ? cause.message : "The brochure could not be prepared.";
+      setError(reason);
       setNotice("");
+      return { saved: false, pageCount: 0, persisted: false, reason };
     } finally {
       uploadGate.current.leave();
       setBusy(false);
@@ -1136,14 +1181,22 @@ function ProjectsPage() {
       // project would end up with a name and nothing to print, which is what
       // "the import just renames the project" looked like. The same PDF becomes
       // the brochure's pages when the project has none yet.
-      let importedPages = false;
+      //
+      // The upload reports what it did. Announcing the pages off the back of
+      // "the upload function returned" is how this panel came to say they were
+      // added while the red banner beside it said the upload had failed.
+      let pageClaim = "";
       if (options.file && projectPages.length === 0) {
         const isPdfFile =
           options.file.type === "application/pdf" ||
           options.file.name.toLowerCase().endsWith(".pdf");
         if (isPdfFile) {
-          await uploadBrochure([options.file], "append");
-          importedPages = true;
+          const outcome = await uploadBrochure([options.file], "append");
+          pageClaim = brochurePagesClaim({
+            added: outcome.saved,
+            failed: !outcome.saved,
+            browserOnly: outcome.saved && !outcome.persisted,
+          });
         }
       }
       const skipped =
@@ -1151,7 +1204,7 @@ function ProjectsPage() {
           ? ` Read ${pagesRead} of ${pageCount} pages; the rest was skipped to stay inside the model's limits.`
           : "";
       setNotice(
-        `AI extracted project setup. Review and click Apply to update this development.${importedPages ? " Its brochure pages were added." : ""}${skipped}`,
+        `AI extracted project setup.${pageClaim ? ` ${pageClaim}` : ""} Review and click Apply to update this development.${skipped}`,
       );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "AI extraction failed.";
