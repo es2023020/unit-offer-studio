@@ -139,3 +139,69 @@ export function matchedClientChoice(
       record.phone.trim() === phone,
   );
 }
+
+
+export type ProjectWithClients = { id?: string; proposal_dossier?: unknown };
+
+type OfferWithProject = ClientSource & { project_id?: string };
+
+function normalisedName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Every client the workspace knows, across projects, once each.
+ *
+ * The records are kept per project, so a buyer introduced in one project was
+ * invisible in the next and had to be typed again. This reads them all: the saved
+ * records of every project first, then the people every project's offers name. A
+ * person typed twice in two projects comes back once - matched by email, by phone,
+ * or by name when the other record does not contradict it, and the blanks filled in
+ * from whichever copy knows them.
+ */
+export function clientChoicesAcrossProjects(
+  projects: ProjectWithClients[],
+  offers: OfferWithProject[],
+): ClientRecord[] {
+  const candidates: ClientRecord[] = [];
+  for (const project of projects) candidates.push(...normaliseClientRecords(project?.proposal_dossier));
+  for (const offer of offers) candidates.push(...clientsFromOffers([offer]));
+
+  const byId = new Map<string, ClientRecord>();
+  for (const record of candidates) {
+    const existing = byId.get(record.id);
+    if (!existing) {
+      byId.set(record.id, { ...record });
+      continue;
+    }
+    byId.set(record.id, {
+      ...existing,
+      name: existing.name || record.name,
+      email: existing.email || record.email,
+      phone: existing.phone || record.phone,
+      notes: existing.notes || record.notes,
+    });
+  }
+
+  const merged: ClientRecord[] = [];
+  for (const record of byId.values()) {
+    const name = normalisedName(record.name);
+    const twin = name
+      ? merged.find(
+          (item) =>
+            normalisedName(item.name) === name &&
+            (!item.email || !record.email || item.email.toLowerCase() === record.email.toLowerCase()) &&
+            (!item.phone || !record.phone || item.phone.replace(/\D/g, "") === record.phone.replace(/\D/g, "")),
+        )
+      : undefined;
+    if (!twin) {
+      merged.push({ ...record });
+      continue;
+    }
+    twin.email = twin.email || record.email;
+    twin.phone = twin.phone || record.phone;
+    twin.notes = twin.notes || record.notes;
+  }
+
+  return merged.sort((a, b) => a.name.localeCompare(b.name));
+}

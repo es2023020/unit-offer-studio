@@ -42,7 +42,11 @@ import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
 import { planAvailability } from "@/lib/plan-availability";
-import { clientChoices, matchedClientChoice, withClientRecord } from "@/lib/client-records";
+import {
+  clientChoicesAcrossProjects,
+  matchedClientChoice,
+  withClientRecord,
+} from "@/lib/client-records";
 import { saveProjectPatch } from "@/lib/workspace-actions";
 import { offerValidUntilDefault, offerValidityHint } from "@/lib/offer-validity";
 import { reviseSeed } from "@/lib/offer-revise";
@@ -1103,11 +1107,10 @@ function OffersPage() {
     setExtraCosts(projectStandardCosts);
   }, [project?.id, projectStandardCostsKey, editingId]);
 
-  // The people this project's offers were made for, plus any saved client record.
-  const savedClients = clientChoices(
-    project?.proposal_dossier,
-    offers.filter((offer) => offer.project_id === project?.id),
-  );
+  // Every client the workspace knows, not only this project's: a buyer introduced in
+  // one project is the same person in the next, and appears once. Saving still writes
+  // the record to the project this offer is being made in.
+  const savedClients = clientChoicesAcrossProjects(listProjects(), offers);
   // The picker's control reads the client it filled in, and falls back to its
   // placeholder as soon as the fields below stop being that person.
   const pickedClient = matchedClientChoice(savedClients, {

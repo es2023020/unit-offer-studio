@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { clientChoices, clientsFromOffers, withClientRecord, matchedClientChoice, type ClientRecord } from "@/lib/client-records";
+import {
+  clientChoices,
+  clientChoicesAcrossProjects,
+  clientsFromOffers,
+  matchedClientChoice,
+  withClientRecord,
+  type ClientRecord,
+} from "@/lib/client-records";
 
 // The shape the app stores: a project's proposal_dossier is jsonb, and an offer row
 // keeps the client's name, email and phone as columns.
@@ -82,7 +89,7 @@ describe("client records for a project", () => {
       path.join(process.cwd(), "src/routes/_authenticated/app/offers.tsx"),
       "utf8",
     );
-    expect(source).toContain("const savedClients = clientChoices(");
+    expect(source).toContain("const savedClients = clientChoicesAcrossProjects(");
     expect(source).toContain('aria-label="Saved client"');
     expect(source).toContain("withClientRecord(project.proposal_dossier");
     expect(source).toContain("saveProjectPatch(project.id");
@@ -109,5 +116,57 @@ describe("the picker's own label", () => {
   it("goes back to the placeholder when the fields are cleared", () => {
     expect(matchedClientChoice(choices, { name: "", email: "", phone: "" })).toBeUndefined();
     expect(matchedClientChoice([], { name: "Ahmed Samy", email: "a@x.com", phone: "01000000001" })).toBeUndefined();
+  });
+});
+
+describe("the picker reads every project, once per person", () => {
+  const projects = [
+    {
+      id: "p1",
+      proposal_dossier: {
+        client_records: [
+          { id: "email:a@x.com", name: "Ahmed Samy", email: "a@x.com", phone: "01000000001", notes: "" },
+        ],
+      },
+    },
+    {
+      id: "p2",
+      proposal_dossier: {
+        client_records: [
+          { id: "email:a@x.com", name: "Ahmed Samy", email: "a@x.com", phone: "", notes: "Wants a corner unit" },
+        ],
+      },
+    },
+  ];
+
+  it("lists one entry for a buyer known to two projects, with the blanks filled in", () => {
+    const choices = clientChoicesAcrossProjects(projects, []);
+    const ahmed = choices.filter((record) => record.name === "Ahmed Samy");
+    expect(ahmed).toHaveLength(1);
+    expect(ahmed[0]!.phone).toBe("01000000001");
+    expect(ahmed[0]!.notes).toBe("Wants a corner unit");
+  });
+
+  it("merges the same person typed separately in two projects", () => {
+    const choices = clientChoicesAcrossProjects(
+      [
+        { id: "p1", proposal_dossier: {} },
+        { id: "p2", proposal_dossier: {} },
+      ],
+      [
+        { project_id: "p1", client_name: "Nour Hassan", client_email: "", client_phone: "" },
+        { project_id: "p2", client_name: " nour  hassan ", client_email: "nour@example.com", client_phone: "" },
+      ],
+    );
+    const nour = choices.filter((record) => record.name.trim().toLowerCase().startsWith("nour"));
+    expect(nour).toHaveLength(1);
+    expect(nour[0]!.email).toBe("nour@example.com");
+  });
+
+  it("keeps two different people apart, sorted by name", () => {
+    const choices = clientChoicesAcrossProjects(projects, [
+      { project_id: "p1", client_name: "Zeinab Adel", client_email: "z@example.com", client_phone: "" },
+    ]);
+    expect(choices.map((record) => record.name)).toEqual(["Ahmed Samy", "Zeinab Adel"]);
   });
 });
