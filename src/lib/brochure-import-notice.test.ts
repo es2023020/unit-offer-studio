@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { brochureImportNotice, brochurePagesClaim } from "@/lib/brochure-import-notice";
+import {
+  brochureImportNotice,
+  brochurePagesClaim,
+  brochureProgressNotice,
+} from "@/lib/brochure-import-notice";
 
 describe("what the import tells him", () => {
   it("counts one page as one page", () => {
@@ -92,5 +96,28 @@ describe("what the AI panel says about the pages it tried to add", () => {
 
   it("says nothing when no pages were attempted", () => {
     expect(brochurePagesClaim({ added: false, failed: false })).toBe("");
+  });
+});
+
+describe("what the import says while it works", () => {
+  it("says nothing about a count before the first page is done", () => {
+    expect(brochureProgressNotice(0, 0)).toBe("Preparing brochure pages…");
+  });
+
+  it("counts the pages it has prepared out of the pages it has", () => {
+    expect(brochureProgressNotice(3, 14)).toBe("Preparing brochure pages… 3 of 14");
+  });
+
+  it("counts the uploads with their own verb", () => {
+    expect(brochureProgressNotice(7, 14, "save")).toBe("Saving brochure pages… 7 of 14");
+  });
+
+  it("never claims more pages than the file has", () => {
+    expect(brochureProgressNotice(20, 14)).toBe("Preparing brochure pages… 14 of 14");
+    expect(brochureProgressNotice(-1, 14)).toBe("Preparing brochure pages… 0 of 14");
+  });
+
+  it("falls back to the plain line when the total is not a number", () => {
+    expect(brochureProgressNotice(2, Number.NaN)).toBe("Preparing brochure pages…");
   });
 });

@@ -81,3 +81,22 @@ export function brochurePagesClaim(outcome: BrochurePagesClaim): string {
   }
   return "";
 }
+
+/**
+ * What the screen says while a brochure is being prepared.
+ *
+ * Rendering a 14-page PDF takes tens of seconds, and the line used to sit on
+ * "Preparing brochure pages…" the whole time, so a long file looked like a no-op
+ * until it finished. The count comes from the page loop itself, never from a
+ * timer or an estimate.
+ */
+export function brochureProgressNotice(
+  done: number,
+  total: number,
+  stage: "prepare" | "save" = "prepare",
+): string {
+  const verb = stage === "save" ? "Saving" : "Preparing";
+  if (!Number.isFinite(total) || total <= 0) return `${verb} brochure pages…`;
+  const reached = Math.max(0, Math.min(Math.round(done), total));
+  return `${verb} brochure pages… ${reached} of ${total}`;
+}

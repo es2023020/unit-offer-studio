@@ -9,7 +9,7 @@ import {
   createOfferOnServer,
   updateOfferOnServer,
 } from "@/lib/offers-write";
-import { hasServerSession } from "@/lib/workspace-write";
+import { hasServerSession, ServerWriteError } from "@/lib/workspace-write";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -642,15 +642,31 @@ function OffersPage() {
 
   async function handleDeleteOffer(offerId: string) {
     setError("");
+    setNotice("");
     setConfirmDeleteId(null);
     try {
       // The store sends the delete to the database before it drops the local copy,
       // so a refusal leaves the offer where it was instead of hiding it until reload.
       await deleteOffer(offerId);
       if (preview?.id === offerId) setPreview(null);
+      // The list is drawn from the database's rows, so a local delete is not what
+      // the screen shows: without this read the row stayed put until a reload, and
+      // the button looked like it had done nothing.
+      await refreshWorkspace(0);
+      setNotice("Offer deleted.");
       await router.invalidate();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The offer could not be deleted.");
+      // A delete that removed nothing now answers 404. In a salesperson's words
+      // that means the offer is already gone, not that something went wrong.
+      const alreadyGone = cause instanceof ServerWriteError && cause.status === 404;
+      setError(
+        alreadyGone
+          ? "That offer was already deleted. The list is refreshing."
+          : cause instanceof Error
+            ? cause.message
+            : "The offer could not be deleted.",
+      );
+      await refreshWorkspace(0).catch(() => undefined);
       await router.invalidate();
     }
   }

@@ -1,4 +1,9 @@
-import { MAX_UPLOAD_LABEL, tooLarge } from "@/lib/upload-limits";
+import {
+  MAX_UPLOAD_LABEL,
+  refusedByVaultType,
+  tooLarge,
+  VAULT_TYPE_HINT,
+} from "@/lib/upload-limits";
 import * as React from "react";
 import {
   useEffect,
@@ -35,7 +40,7 @@ import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
 import { brochurePagesToSign, stillExists } from "@/lib/project-presence";
 import { projectSetupChanges } from "@/lib/project-setup-diff";
 import { saveBrochurePages } from "@/lib/brochure-save";
-import { brochurePagesClaim } from "@/lib/brochure-import-notice";
+import { brochurePagesClaim, brochureProgressNotice } from "@/lib/brochure-import-notice";
 import {
   persistIfSignedIn,
   persistRows,
@@ -44,9 +49,11 @@ import {
 import {
   saveBrochurePageDelete,
   saveBuildingDelete,
+  saveBuildingTypeDelete,
   saveBuildingTypePatch,
   saveNewBuilding,
   saveNewBuildingType,
+  saveNewProjectDocument,
   saveProjectDelete,
   saveProjectDocumentDelete,
   saveProjectPatch,
@@ -104,9 +111,7 @@ import {
   createBuildingType,
   createDefaultProposalDossier,
   createProject,
-  createProjectDocument,
   deleteBuilding,
-  deleteBuildingType,
   deleteProject,
   getWorkspaceSettings,
   listBrochurePages,
@@ -679,6 +684,10 @@ function ProjectsPage() {
    * a failure is shown instead of being reported as saved.
    */
   const uploadGate = useRef(createUploadGate());
+  // One drop produced two storage objects with two keys: the second upload
+  // started before the first finished. The gate is set synchronously, so an
+  // overlapping call is refused rather than doubled.
+  const documentGate = useRef(createUploadGate());
 
   async function persistBrochurePages(
     projectId: string,
@@ -756,7 +765,7 @@ function ProjectsPage() {
     }
     setBusy(true);
     setError("");
-    setNotice("Preparing brochure pages…");
+    setNotice(brochureProgressNotice(0, 0));
     // False when there was no session, so the pages are only in this browser.
     let persisted = true;
     try {
@@ -772,6 +781,7 @@ function ProjectsPage() {
           const slotKeys = assignBrochureSlots(files.map(() => ""));
           for (let idx = 0; idx < files.length; idx += 1) {
             const path = await uploadProjectAsset(projectId, "brochure-pages", files[idx]!);
+            setNotice(brochureProgressNotice(idx + 1, files.length, "save"));
             rows.push({
               page_number: idx + 1,
               image_path: path,
@@ -787,8 +797,9 @@ function ProjectsPage() {
           persisted = await persistBrochurePages(projectId, written);
         } else {
           const paths: string[] = [];
-          for (const imageFile of files) {
-            paths.push(await uploadProjectAsset(projectId, "brochure-pages", imageFile));
+          for (let idx = 0; idx < files.length; idx += 1) {
+            paths.push(await uploadProjectAsset(projectId, "brochure-pages", files[idx]!));
+            setNotice(brochureProgressNotice(idx + 1, files.length, "save"));
           }
           const written = appendBrochurePages(
             projectId,
@@ -807,7 +818,10 @@ function ProjectsPage() {
 
       const { renderPdfPages, extractPdfPageTexts } = await import("@/lib/pdf-pages");
       const [images, pageTexts] = await Promise.all([
-        renderPdfPages(firstFile, { scale: 1.4 }),
+        renderPdfPages(firstFile, {
+          scale: 1.4,
+          onPage: (rendered, total) => setNotice(brochureProgressNotice(rendered, total)),
+        }),
         extractPdfPageTexts(firstFile),
       ]);
       // Auto-map each imported page onto its slot in the 23-page proposal
@@ -836,6 +850,7 @@ function ProjectsPage() {
           include_in_offer: slot != null,
           use_studio_layout: slot === "branded_apartments",
         });
+        setNotice(brochureProgressNotice(number, images.length, "save"));
       }
       // The archive is decided after the pages exist: the file itself when it
       // fits, a compressed copy built from these pages when it does not. Uploading
@@ -1288,12 +1303,30 @@ function ProjectsPage() {
       setError(`Each uploaded document must be ${MAX_UPLOAD_LABEL} or smaller.`);
       return;
     }
+    // The bucket keeps PDFs and images and refuses everything else with a 415.
+    // Saying it here is the difference between a sentence he can act on and a
+    // storage error he cannot.
+    const refused = refusedByVaultType(files);
+    if (refused.length) {
+      setError(
+        refused.length === 1
+          ? `The vault keeps PDFs and images. Save “${refused[0]}” as a PDF first.`
+          : `${refused.length} files were not stored: the vault keeps PDFs and images. Save them as PDFs first.`,
+      );
+      return;
+    }
+    if (!documentGate.current.enter()) {
+      setError("Another document upload is already running.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       for (const file of files) {
         const path = await uploadProjectAsset(projectId, `vault-${docCategory}`, file);
-        createProjectDocument({
+        // The row is what makes the document a document: the upload alone left
+        // the file in the bucket and the card empty after a reload.
+        await saveNewProjectDocument({
           project_id: projectId,
           name: file.name,
           category: docCategory,
@@ -1311,6 +1344,7 @@ function ProjectsPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload document.");
     } finally {
+      documentGate.current.leave();
       setBusy(false);
     }
   }
@@ -1354,6 +1388,19 @@ function ProjectsPage() {
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not remove building.");
+    }
+  }
+
+  // A floor-plan type is a row like any other: removing it has to reach the
+  // database, or the next read puts it back.
+  async function handleDeleteBuildingType(typeId: string, typeName: string) {
+    setError("");
+    try {
+      await saveBuildingTypeDelete(typeId);
+      setNotice(`Removed the ${typeName} floor plan.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not remove that floor plan.");
     }
   }
 
@@ -2354,10 +2401,7 @@ function ProjectsPage() {
                             <Button
                               aria-label={`Delete ${type.name}`}
                               className="size-8 text-muted-foreground hover:text-destructive"
-                              onClick={() => {
-                                deleteBuildingType(type.id);
-                                void router.invalidate();
-                              }}
+                              onClick={() => void handleDeleteBuildingType(type.id, type.name)}
                               size="icon"
                               type="button"
                               variant="ghost"
@@ -2970,7 +3014,7 @@ function ProjectsPage() {
                 accept="*/*"
                 className="mb-4"
                 disabled={busy}
-                hint="Any file format accepted (PDF, Excel, Word, CAD/DWG, PNG, TXT, ZIP up to 50 MB)"
+                hint={VAULT_TYPE_HINT}
                 multiple
                 onFiles={(files) => void uploadProjectDocuments(files)}
                 title="Drop any project file to store in vault"

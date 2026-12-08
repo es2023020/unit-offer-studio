@@ -2,7 +2,12 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 export async function renderPdfPages(
   file: File,
-  options: { maxPages?: number; scale?: number } = {},
+  options: {
+    maxPages?: number;
+    scale?: number;
+    /** Called after each page is rendered, so the screen can count them. */
+    onPage?: (rendered: number, total: number) => void;
+  } = {},
 ): Promise<Blob[]> {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -31,6 +36,7 @@ export async function renderPdfPages(
       images.push(image);
       canvas.width = 0;
       canvas.height = 0;
+      options.onPage?.(pageNumber, totalToRender);
     }
   } finally {
     await pdf.cleanup?.();

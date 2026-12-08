@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = { session: true };
 const deleteRow = vi.fn(async (_table: string, _id: string) => {});
+const persistRows = vi.fn(async (_table: string, _rows: Array<Record<string, unknown>>) => {});
 const replaceRowsForProject = vi.fn(
   async (_table: string, _projectId: string, _rows: Array<Record<string, unknown>>) => ({
     rows: [],
@@ -21,7 +22,7 @@ vi.mock("@/lib/workspace-write", () => ({
   deleteProjectCascade: vi.fn(),
   deleteRow: (table: string, id: string) => deleteRow(table, id),
   hasServerSession: async () => state.session,
-  persistRows: vi.fn(),
+  persistRows: (table: string, rows: Array<Record<string, unknown>>) => persistRows(table, rows),
   replaceRowsForProject: (table: string, projectId: string, rows: Array<Record<string, unknown>>) =>
     replaceRowsForProject(table, projectId, rows),
   updateRow: vi.fn(),
@@ -29,13 +30,19 @@ vi.mock("@/lib/workspace-write", () => ({
 }));
 
 import { addBrochurePage, createProjectDocument, listBrochurePages } from "@/lib/workspace-store";
-import { saveBrochurePageDelete, saveProjectDocumentDelete } from "@/lib/workspace-actions";
+import {
+  saveBrochurePageDelete,
+  saveNewProjectDocument,
+  saveProjectDocumentDelete,
+} from "@/lib/workspace-actions";
+import { setServerWorkspacePayload } from "@/lib/workspace-source";
 
 const PROJECT = "project-delete-pages";
 
 beforeEach(() => {
   state.session = true;
   deleteRow.mockClear();
+  persistRows.mockClear();
   replaceRowsForProject.mockClear();
 });
 
@@ -93,5 +100,73 @@ describe("deleting a project document", () => {
     await saveProjectDocumentDelete(doc.id);
 
     expect(deleteRow).toHaveBeenCalledWith("project_documents", doc.id);
+  });
+});
+
+describe("deleting a brochure page while the database's rows are serving", () => {
+  // The live bug: the store answers from the server payload, so the local delete
+  // is not what the next read returns. Reading the pages after it brought the
+  // removed page back, and the replace wrote it straight in again: the row
+  // survived with the same id and created_at, and its image was already pruned.
+  const page = (n: number) => ({
+    id: `page-${n}`,
+    project_id: "project-server",
+    page_number: n,
+    image_path: `p${n}.png`,
+    page_type: "overview" as const,
+    slot_key: null,
+    include_in_offer: true,
+    use_studio_layout: false,
+    created_at: "2026-12-08T00:00:00.000Z",
+  });
+
+  it("writes the remaining pages, never the row it was asked to remove", async () => {
+    setServerWorkspacePayload({
+      projects: [],
+      units: [],
+      buildings: [],
+      buildingTypes: [],
+      brochurePages: [page(1), page(2), page(3)],
+      projectDocuments: [],
+      paymentPlans: [],
+      offers: [],
+      auditLogs: [],
+      invites: [],
+      users: [],
+    } as never);
+    try {
+      await saveBrochurePageDelete("page-2");
+
+      expect(replaceRowsForProject).toHaveBeenCalledTimes(1);
+      const [, projectId, rows] = replaceRowsForProject.mock.calls[0]!;
+      expect(projectId).toBe("project-server");
+      const written = rows as Array<Record<string, unknown>>;
+      expect(written.map((row) => row["id"])).toEqual(["page-1", "page-3"]);
+      expect(written.map((row) => row["page_number"])).toEqual([1, 2]);
+    } finally {
+      setServerWorkspacePayload(null);
+    }
+  });
+});
+
+describe("storing a project document", () => {
+  it("writes the row, so the file is not only in the bucket", async () => {
+    const doc = await saveNewProjectDocument({
+      project_id: "project-docs",
+      name: "Price list.pdf",
+      category: "price_list",
+      mime_type: "application/pdf",
+      size_bytes: 20480,
+      file_path: "company/project/vault-price_list/price-list.pdf",
+    });
+
+    expect(doc.name).toBe("Price list.pdf");
+    expect(persistRows).toHaveBeenCalledTimes(1);
+    const [table, rows] = persistRows.mock.calls[0]!;
+    expect(table).toBe("project_documents");
+    const written = rows as Array<Record<string, unknown>>;
+    expect(written).toHaveLength(1);
+    expect(written[0]!["file_path"]).toBe("company/project/vault-price_list/price-list.pdf");
+    expect(written[0]!["id"]).toBe(doc.id);
   });
 });

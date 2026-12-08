@@ -7,6 +7,7 @@ import {
   createBuilding,
   createProject,
   createBuildingType,
+  createProjectDocument,
   createUnits,
   deleteBrochurePage,
   deleteBuilding,
@@ -23,7 +24,7 @@ import {
   updateProject,
   updateUnit,
 } from "@/lib/workspace-store";
-import type { Unit } from "@/lib/workspace-store";
+import type { Unit, ProjectDocument } from "@/lib/workspace-store";
 
 type NewUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 type Plan = ReturnType<typeof duplicatePaymentPlan>;
@@ -154,30 +155,57 @@ export async function saveBuildingTypeDelete(id: string): Promise<void> {
  * taken while the new one is written. A brochure upload already clears the
  * project's set and writes the whole renumbered set in one request, and that is
  * the same path here. With nothing left to renumber, the row goes on its own.
+ *
+ * The list is read once, before any await. While the app serves the database's
+ * rows, a local edit is not what the next read returns: the store keeps
+ * answering from the server payload until a refresh replaces it. Reading the
+ * pages again after the local delete brought the removed page back, so the
+ * replace wrote it straight in again, and the row survived with the same id and
+ * created_at while its image had already been pruned.
  */
 export async function saveBrochurePageDelete(id: string): Promise<void> {
-  const page = listBrochurePages().find((candidate) => candidate.id === id);
-  deleteBrochurePage(id);
-  if (!page) return;
-  const remaining = listBrochurePages().filter(
-    (candidate) => candidate.project_id === page.project_id,
-  );
-  if (!(await hasServerSession())) return;
-  if (!remaining.length) {
-    await deleteRow("brochure_pages", id);
+  const pages = listBrochurePages();
+  const page = pages.find((candidate) => candidate.id === id);
+  if (!page) throw new Error("That brochure page is no longer in this project.");
+  const remaining = pages
+    .filter((candidate) => candidate.project_id === page.project_id && candidate.id !== id)
+    .map((candidate, index) => ({ ...candidate, page_number: index + 1 }));
+  if (!(await hasServerSession())) {
+    deleteBrochurePage(id);
     return;
   }
-  await replaceRowsForProject(
-    "brochure_pages",
-    page.project_id,
-    remaining as unknown as Array<Record<string, unknown>>,
-  );
+  if (!remaining.length) {
+    await deleteRow("brochure_pages", id);
+  } else {
+    await replaceRowsForProject(
+      "brochure_pages",
+      page.project_id,
+      remaining as unknown as Array<Record<string, unknown>>,
+    );
+  }
+  // Only once the database accepted it: this also prunes the page image, and an
+  // image removed ahead of a refused write leaves a page with a broken picture.
+  deleteBrochurePage(id);
 }
 
 /** Remove a project document from the database, not only from the screen. */
 export async function saveProjectDocumentDelete(id: string): Promise<void> {
   deleteProjectDocument(id);
   await remove("project_documents", id);
+}
+
+/**
+ * Store a project document as a row, not only as a file in the bucket.
+ *
+ * The vault uploaded the file and kept the row in the browser, so the document
+ * list was empty after a reload and every upload was an orphan in storage.
+ */
+export async function saveNewProjectDocument(
+  input: Omit<ProjectDocument, "id" | "created_at">,
+): Promise<ProjectDocument> {
+  const doc = createProjectDocument(input);
+  await persist("project_documents", [doc as unknown as Record<string, unknown>]);
+  return doc;
 }
 
 export async function saveNewProject(values: Parameters<typeof createProject>[0]) {

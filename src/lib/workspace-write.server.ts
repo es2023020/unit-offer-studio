@@ -262,7 +262,13 @@ async function rest(
     payload.length === 0
   ) {
     return jsonResponse(
-      { error: "not_found", message: "That row is not in your company, or it no longer exists." },
+      {
+        error: "not_found",
+        message:
+          method === "DELETE"
+            ? "That row is already gone. Reload to see the current list."
+            : "That row is not in your company, or it no longer exists.",
+      },
       404,
     );
   }
