@@ -961,6 +961,7 @@ function ProjectsPage() {
           filled,
           lifted,
           provenanceStored,
+          noTextLayer: pageTexts.every((text) => !text.trim()),
         }),
       );
       await router.invalidate();

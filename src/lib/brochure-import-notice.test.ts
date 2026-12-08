@@ -46,6 +46,12 @@ describe("what the import tells him", () => {
     expect(notice).toContain("could not be recorded until the database is updated");
   });
 
+  it("says a scanned brochure has no text to read, without calling it a failure", () => {
+    const notice = brochureImportNotice({ pageCount: 12, noTextLayer: true });
+    expect(notice).toContain("no text layer");
+    expect(notice).toContain("pages were still saved");
+  });
+
   it("does not mention a database when nothing was filled", () => {
     const notice = brochureImportNotice({ pageCount: 3, provenanceStored: false });
     expect(notice).not.toContain("database");

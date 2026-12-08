@@ -15,6 +15,8 @@ export type ImportNoticeInput = {
   lifted?: NoticeItem[];
   /** False when the provenance column was missing, so pages could not be recorded. */
   provenanceStored?: boolean;
+  /** True when no page of the file carried any text, which is a scanned brochure. */
+  noTextLayer?: boolean;
 };
 
 function list(items: NoticeItem[]): string {
@@ -32,6 +34,14 @@ export function brochureImportNotice(input: ImportNoticeInput): string {
   const lifted = input.lifted ?? [];
   if (filled.length) parts.push(`Filled from the brochure: ${list(filled)}.`);
   if (lifted.length) parts.push(`Lifted from the brochure: ${list(lifted)}.`);
+  if (input.noTextLayer) {
+    // A scanned brochure is all pictures: the pages are still saved and print, but
+    // nothing can be read out of it, and saying so is better than an empty result
+    // that looks like the import failed.
+    parts.push(
+      "The file has no text layer, so no wording could be read from it. Its pages were still saved.",
+    );
+  }
   if (filled.length && input.provenanceStored === false) {
     parts.push("The page for each value could not be recorded until the database is updated.");
   }
