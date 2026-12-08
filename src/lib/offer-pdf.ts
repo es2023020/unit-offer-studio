@@ -2205,17 +2205,20 @@ function drawUnitMasterPlanPage(
   } else {
     const noteTop = top;
     fill(doc, planX, noteTop, planW, 46, theme.color.tint);
-    tracked(doc, theme, "No numbered site plan published", planX + 9, noteTop + 12, {
+    tracked(doc, theme, "Site plan", planX + 9, noteTop + 12, {
       size: theme.size.eyebrow,
       color: theme.color.brand,
     });
+    // The buyer's question is where the unit is, not whether our pin is placed. The
+    // note says what is not published yet and where the plan they can look at is;
+    // "not pinned" is the tool talking to itself inside a client's document.
     const planPageNumber = printedPageNumbers.get("access");
     paragraph(
       doc,
       theme,
       planPageNumber
-        ? `The developer has not published a numbered site plan, so this unit is not pinned to one. The development's unnumbered master plan is on page ${planPageNumber}.`
-        : "The developer has not published a numbered site plan, so this unit is not pinned to one.",
+        ? `The numbered site plan for this development is not published yet. The development's master plan is on page ${planPageNumber}.`
+        : "The numbered site plan for this development is not published yet.",
       planX + 9,
       noteTop + 21,
       planW - 18,

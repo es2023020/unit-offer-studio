@@ -202,3 +202,17 @@ describe("an offer built before the buyer is known", () => {
     expect(generatedFooterFacts(makeOffer())).toContain("Prepared exclusively for Ahmed Samy");
   });
 });
+
+describe("the site plan note when no numbered plan is published", () => {
+  it("asks the buyer's question instead of talking about our pin", async () => {
+    await render();
+    expect(drawn).toContain("Site plan");
+    expect(
+      drawn.some((text) =>
+        text.includes("The numbered site plan for this development is not published yet."),
+      ),
+    ).toBe(true);
+    expect(drawn.some((text) => text.includes("not pinned"))).toBe(false);
+    expect(drawn.some((text) => text.includes("No numbered site plan published"))).toBe(false);
+  });
+});
