@@ -43,3 +43,20 @@ describe("an offer that the server has not confirmed", () => {
     expect(listOffers().length).toBe(before + 1);
   });
 });
+
+/**
+ * A new offer is a draft.
+ *
+ * It used to reach the client's inbox the moment the form was saved: the row said
+ * "sent" before anyone had sent anything, and the saved-offers list counted it in
+ * the pipeline. A new offer starts as a draft and moves when the person sends it.
+ */
+describe("a new offer", () => {
+  it("starts as a draft, as the stored row reads", () => {
+    const draft = buildOffer(INPUT);
+    // The shape the database gets, not the object the form holds.
+    const stored = JSON.parse(JSON.stringify(draft)) as { status?: string };
+    expect(stored.status).toBe("draft");
+    expect(draft.status).toBe("draft");
+  });
+});

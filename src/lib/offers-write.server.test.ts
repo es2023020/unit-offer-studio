@@ -23,7 +23,7 @@ function json(body: unknown, status = 200) {
   });
 }
 
-function installFetch(role: string) {
+function installFetch(role: string, currentStatus = "draft") {
   const posted: Array<Record<string, unknown>> = [];
   vi.stubGlobal(
     "fetch",
@@ -39,6 +39,11 @@ function installFetch(role: string) {
       if (url.includes("/rest/v1/offers") && method === "PATCH") {
         patched.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
         return json([{ id: "offer-1" }]);
+      }
+      if (url.includes("/rest/v1/offers") && method === "GET") {
+        // The stored row the route reads to decide whether a status move is the
+        // salesperson's own step (a draft going out) or an administrator's.
+        return json([{ id: "offer-1", status: currentStatus }]);
       }
       if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
       return json([]);
@@ -298,14 +303,58 @@ describe("an offer status change by an agent", () => {
     });
   }
 
-  it("is refused with a message a person can act on, and never reaches the database", async () => {
+  it("cannot accept the offer on the client's behalf", async () => {
     installFetch("agent");
 
     const response = await handleOffersWrite(patchOffer({ status: "accepted" }));
     const body = (await response.json()) as { error?: string; message?: string };
 
     expect(response.status).toBe(403);
-    expect(body.message).toContain("Only an administrator can change an offer's status");
+    expect(body.message).toContain("administrator's decision");
+    expect(patched).toHaveLength(0);
+  });
+
+  it("marks his own draft as sent, and the row is written with that status", async () => {
+    installFetch("agent", "draft");
+
+    const response = await handleOffersWrite(patchOffer({ status: "sent" }));
+
+    expect(response.status).toBe(200);
+    expect(patched).toHaveLength(1);
+    expect(patched[0]?.["status"]).toBe("sent");
+  });
+
+  it("cannot pull a sent offer back to a draft", async () => {
+    installFetch("agent", "sent");
+
+    const response = await handleOffersWrite(patchOffer({ status: "draft" }));
+
+    expect(response.status).toBe(403);
+    expect(patched).toHaveLength(0);
+  });
+
+  it("cannot expire an offer that is already out", async () => {
+    installFetch("agent", "sent");
+
+    const response = await handleOffersWrite(patchOffer({ status: "expired" }));
+
+    expect(response.status).toBe(403);
+    expect(patched).toHaveLength(0);
+  });
+
+  it("never lets a status change on an offer outside his company reach the database", async () => {
+    installFetch("agent");
+    const inner = globalThis.fetch as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/rest/v1/offers") && method === "GET") return json([]);
+      return inner(input, init);
+    }));
+
+    const response = await handleOffersWrite(patchOffer({ status: "sent" }));
+
+    expect(response.status).toBe(404);
     expect(patched).toHaveLength(0);
   });
 
@@ -409,5 +458,19 @@ describe("opening a WhatsApp draft is not a send", () => {
     const response = await handleOffersWrite(draft());
     expect(response.status).toBe(404);
     expect(calls.some((call) => call.url.includes("/rest/v1/audit_logs"))).toBe(false);
+  });
+});
+
+describe("a new offer posted by a sales agent", () => {
+  it("keeps the draft status the form gave it", async () => {
+    const posted = installFetch("agent");
+
+    const response = await handleOffersWrite(
+      postOffer({ id: "offer-1", status: "draft", client_name: "Probe Client" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(posted[0]?.["status"]).toBe("draft");
+    expect(posted[0]?.["approval_status"]).toBe("pending_approval");
   });
 });

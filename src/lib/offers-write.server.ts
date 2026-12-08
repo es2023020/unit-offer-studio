@@ -359,20 +359,41 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     delete fields["company_id"];
     delete fields["created_by"];
     delete fields["offer_number"];
-    // Changing an offer's status is an administrator's decision, and the tenancy
-    // rule says so. The database refused it quietly, so an agent who posted the
-    // change saw the old status and no reason for it. Refuse it here, in words a
-    // person can act on. Only the status change is refused: an agent's other
-    // edits to the same offer still go through.
+    // A sales agent hands a draft to the client, and that one move - a draft
+    // becoming sent - is theirs to make. Everything else on the status is an
+    // administrator's decision: accepting an offer, expiring it, or moving one
+    // back to a draft. The tenancy rule says so, and the database used to refuse
+    // it quietly, so the route refuses it here in words a person can act on.
+    // Only the status change is treated this way: an agent's other edits to the
+    // same offer still go through.
     if (typeof fields["status"] === "string" && company.role !== "admin") {
-      return jsonResponse(
+      const next = fields["status"];
+      const key = cfg.serviceKey || caller.token;
+      const current = await fetch(
+        `${cfg.url}/rest/v1/offers?id=eq.${encodeURIComponent(body.id)}&company_id=eq.${encodeURIComponent(company.companyId)}&select=status`,
         {
-          error: "not_allowed",
-          message:
-            "Only an administrator can change an offer's status. Ask an administrator to mark it sent or accepted.",
+          headers: { apikey: key, Authorization: `Bearer ${key}` },
+          signal: AbortSignal.timeout(10_000),
         },
-        403,
-      );
+      )
+        .then((res) => (res.ok ? (res.json() as Promise<Array<{ status?: string }>>) : []))
+        .catch(() => [] as Array<{ status?: string }>);
+      if (!current.length) {
+        return jsonResponse(
+          { error: "not_found", message: "That offer is not in this company." },
+          404,
+        );
+      }
+      if (!(next === "sent" && current[0]?.status === "draft")) {
+        return jsonResponse(
+          {
+            error: "not_allowed",
+            message:
+              "A sales agent can mark a draft as sent. Accepting an offer, expiring it or moving it back is an administrator's decision.",
+          },
+          403,
+        );
+      }
     }
     // An edit that changes the document re-opens a manager's decision: an agent
     // must not be able to move a price, a discount or a plan on an offer that was
