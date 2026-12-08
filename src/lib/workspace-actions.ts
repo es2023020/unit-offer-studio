@@ -24,11 +24,11 @@ import {
   updateProject,
   updateUnit,
 } from "@/lib/workspace-store";
+import { refreshWorkspace } from "@/lib/workspace-store";
 import type { Unit, ProjectDocument } from "@/lib/workspace-store";
 
 type NewUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 type Plan = ReturnType<typeof duplicatePaymentPlan>;
-import { refreshWorkspace } from "@/lib/workspace-store";
 import {
   deleteProjectCascade,
   deleteRow,
@@ -186,12 +186,16 @@ export async function saveBrochurePageDelete(id: string): Promise<void> {
   // Only once the database accepted it: this also prunes the page image, and an
   // image removed ahead of a refused write leaves a page with a broken picture.
   deleteBrochurePage(id);
+  // The cards are drawn from the database's rows, so they keep showing the old
+  // set until they are read again.
+  await refreshWorkspace(0);
 }
 
 /** Remove a project document from the database, not only from the screen. */
 export async function saveProjectDocumentDelete(id: string): Promise<void> {
   deleteProjectDocument(id);
   await remove("project_documents", id);
+  await refreshWorkspace(0);
 }
 
 /**
@@ -205,6 +209,7 @@ export async function saveNewProjectDocument(
 ): Promise<ProjectDocument> {
   const doc = createProjectDocument(input);
   await persist("project_documents", [doc as unknown as Record<string, unknown>]);
+  await refreshWorkspace(0);
   return doc;
 }
 

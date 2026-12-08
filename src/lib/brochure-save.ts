@@ -10,6 +10,7 @@
  * error rather than a silent nothing-to-do.
  */
 import { hasServerSession, replaceRowsForProject } from "@/lib/workspace-write";
+import { refreshWorkspace } from "@/lib/workspace-store";
 
 export type BrochureSaveDeps = {
   hasSession: () => Promise<boolean>;
@@ -19,11 +20,18 @@ export type BrochureSaveDeps = {
     rows: Array<Record<string, unknown>>,
     projectPatch?: Record<string, unknown>,
   ) => Promise<{ written: number }>;
+  /**
+   * Re-read the workspace once the pages are written. The cards are drawn from
+   * the database's rows, so without this the screen says the pages are ready
+   * while the brochure card still says none have been prepared.
+   */
+  refresh?: () => Promise<void>;
 };
 
 const defaultDeps: BrochureSaveDeps = {
   hasSession: hasServerSession,
   replace: replaceRowsForProject,
+  refresh: () => refreshWorkspace(0),
 };
 
 export async function saveBrochurePages(
@@ -43,5 +51,6 @@ export async function saveBrochurePages(
       `The database kept ${result.written} of ${pages.length} brochure pages. Reload the project and check before uploading again.`,
     );
   }
+  await deps.refresh?.();
   return { saved: result.written };
 }
