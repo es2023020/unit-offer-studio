@@ -39,7 +39,16 @@ function parseOf(
 
 describe("what the brochure says, and where", () => {
   it("takes the tagline from the cover and names page 1", () => {
-    const result = extractProjectFields(parseOf(PAGES));
+    const result = extractProjectFields(parseOf(PAGES), { projectName: "Badya" });
+    const tagline = result.fields.find((item) => item.field === "tagline");
+    expect(tagline).toEqual({ field: "tagline", value: "A CITY OF NEW WORLDS", pageIndex: 1 });
+  });
+
+  it("finds the tagline even when the parse has joined the cover's lines", () => {
+    // This is what the driver actually produces: runs joined with single spaces.
+    const result = extractProjectFields(parseOf([[1, "BADYÃ A CITY OF NEW WORLDS"]]), {
+      projectName: "Badya",
+    });
     const tagline = result.fields.find((item) => item.field === "tagline");
     expect(tagline).toEqual({ field: "tagline", value: "A CITY OF NEW WORLDS", pageIndex: 1 });
   });

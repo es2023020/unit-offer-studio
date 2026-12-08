@@ -843,7 +843,9 @@ function ProjectsPage() {
         // is its own step, and a placeholder image would be a guess.
         images: [],
       };
-      const extraction = extractProjectFields(parseForFields);
+      const extraction = extractProjectFields(parseForFields, {
+        projectName: activeProject?.name ?? "",
+      });
       const dossier = activeProject?.proposal_dossier;
       const fillPlan = planProjectFill(extraction.fields, {
         tagline: dossier?.tagline,
@@ -894,10 +896,13 @@ function ProjectsPage() {
             dataUrl: "",
           })),
         };
-        const decisions = planAssetUploads(extractProjectFields(withImages).assets, {
-          master_plan_path: activeProject?.master_plan_path ?? null,
-          unnumbered_master_plan_path: activeProject?.unnumbered_master_plan_path ?? null,
-        });
+        const decisions = planAssetUploads(
+          extractProjectFields(withImages, { projectName: activeProject?.name ?? "" }).assets,
+          {
+            master_plan_path: activeProject?.master_plan_path ?? null,
+            unnumbered_master_plan_path: activeProject?.unnumbered_master_plan_path ?? null,
+          },
+        );
         for (const decision of decisions) {
           const source = embedded.find(
             (item) => item.pageIndex === decision.pageIndex && item.index === decision.index,

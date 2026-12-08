@@ -97,21 +97,40 @@ export function paymentTermsOf(text: string): string | null {
   return terms.length >= 8 ? terms : null;
 }
 
-export function extractProjectFields(parse: BrochureParse): ExtractionResult {
+export function extractProjectFields(
+  parse: BrochureParse,
+  options: { projectName?: string } = {},
+): ExtractionResult {
   const fields: FieldProposal[] = [];
   const assets: AssetProposal[] = [];
 
-  // The cover's second line is the developer's own tagline: the first line is the
-  // project's name, which the project already has.
+  // The cover carries the developer's own tagline. The parse joins a page's text
+  // runs with single spaces, so the line breaks the PDF had are gone by the time we
+  // see it: the tagline is found as the longest all-caps phrase on the cover that is
+  // not the project's own name, rather than as "the second line".
   const cover = parse.pages[0];
   if (cover) {
-    const lines = cover.text
-      .split(/\s{2,}|\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const candidate = lines[1] ?? "";
-    if (candidate && TAGLINE_LINE.test(candidate) && !/\d{2,}/.test(candidate)) {
-      fields.push({ field: "tagline", value: candidate, pageIndex: cover.pageIndex });
+    const phrases = (cover.text.match(/[A-ZĀÃ][A-ZĀÃ0-9 ,.&'’-]{7,59}/g) ?? [])
+      .map((phrase) => phrase.trim())
+      .filter((phrase) => phrase.split(/\s+/).length >= 2 && !/\d{2,}/.test(phrase))
+      .sort((a, b) => b.length - a.length);
+    // The cover prints the project's name in the developer's own stylised letters
+    // (BADYÃ for Badya), so the name is compared without its diacritics and only
+    // for the purpose of removing it. The tagline itself is kept exactly as printed.
+    const plain = (value: string) =>
+      value
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase();
+    const projectName = plain(options.projectName ?? "");
+    const words = (phrases[0] ?? "").split(/\s+/);
+    let start = 0;
+    while (start < words.length && projectName && plain(words[start] ?? "") === projectName) {
+      start += 1;
+    }
+    const tagline = words.slice(start).join(" ").trim();
+    if (tagline.split(/\s+/).length >= 2) {
+      fields.push({ field: "tagline", value: tagline, pageIndex: cover.pageIndex });
     }
   }
 
