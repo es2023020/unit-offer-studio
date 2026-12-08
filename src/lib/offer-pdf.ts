@@ -2440,7 +2440,14 @@ function drawPaymentComparisonFallbackSpread(
     priceRows.push(["Maintenance deposit", formatCurrency(maintenanceAmount, currency), false]);
   }
   let y = top + 14;
-  for (const [label, value, strong] of priceRows) {
+  // The rows that make up the list price, then the rows charged on top of it. A rule
+  // between the two groups is what stops five amounts in one column reading as one sum.
+  const priceGroupRows = split ? 3 : 1;
+  for (const [index, [label, value, strong]] of priceRows.entries()) {
+    if (index === priceGroupRows && index < priceRows.length) {
+      y += 3.4;
+      hairline(doc, leftX, y - 4.6, leftX + colW, y - 4.6, theme.color.ruleStrong, 0.3);
+    }
     if (strong) hairline(doc, leftX, y - 4.4, leftX + colW, y - 4.4, theme.color.ruleStrong, 0.4);
     typeLine(doc, theme, label, leftX, y + 1.6, {
       size: theme.size.small,
