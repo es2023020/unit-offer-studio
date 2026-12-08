@@ -31,12 +31,12 @@ import {
   Printer,
   RefreshCw,
   Search,
-  Send,
   Sparkles,
   Trash2,
 } from "lucide-react";
 
 import { ExtraCostsEditor } from "@/components/extra-costs-editor";
+import { WhatsappSend, type WhatsappSendRequest } from "@/components/whatsapp-send";
 import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
@@ -862,22 +862,20 @@ function OffersPage() {
    * most). Nothing opens and nothing is marked Sent until all of that worked: a
    * dead link must never reach a client.
    */
-  async function handleSendWhatsapp(offerRecord: OfferRecord) {
+  async function handleSendWhatsapp(offerRecord: OfferRecord, request: WhatsappSendRequest) {
     setError("");
     setNotice("");
-    let number = normaliseWhatsappNumber(offerRecord.client_phone);
+    const number = normaliseWhatsappNumber(request.number);
     if (!number) {
-      const typed = window.prompt(
-        `WhatsApp number for ${offerRecord.client_name} (with the country code, or 01… for Egypt)`,
-        offerRecord.client_phone ?? "",
-      );
-      number = normaliseWhatsappNumber(typed);
-      if (!number) {
-        setError("That is not a number WhatsApp can open. Nothing was sent.");
-        return;
-      }
+      setError("That is not a number WhatsApp can open. Nothing was sent.");
+      return;
+    }
+    // The field on the offer is where the number is typed; a number that was not
+    // on the offer before is kept on it, so the next send does not ask again.
+    const typed = request.typed.trim();
+    if (typed && typed !== (offerRecord.client_phone ?? "").trim()) {
       try {
-        await updateOfferOnServer(offerRecord.id, { client_phone: String(typed ?? "").trim() });
+        await updateOfferOnServer(offerRecord.id, { client_phone: typed });
       } catch {
         // The number still works for this send; it just was not saved on the offer.
       }
@@ -1151,7 +1149,7 @@ function OffersPage() {
             }
           }}
           onCopySummary={() => void handleCopySummary(preview, previewSnapshot)}
-          onSendWhatsapp={() => void handleSendWhatsapp(preview)}
+          onSendWhatsapp={(request) => void handleSendWhatsapp(preview, request)}
           waBusy={waBusyId === preview.id}
           onDraftClientMessage={() => void handleAiClientMessage(preview, previewSnapshot)}
           onDownloadPdf={() => void handleDownloadPdf()}
@@ -1831,7 +1829,7 @@ function OfferDocument({
   onRevise: () => void;
   onEdit: () => void;
   onCopySummary: () => void;
-  onSendWhatsapp: () => void;
+  onSendWhatsapp: (request: WhatsappSendRequest) => void;
   onStatusChange: (status: OfferStatus) => void;
   pdfBusy: boolean;
   waBusy: boolean;
@@ -1983,22 +1981,13 @@ function OfferDocument({
           >
             <Copy aria-hidden="true" className="size-3.5" /> Copy summary
           </Button>
-          <Button
-            className="whitespace-nowrap"
-            disabled={waBusy || !isAdmin}
-            onClick={onSendWhatsapp}
-            size="sm"
-            title={
-              isAdmin
-                ? "Open WhatsApp with the client's number and a link to the PDF."
-                : "Only an administrator can mark an offer sent."
-            }
-            type="button"
-            variant="outline"
-          >
-            <Send aria-hidden="true" className="size-3.5" />
-            {waBusy ? "Preparing…" : "Send to WhatsApp"}
-          </Button>
+          <WhatsappSend
+            busy={waBusy}
+            clientName={offer.client_name}
+            disabled={!isAdmin}
+            onSend={onSendWhatsapp}
+            phone={offer.client_phone}
+          />
           <Button
             disabled={pdfBusy || heldForApproval}
             onClick={onDownloadPdf}
