@@ -493,7 +493,7 @@ function OffersPage() {
     // send: then an unfinished disclaimer or a missing pin has to be fixed first.
     if (project.ready_to_send && issues.length) {
       setError(
-        `${issues.join(" ")} ${project.name} is marked ready to send, so these have to be done first.`,
+        `${issues.map((issue) => issue.text).join(" ")} ${project.name} is marked ready to send, so these have to be finished first.`,
       );
       return;
     }
@@ -551,7 +551,7 @@ function OffersPage() {
       const buildingType = buildingTypeFor(selectedUnit, building, buildingTypes);
       const snapshot = createOfferSnapshot({
         fullProposal: true,
-        setupWarnings: issues,
+        setupWarnings: issues.map((issue) => issue.text),
         project,
         unit: toOfferUnit(selectedUnit),
         building: {
@@ -1651,20 +1651,27 @@ function OffersPage() {
               <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">
                 <p className="text-sm font-medium text-amber-900">
                   {project.ready_to_send
-                    ? `${project.name} is marked ready to send, so these have to be done first:`
-                    : "This offer can be created now, and will be missing:"}
+                    ? `${project.name} is marked ready to send, so these have to be finished first:`
+                    : "This offer can be created now. In the PDF:"}
                 </p>
                 <ul className="mt-1 list-disc pl-5 text-sm text-amber-900">
                   {setupIssues.map((issue) => (
-                    <li key={issue}>{issue}</li>
+                    <li key={issue.key}>{issue.text}</li>
                   ))}
                 </ul>
-                {project.ready_to_send ? null : (
-                  <p className="mt-1 text-xs text-amber-800">
-                    Fix them in Projects when you can, or mark the project ready to send to make
-                    them required.
-                  </p>
-                )}
+                <p className="mt-1 text-xs text-amber-800">
+                  {project.ready_to_send ? null : "Nothing here stops you. "}
+                  The disclaimer and the site plan are set on the project, and a pin is placed by
+                  hand on the plan:{" "}
+                  <Link
+                    className="underline underline-offset-2"
+                    search={{ projectId: project.id }}
+                    to="/app/projects"
+                  >
+                    open {project.name} in Projects
+                  </Link>
+                  .
+                </p>
               </div>
             ) : null}
 

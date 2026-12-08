@@ -174,9 +174,9 @@ describe("payment plan rules", () => {
         building: { code: "A", master_plan_x: null, master_plan_y: 50 },
       }),
     ).toEqual([
-      "This project has no legal disclaimer yet.",
-      "This project has no master plan uploaded yet.",
-      "Building A has no pin on the master plan yet.",
+      { key: "disclaimer", text: "The legal disclaimer line will be blank." },
+      { key: "master_plan", text: "The site plan page will print without a plan." },
+      { key: "building_pin", text: "The site plan page will print without a pin for A." },
     ]);
 
     expect(

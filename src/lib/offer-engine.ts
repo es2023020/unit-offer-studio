@@ -432,32 +432,53 @@ export function evaluateDiscountApproval(
 }
 
 /**
- * What a project is still missing before its offers look finished: a legal
- * disclaimer, a master plan, and a pin for the building the unit sits in.
+ * What the printed offer will show blank: a legal disclaimer, a site plan, and a
+ * pin for the building the unit sits in.
  *
- * These are warnings, not gates. A developer sends offers from a sheet long
- * before the brochure is finished, and refusing to produce the document at that
- * point makes the app useless on day one. The screen blocks on them only when
- * the admin has marked the project ready to send.
+ * These are warnings, not gates. A developer sends offers from a sheet long before
+ * the brochure is finished, and refusing to produce the document at that point
+ * makes the app useless on day one. The screen blocks on them only when the admin
+ * has marked the project ready to send.
+ *
+ * The words say what the buyer will see, not what the project lacks: a list headed
+ * "missing" reads as a fault report on every project, and the fix is in Projects,
+ * one row at a time.
  */
+export type OfferSetupIssue = {
+  key: "disclaimer" | "master_plan" | "building_pin";
+  /** What the PDF will show in its place. */
+  text: string;
+};
+
 export function offerSetupIssues(input: {
   disclaimer: string;
   masterPlanPath: string | null | undefined;
   building: { code?: string; master_plan_x: number | null; master_plan_y: number | null } | null;
-}): string[] {
-  const issues: string[] = [];
+}): OfferSetupIssue[] {
+  const issues: OfferSetupIssue[] = [];
   if (!input.disclaimer.trim()) {
-    issues.push("This project has no legal disclaimer yet.");
+    issues.push({
+      key: "disclaimer",
+      text: "The legal disclaimer line will be blank.",
+    });
   }
   if (!input.masterPlanPath) {
-    issues.push("This project has no master plan uploaded yet.");
+    issues.push({
+      key: "master_plan",
+      text: "The site plan page will print without a plan.",
+    });
   }
   if (!input.building) {
-    issues.push("This unit’s building is missing, so it has no pin on the master plan.");
+    issues.push({
+      key: "building_pin",
+      text: "This unit\u2019s building record is missing, so the site plan page will print without a pin.",
+    });
   } else if (input.building.master_plan_x === null || input.building.master_plan_y === null) {
-    issues.push(
-      `Building ${input.building.code ?? ""} has no pin on the master plan yet.`.replace("  ", " "),
-    );
+    const code = (input.building.code ?? "").trim();
+    issues.push({
+      key: "building_pin",
+      text: `The site plan page will print without a pin for ${code || "this building"}.`,
+    });
   }
   return issues;
 }
