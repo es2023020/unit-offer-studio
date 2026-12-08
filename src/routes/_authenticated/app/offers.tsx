@@ -1599,7 +1599,7 @@ function OfferDocument({
               <span aria-hidden="true" className="size-2 rounded-full bg-amber-500" />
               Pending approval
             </span>
-          ) : (
+          ) : isAdmin ? (
             <Select
               onValueChange={(value) => onStatusChange(value as OfferStatus)}
               value={currentStatus}
@@ -1617,6 +1617,18 @@ function OfferDocument({
                 <SelectItem value="expired">Expired</SelectItem>
               </SelectContent>
             </Select>
+          ) : (
+            // Changing an offer's status is an administrator's decision. A sales
+            // agent sees where the offer stands and who to ask, not a control the
+            // server refuses.
+            <span
+              aria-label="Offer status"
+              className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium capitalize text-muted-foreground"
+              title="Only an administrator can change an offer's status."
+            >
+              <span className={`size-2 rounded-full ${offerStatusDotClass(currentStatus)}`} />
+              {currentStatus}
+            </span>
           )}
           <Button
             className="whitespace-nowrap"

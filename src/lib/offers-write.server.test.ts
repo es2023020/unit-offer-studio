@@ -13,6 +13,9 @@ import { handleOffersWrite } from "@/lib/offers-write.server";
 
 const COMPANY = "company-1";
 
+/** Offer updates that actually reached the database, so a refusal can be checked. */
+const patched: Array<Record<string, unknown>> = [];
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -33,6 +36,10 @@ function installFetch(role: string) {
         posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
         return json([{ id: "offer-1", approval_status: "pending_approval" }]);
       }
+      if (url.includes("/rest/v1/offers") && method === "PATCH") {
+        patched.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return json([{ id: "offer-1" }]);
+      }
       if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
       return json([]);
     }),
@@ -49,6 +56,7 @@ function postOffer(body: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  patched.length = 0;
   process.env["SUPABASE_URL"] = "https://db.test";
   process.env["SUPABASE_ANON_KEY"] = "anon";
   process.env["SUPABASE_SERVICE_ROLE_KEY"] = "service";
@@ -270,5 +278,53 @@ describe("an offer that belongs to another company", () => {
     expect(calls.some((call) => call.url.includes("/rest/v1/audit_logs"))).toBe(false);
     const patch = calls.find((call) => call.method === "PATCH");
     expect(patch?.url).toContain("company_id=eq.company-2");
+  });
+});
+
+/**
+ * An agent changing an offer's status.
+ *
+ * The tenancy rule already said a non-admin may not change an offer's status,
+ * and the database enforced it by refusing the write without a word: the agent
+ * saw the old status come back and no reason for it. The route now refuses it in
+ * words, before the database is asked at all.
+ */
+describe("an offer status change by an agent", () => {
+  function patchOffer(fields: Record<string, unknown>) {
+    return new Request("https://app.test/api/offers", {
+      method: "PATCH",
+      headers: { authorization: "Bearer token", "content-type": "application/json" },
+      body: JSON.stringify({ id: "offer-1", fields }),
+    });
+  }
+
+  it("is refused with a message a person can act on, and never reaches the database", async () => {
+    installFetch("agent");
+
+    const response = await handleOffersWrite(patchOffer({ status: "accepted" }));
+    const body = (await response.json()) as { error?: string; message?: string };
+
+    expect(response.status).toBe(403);
+    expect(body.message).toContain("Only an administrator can change an offer's status");
+    expect(patched).toHaveLength(0);
+  });
+
+  it("still lets the same agent edit everything else on the offer", async () => {
+    installFetch("agent");
+
+    const response = await handleOffersWrite(patchOffer({ notes: "Called the client" }));
+
+    expect(response.status).toBe(200);
+    expect(patched).toHaveLength(1);
+    expect(patched[0]?.["status"]).toBeUndefined();
+  });
+
+  it("is allowed for an administrator", async () => {
+    installFetch("admin");
+
+    const response = await handleOffersWrite(patchOffer({ status: "accepted" }));
+
+    expect(response.status).toBe(200);
+    expect(patched[0]?.["status"]).toBe("accepted");
   });
 });

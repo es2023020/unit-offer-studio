@@ -316,6 +316,21 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     delete fields["company_id"];
     delete fields["created_by"];
     delete fields["offer_number"];
+    // Changing an offer's status is an administrator's decision, and the tenancy
+    // rule says so. The database refused it quietly, so an agent who posted the
+    // change saw the old status and no reason for it. Refuse it here, in words a
+    // person can act on. Only the status change is refused: an agent's other
+    // edits to the same offer still go through.
+    if (typeof fields["status"] === "string" && company.role !== "admin") {
+      return jsonResponse(
+        {
+          error: "not_allowed",
+          message:
+            "Only an administrator can change an offer's status. Ask an administrator to mark it sent or accepted.",
+        },
+        403,
+      );
+    }
     const saved = await restWrite(
       cfg,
       caller,
