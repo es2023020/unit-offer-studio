@@ -42,6 +42,8 @@ import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
 import { planAvailability } from "@/lib/plan-availability";
+import { clientChoices, withClientRecord } from "@/lib/client-records";
+import { saveProjectPatch } from "@/lib/workspace-actions";
 import { offerValidUntilDefault, offerValidityHint } from "@/lib/offer-validity";
 import { reviseSeed } from "@/lib/offer-revise";
 import { saveNewOffer } from "@/lib/offer-create";
@@ -125,6 +127,8 @@ import {
  * "Signature Hospitality Partner") were the template's own inventions, and they printed
  * on a real developer's cover.
  */
+const NEW_CLIENT_OPTION = "__new_client__";
+
 export function previewDossierFields(project: Record<string, unknown>): {
   dossier: Partial<ProposalDossier>;
   hotline: string;
@@ -616,6 +620,21 @@ function OffersPage() {
           )) as unknown as typeof draft,
       });
       commitOffer(saved);
+      // The client is kept on the project so the next offer for them is a click.
+      try {
+        await saveProjectPatch(project.id, {
+          proposal_dossier: {
+            ...(project.proposal_dossier ?? {}),
+            ...withClientRecord(project.proposal_dossier, {
+              name: saved.client_name,
+              email: saved.client_email,
+              phone: saved.client_phone,
+            }),
+          },
+        });
+      } catch {
+        // The offer is saved; the client record is a convenience, not the offer.
+      }
       setPreview(saved);
       setNotice(
         issues.length
@@ -1078,6 +1097,12 @@ function OffersPage() {
     setExtraCosts(projectStandardCosts);
   }, [project?.id, projectStandardCostsKey, editingId]);
 
+  // The people this project's offers were made for, plus any saved client record.
+  const savedClients = clientChoices(
+    project?.proposal_dossier,
+    offers.filter((offer) => offer.project_id === project?.id),
+  );
+
   return (
     <div className="space-y-8">
       <div className="no-print flex flex-wrap items-end justify-between gap-4">
@@ -1391,6 +1416,48 @@ function OffersPage() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2 sm:col-span-2">
+                <Label htmlFor="client-record">Saved client</Label>
+                <Select
+                  onValueChange={(value) => {
+                    if (value === NEW_CLIENT_OPTION) {
+                      setClientName("");
+                      setClientEmail("");
+                      setClientPhone("");
+                      return;
+                    }
+                    const record = savedClients.find((item) => item.id === value);
+                    if (!record) return;
+                    setClientName(record.name);
+                    setClientEmail(record.email);
+                    setClientPhone(record.phone);
+                  }}
+                  value=""
+                >
+                  <SelectTrigger aria-label="Saved client" className="w-full" id="client-record">
+                    <SelectValue
+                      placeholder={
+                        savedClients.length
+                          ? "Choose a client, or type a new one below"
+                          : "No clients on this project yet, type one below"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NEW_CLIENT_OPTION}>New client (type below)</SelectItem>
+                    {savedClients.map((record) => (
+                      <SelectItem key={record.id} value={record.id}>
+                        {record.name || record.email || record.phone}
+                        {record.email && record.name ? ` · ${record.email}` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Saving an offer keeps this client on the project, so the next offer for them is
+                  one click. You can always type a client who is not in the list.
+                </p>
+              </div>
               <Field label="Client name">
                 <Input
                   autoComplete="name"
