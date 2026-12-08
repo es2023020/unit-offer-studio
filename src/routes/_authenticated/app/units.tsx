@@ -51,6 +51,7 @@ import {
   saveNewBuildingType,
   saveNewProject,
   saveNewUnits,
+  saveBulkUnitEdit,
   saveUnitDelete,
   saveUnitHold,
   saveUnitPatch,
@@ -88,7 +89,6 @@ import {
   runOpenRouterTask,
 } from "@/lib/openrouter-client";
 import {
-  bulkUpdateUnits,
   createUnits,
   deleteUnit,
   getWorkspaceSettings,
@@ -152,6 +152,7 @@ function UnitsPage() {
   const [pageIndex, setPageIndex] = useState(0);
   const [bulkStatus, setBulkStatus] = useState<Unit["status"] | "keep">("keep");
   const [bulkPricePercent, setBulkPricePercent] = useState("");
+  const [bulkListPrice, setBulkListPrice] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingUnit, setEditingUnit] = useState<Unit | null>(null);
   // A hold is set by hand and by hand only: the offer path never touches a unit row.
@@ -910,26 +911,45 @@ function UnitsPage() {
 
   async function applyBulkActions() {
     if (!selectedIds.length) return;
-    const pct = bulkPricePercent.trim() ? Number(bulkPricePercent) : 0;
-    if (bulkPricePercent.trim() && (!Number.isFinite(pct) || pct <= -100 || pct > 500)) {
+    const pctText = bulkPricePercent.trim();
+    const priceText = bulkListPrice.trim();
+    const pct = pctText ? Number(pctText) : 0;
+    const price = priceText ? Number(priceText) : 0;
+    if (pctText && (!Number.isFinite(pct) || pct <= -100 || pct > 500)) {
       setError("Enter a valid percentage adjustment between -99% and +500%.");
       return;
     }
-    if (bulkStatus === "keep" && pct === 0) {
-      setError("Choose a new availability status or enter a list price percentage change.");
+    if (priceText && (!Number.isFinite(price) || price <= 0)) {
+      setError("Enter a list price above zero.");
+      return;
+    }
+    if (pctText && priceText) {
+      setError("Use either a percentage or a fixed list price, not both.");
+      return;
+    }
+    if (bulkStatus === "keep" && !pctText && !priceText) {
+      setError("Choose a new availability status, a price percentage or a list price.");
       return;
     }
     setError("");
     setNotice("");
-    const count = bulkUpdateUnits(selectedIds, {
-      ...(bulkStatus !== "keep" ? { status: bulkStatus } : {}),
-      ...(pct !== 0 ? { priceAdjustmentPercent: pct } : {}),
-    });
-    setSelectedIds([]);
-    setBulkStatus("keep");
-    setBulkPricePercent("");
-    setNotice(`Updated ${count} selected unit${count === 1 ? "" : "s"}.`);
-    await router.invalidate();
+    try {
+      // The database first: a bulk edit that only repainted the table said "Updated
+      // 12 units" and was gone on the next read.
+      const count = await saveBulkUnitEdit(selectedIds, {
+        ...(bulkStatus !== "keep" ? { status: bulkStatus } : {}),
+        ...(pctText ? { priceAdjustmentPercent: pct } : {}),
+        ...(priceText ? { listPrice: price } : {}),
+      });
+      setSelectedIds([]);
+      setBulkStatus("keep");
+      setBulkPricePercent("");
+      setBulkListPrice("");
+      setNotice(`Updated ${count} selected unit${count === 1 ? "" : "s"}.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not update the selected units.");
+    }
   }
 
   const pageCount = Math.max(1, Math.ceil(visibleUnits.length / UNIT_PAGE_SIZE));
@@ -1863,6 +1883,15 @@ function UnitsPage() {
               step="0.5"
               type="number"
               value={bulkPricePercent}
+            />
+            <Input
+              aria-label="Bulk list price"
+              className="h-8 w-40 bg-card text-xs tabular-nums"
+              onChange={(event) => setBulkListPrice(event.target.value)}
+              placeholder="Or a list price"
+              step="1000"
+              type="number"
+              value={bulkListPrice}
             />
             <Button
               className="h-8 whitespace-nowrap"

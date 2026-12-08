@@ -19,6 +19,8 @@ import {
   duplicatePaymentPlan,
   listBrochurePages,
   listUnits,
+  applyBulkUnitEdit,
+  planBulkUnitEdit,
   restoreBrochurePages,
   restoreUnit,
   updateBuilding,
@@ -29,6 +31,7 @@ import {
 } from "@/lib/workspace-store";
 import { refreshWorkspace } from "@/lib/workspace-store";
 import type { BrochurePage, Unit, ProjectDocument } from "@/lib/workspace-store";
+import type { BulkUnitEdit } from "@/lib/workspace-store";
 import { formatHoldNote } from "@/lib/unit-hold";
 import type { ProjectCopy } from "@/lib/project-copy";
 
@@ -67,6 +70,30 @@ export async function saveNewUnits(rows: NewUnit[]): Promise<Unit[]> {
 export async function saveUnitPatch(id: string, values: Partial<Unit>): Promise<void> {
   updateUnit(id, values);
   await patch("units", id, values as Record<string, unknown>);
+}
+
+/**
+ * Change many units at once, in the database first.
+ *
+ * Each row is written on its own so the audit and the permission checks on the
+ * write route see a real row and a real change. The local rows follow only after
+ * every write returned; a failure part way leaves the screen showing what the
+ * database has, which is what the next read would show anyway.
+ */
+export async function saveBulkUnitEdit(
+  unitIds: string[],
+  options: BulkUnitEdit,
+): Promise<number> {
+  const plan = planBulkUnitEdit(unitIds, options);
+  if (!plan.length) return 0;
+  if (await hasServerSession()) {
+    for (const step of plan) {
+      await patch("units", step.id, step.fields as Record<string, unknown>);
+    }
+  }
+  const count = applyBulkUnitEdit(plan);
+  await refreshWorkspace(0);
+  return count;
 }
 
 /**

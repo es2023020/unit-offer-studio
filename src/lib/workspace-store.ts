@@ -2544,21 +2544,40 @@ export function restoreUnit(unit: Unit): void {
   writeData(data);
 }
 
-export function bulkUpdateUnits(
+export type BulkUnitEdit = {
+  status?: Unit["status"];
+  /** Relative change, e.g. +5 for five percent. */
+  priceAdjustmentPercent?: number;
+  /** One list price for every selected unit. Wins over a percentage when both are given. */
+  listPrice?: number;
+};
+
+/**
+ * What a bulk edit would write, without writing it.
+ *
+ * The screen sends this to the database first and applies it locally only once the
+ * server took it, so a refused write cannot leave a screen that says the prices
+ * changed. Before this, the bulk bar changed the local copy and never wrote at all:
+ * the notice said "Updated 12 units" and the next read put every price back.
+ */
+export function planBulkUnitEdit(
   unitIds: string[],
-  options: { status?: Unit["status"]; priceAdjustmentPercent?: number },
-): number {
+  options: BulkUnitEdit,
+): Array<{ id: string; fields: Partial<Unit> }> {
   const idSet = new Set(unitIds);
-  if (!idSet.size) return 0;
-  const data = readData();
+  if (!idSet.size) return [];
   const now = new Date().toISOString();
-  let updatedCount = 0;
-  const changedUnits: Unit[] = [];
-  data.units = data.units.map((unit) => {
-    if (!idSet.has(unit.id)) return unit;
-    updatedCount += 1;
+  const plan: Array<{ id: string; fields: Partial<Unit> }> = [];
+  const absolutePrice =
+    typeof options.listPrice === "number" && Number.isFinite(options.listPrice) && options.listPrice > 0
+      ? Math.round(options.listPrice)
+      : null;
+  for (const unit of readData().units) {
+    if (!idSet.has(unit.id)) continue;
     let nextListPrice = unit.list_price;
-    if (
+    if (absolutePrice !== null) {
+      nextListPrice = absolutePrice;
+    } else if (
       typeof options.priceAdjustmentPercent === "number" &&
       Number.isFinite(options.priceAdjustmentPercent) &&
       options.priceAdjustmentPercent !== 0
@@ -2568,17 +2587,28 @@ export function bulkUpdateUnits(
         Math.round(unit.list_price * (1 + options.priceAdjustmentPercent / 100)),
       );
     }
-    const nextUnit: Unit = {
-      ...unit,
-      status: options.status ?? unit.status,
-      list_price: nextListPrice,
-      updated_at: now,
-    };
-    changedUnits.push(nextUnit);
-    return nextUnit;
+    const fields: Partial<Unit> = { list_price: nextListPrice, updated_at: now };
+    if (options.status) fields.status = options.status;
+    plan.push({ id: unit.id, fields });
+  }
+  return plan;
+}
+
+/** Apply a plan to the local rows, once the database has accepted it. */
+export function applyBulkUnitEdit(plan: Array<{ id: string; fields: Partial<Unit> }>): number {
+  if (!plan.length) return 0;
+  const byId = new Map(plan.map((step) => [step.id, step.fields]));
+  const data = readData();
+  data.units = data.units.map((unit) => {
+    const fields = byId.get(unit.id);
+    return fields ? { ...unit, ...fields } : unit;
   });
   writeData(data);
-  return updatedCount;
+  return plan.length;
+}
+
+export function bulkUpdateUnits(unitIds: string[], options: BulkUnitEdit): number {
+  return applyBulkUnitEdit(planBulkUnitEdit(unitIds, options));
 }
 
 // --- Payment Plans ---
