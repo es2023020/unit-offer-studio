@@ -821,12 +821,17 @@ function ProjectsPage() {
       // Fill what the brochure states and the project does not have yet, with the
       // page each value came from. A field he typed or uploaded is left alone, and
       // a field the brochure does not state stays blank.
-      const [{ extractProjectFields }, { planProjectFill }, { shouldRetryWithoutProvenance }] =
-        await Promise.all([
-          import("@/lib/brochure-fields"),
-          import("@/lib/brochure-fill"),
-          import("@/lib/brochure-save-retry"),
-        ]);
+      const [
+        { extractProjectFields },
+        { planProjectFill },
+        { shouldRetryWithoutProvenance },
+        { brochureImportNotice },
+      ] = await Promise.all([
+        import("@/lib/brochure-fields"),
+        import("@/lib/brochure-fill"),
+        import("@/lib/brochure-save-retry"),
+        import("@/lib/brochure-import-notice"),
+      ]);
       const parseForFields = {
         pageCount: pageTexts.length,
         pages: pageTexts.map((text, index) => ({ pageIndex: index + 1, text })),
@@ -842,18 +847,18 @@ function ProjectsPage() {
         amenities: (dossier?.overview_highlights ?? []).join("\n"),
       });
       const dossierPatch: Record<string, unknown> = {};
-      const filled: string[] = [];
+      const filled: Array<{ label: string; pageIndex: number }> = [];
       if (fillPlan.updates.tagline) {
         dossierPatch["tagline"] = fillPlan.updates.tagline;
-        filled.push(`tagline (page ${fillPlan.sources.tagline})`);
+        filled.push({ label: "tagline", pageIndex: fillPlan.sources.tagline ?? 0 });
       }
       if (fillPlan.updates.description) {
         dossierPatch["overview_text"] = fillPlan.updates.description;
-        filled.push(`overview (page ${fillPlan.sources.description})`);
+        filled.push({ label: "overview", pageIndex: fillPlan.sources.description ?? 0 });
       }
       if (fillPlan.updates.amenities) {
         dossierPatch["overview_highlights"] = fillPlan.updates.amenities.split("\n");
-        filled.push(`amenities (page ${fillPlan.sources.amenities})`);
+        filled.push({ label: "amenities", pageIndex: fillPlan.sources.amenities ?? 0 });
       }
       const fillPatch: Record<string, unknown> = {};
       if (Object.keys(dossierPatch).length) {
@@ -872,7 +877,7 @@ function ProjectsPage() {
         import("@/lib/pdf-pages"),
         import("@/lib/brochure-asset-plan"),
       ]);
-      const lifted: string[] = [];
+      const lifted: Array<{ label: string; pageIndex: number }> = [];
       try {
         const embedded = await extractPdfEmbeddedImages(firstFile);
         const withImages = {
@@ -906,7 +911,7 @@ function ProjectsPage() {
             ...((fillPatch["field_sources"] as Record<string, number> | undefined) ?? {}),
             [decision.slot]: decision.pageIndex,
           };
-          lifted.push(`master plan (page ${decision.pageIndex})`);
+          lifted.push({ label: "master plan", pageIndex: decision.pageIndex });
         }
       } catch {
         // The brochure's images are a bonus; the pages and the copy are the job.
@@ -940,12 +945,14 @@ function ProjectsPage() {
         provenanceStored = false;
       }
       updateProject(projectId, projectFields as never);
-      const filledNote = filled.length
-        ? ` Filled from the brochure: ${filled.join(", ")}.${provenanceStored ? "" : " The page for each value could not be recorded until the database is updated."}`
-        : "";
-      const liftedNote = lifted.length ? ` Lifted from the brochure: ${lifted.join(", ")}.` : "";
       setNotice(
-        `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.${stored.note ? ` ${stored.note}` : ""}${filledNote}${liftedNote}`,
+        brochureImportNotice({
+          pageCount: rows.length,
+          compressedNote: stored.note,
+          filled,
+          lifted,
+          provenanceStored,
+        }),
       );
       await router.invalidate();
     } catch (cause) {
