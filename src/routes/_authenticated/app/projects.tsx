@@ -807,6 +807,53 @@ function ProjectsPage() {
         compress: compressRenderedPages,
       });
       const originalPath = stored.path;
+
+      // Fill what the brochure states and the project does not have yet, with the
+      // page each value came from. A field he typed or uploaded is left alone, and
+      // a field the brochure does not state stays blank.
+      const [{ extractProjectFields }, { planProjectFill }, { shouldRetryWithoutProvenance }] =
+        await Promise.all([
+          import("@/lib/brochure-fields"),
+          import("@/lib/brochure-fill"),
+          import("@/lib/brochure-save-retry"),
+        ]);
+      const parseForFields = {
+        pageCount: pageTexts.length,
+        pages: pageTexts.map((text, index) => ({ pageIndex: index + 1, text })),
+        // Page images are not passed here: lifting the master plan out of a page
+        // is its own step, and a placeholder image would be a guess.
+        images: [],
+      };
+      const extraction = extractProjectFields(parseForFields);
+      const dossier = activeProject?.proposal_dossier;
+      const fillPlan = planProjectFill(extraction.fields, {
+        tagline: dossier?.tagline,
+        description: dossier?.overview_text,
+        amenities: (dossier?.overview_highlights ?? []).join("\n"),
+      });
+      const dossierPatch: Record<string, unknown> = {};
+      const filled: string[] = [];
+      if (fillPlan.updates.tagline) {
+        dossierPatch["tagline"] = fillPlan.updates.tagline;
+        filled.push(`tagline (page ${fillPlan.sources.tagline})`);
+      }
+      if (fillPlan.updates.description) {
+        dossierPatch["overview_text"] = fillPlan.updates.description;
+        filled.push(`overview (page ${fillPlan.sources.description})`);
+      }
+      if (fillPlan.updates.amenities) {
+        dossierPatch["overview_highlights"] = fillPlan.updates.amenities.split("\n");
+        filled.push(`amenities (page ${fillPlan.sources.amenities})`);
+      }
+      const fillPatch: Record<string, unknown> = {};
+      if (Object.keys(dossierPatch).length) {
+        fillPatch["proposal_dossier"] = { ...(dossier ?? {}), ...dossierPatch };
+        fillPatch["field_sources"] = {
+          ...((activeProject as unknown as { field_sources?: Record<string, number> })
+            ?.field_sources ?? {}),
+          ...fillPlan.sources,
+        };
+      }
       const written =
         mode === "append"
           ? appendBrochurePages(projectId, rows)
@@ -814,12 +861,30 @@ function ProjectsPage() {
       // The PDF's path goes in the same request that saves the pages: two
       // follow-up writes were skipped whenever the session check came back false,
       // and every upload left its PDF in storage with nothing pointing at it.
-      await persistBrochurePages(projectId, written, { brochure_pdf_path: originalPath });
-      updateProject(projectId, { brochure_pdf_path: originalPath } as never);
+      let projectFields: Record<string, unknown> = {
+        brochure_pdf_path: originalPath,
+        ...fillPatch,
+      };
+      // field_sources arrives with a migration. Until it is applied the pages and
+      // the copy still have to save, so a refusal that names that column is retried
+      // without the provenance and the notice says the page could not be recorded.
+      let provenanceStored = Boolean(fillPatch["field_sources"]);
+      try {
+        await persistBrochurePages(projectId, written, projectFields);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "";
+        if (!shouldRetryWithoutProvenance(message, Boolean(fillPatch["field_sources"]))) {
+          throw cause;
+        }
+        const { field_sources: _dropped, ...withoutSources } = projectFields;
+        projectFields = withoutSources;
+        await persistBrochurePages(projectId, written, projectFields);
+        provenanceStored = false;
+      }
+      updateProject(projectId, projectFields as never);
+      const filledNote = filled.length ? ` Filled from the brochure: ${filled.join(", ")}.` : "";
       setNotice(
-        stored.note
-          ? `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag. ${stored.note}`
-          : `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`,
+        `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.${stored.note ? ` ${stored.note}` : ""}${filledNote}`,
       );
       await router.invalidate();
     } catch (cause) {
