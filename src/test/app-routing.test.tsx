@@ -197,7 +197,9 @@ describe("Workspace store, PDF generation & backup workflow", () => {
       note: "Automated test offer",
       snapshot,
     });
-    expect(offer.status).toBe("sent");
+    // A new offer is a draft: nobody has sent it yet, and "sent" used to be the
+    // default, so every offer was born claiming to have gone out.
+    expect(offer.status).toBe("draft");
     const acceptedOffer = updateOfferStatus(offer.id, "accepted");
     expect(acceptedOffer.status).toBe("accepted");
     expect(listOffers().find((o) => o.id === offer.id)?.status).toBe("accepted");

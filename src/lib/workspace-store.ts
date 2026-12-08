@@ -2637,7 +2637,7 @@ export function buildOffer(input: Omit<OfferRecord, "id" | "created_at">): Offer
     ...input,
     offer_number: input.offer_number ?? `${prefix}-${year}-${seq}`,
     revision: input.revision ?? 1,
-    status: input.status ?? "sent",
+    status: input.status ?? "draft",
     approval_status:
       input.approval_status ?? (approvalCheck.requiresApproval ? "pending_approval" : "approved"),
     ...(approvalCheck.requiresApproval ? { approval_reason: approvalCheck.reason } : {}),

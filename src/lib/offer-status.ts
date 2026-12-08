@@ -1,5 +1,9 @@
 import type { OfferRecord, OfferStatus } from "./workspace-store";
 
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 /**
  * One place that decides how an offer's status is shown. A held offer is never
  * "sent": it waits on a discount decision, and every screen must say so.
@@ -10,9 +14,28 @@ export function offerIsHeldForApproval(
   return offer.approval_status === "pending_approval";
 }
 
-export function offerStatusLabel(offer: Pick<OfferRecord, "approval_status" | "status">): string {
+type StatusInput = Pick<OfferRecord, "approval_status" | "status"> & {
+  valid_until?: string | null;
+};
+
+/**
+ * The status as of today.
+ *
+ * An offer that has passed its validity date is expired, whether or not anything
+ * got round to writing that down: nothing runs on a timer, so the date is what
+ * makes it true. An accepted offer stays accepted - the client said yes.
+ */
+export function effectiveOfferStatus(offer: StatusInput, today: string): OfferStatus {
+  const stored = (offer.status ?? "draft") as OfferStatus;
+  if (stored === "accepted") return "accepted";
+  const until = (offer.valid_until ?? "").slice(0, 10);
+  if (until && until < today.slice(0, 10)) return "expired";
+  return stored;
+}
+
+export function offerStatusLabel(offer: StatusInput, today = todayIso()): string {
   if (offerIsHeldForApproval(offer)) return "Pending approval";
-  return offer.status ?? "sent";
+  return effectiveOfferStatus(offer, today);
 }
 
 export function offerStatusDotClass(status: OfferStatus): string {
@@ -22,17 +45,16 @@ export function offerStatusDotClass(status: OfferStatus): string {
   return "bg-rose-500";
 }
 
-export function offerStatusDotClassFor(
-  offer: Pick<OfferRecord, "approval_status" | "status">,
-): string {
+export function offerStatusDotClassFor(offer: StatusInput, today = todayIso()): string {
   if (offerIsHeldForApproval(offer)) return "bg-amber-500";
-  return offerStatusDotClass(offer.status ?? "sent");
+  return offerStatusDotClass(effectiveOfferStatus(offer, today));
 }
 
 /** Pipeline bucket key: held offers get their own bucket instead of inflating "sent". */
 export function offerPipelineStatus(
-  offer: Pick<OfferRecord, "approval_status" | "status">,
+  offer: StatusInput,
+  today = todayIso(),
 ): OfferStatus | "pending_approval" {
   if (offerIsHeldForApproval(offer)) return "pending_approval";
-  return offer.status ?? "sent";
+  return effectiveOfferStatus(offer, today);
 }
