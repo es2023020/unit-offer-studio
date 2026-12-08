@@ -167,25 +167,12 @@ describe("payment plan rules", () => {
     });
     expect(snapshot.unit.code).toBe(sampleUnit().code);
 
-    expect(
-      offerSetupIssues({
-        disclaimer: "",
-        masterPlanPath: null,
-        building: { code: "A", master_plan_x: null, master_plan_y: 50 },
-      }),
-    ).toEqual([
-      { key: "disclaimer", text: "The legal disclaimer line will be blank." },
+    // Only the site plan is a warning now: no disclaimer line, no pin.
+    expect(offerSetupIssues({ masterPlanPath: null })).toEqual([
       { key: "master_plan", text: "The site plan page will print without a plan." },
-      { key: "building_pin", text: "The site plan page will print without a pin for A." },
     ]);
 
-    expect(
-      offerSetupIssues({
-        disclaimer: "Prices subject to change.",
-        masterPlanPath: "northline/master.png",
-        building: { code: "A", master_plan_x: 20, master_plan_y: 30 },
-      }),
-    ).toEqual([]);
+    expect(offerSetupIssues({ masterPlanPath: "northline/master.png" })).toEqual([]);
   });
 
   it("keeps an offer snapshot unchanged when the source project changes", () => {

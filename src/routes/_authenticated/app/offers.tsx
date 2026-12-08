@@ -313,17 +313,7 @@ function OffersPage() {
   }, [planIds, selectablePlans]);
   const selectedBuilding = buildings.find((item) => item.id === selectedUnit?.building_id) ?? null;
   const setupIssues = project
-    ? offerSetupIssues({
-        disclaimer: project.disclaimer,
-        masterPlanPath: project.master_plan_path,
-        building: selectedBuilding
-          ? {
-              code: selectedBuilding.code,
-              master_plan_x: selectedBuilding.master_plan_x,
-              master_plan_y: selectedBuilding.master_plan_y,
-            }
-          : null,
-      })
+    ? offerSetupIssues({ masterPlanPath: project.master_plan_path })
     : [];
 
   // An offer must never outlive the price it quotes, so its validity starts from the
@@ -480,15 +470,9 @@ function OffersPage() {
       setError("This unit’s building record is missing.");
       return;
     }
-    const issues = offerSetupIssues({
-      disclaimer: project.disclaimer,
-      masterPlanPath: project.master_plan_path,
-      building: {
-        code: building.code,
-        master_plan_x: building.master_plan_x,
-        master_plan_y: building.master_plan_y,
-      },
-    });
+    // The disclaimer and the building pin are not checked: he decided on Dec 8 that a
+    // disclaimer is optional and a pin only exists when he sends a numbered plan.
+    const issues = offerSetupIssues({ masterPlanPath: project.master_plan_path });
     // Warnings, not gates, unless the admin has said this project is ready to
     // send: then an unfinished disclaimer or a missing pin has to be fixed first.
     if (project.ready_to_send && issues.length) {

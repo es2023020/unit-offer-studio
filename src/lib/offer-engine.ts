@@ -445,42 +445,31 @@ export function evaluateDiscountApproval(
  * one row at a time.
  */
 export type OfferSetupIssue = {
-  key: "disclaimer" | "master_plan" | "building_pin";
+  key: "master_plan";
   /** What the PDF will show in its place. */
   text: string;
 };
 
+/**
+ * What the printed offer will show blank: the site plan page.
+ *
+ * The legal disclaimer and the building pin are not checked here any more, by the
+ * user's decision on Dec 8: the disclaimer is optional, and a pin is only possible
+ * when he has sent a numbered master plan, so its absence is not a fault. What is
+ * left is the site plan, which the brochure import now lifts for him.
+ *
+ * A warning, not a gate, unless the admin has marked the project ready to send.
+ */
 export function offerSetupIssues(input: {
-  disclaimer: string;
   masterPlanPath: string | null | undefined;
-  building: { code?: string; master_plan_x: number | null; master_plan_y: number | null } | null;
 }): OfferSetupIssue[] {
-  const issues: OfferSetupIssue[] = [];
-  if (!input.disclaimer.trim()) {
-    issues.push({
-      key: "disclaimer",
-      text: "The legal disclaimer line will be blank.",
-    });
-  }
-  if (!input.masterPlanPath) {
-    issues.push({
+  if (input.masterPlanPath) return [];
+  return [
+    {
       key: "master_plan",
       text: "The site plan page will print without a plan.",
-    });
-  }
-  if (!input.building) {
-    issues.push({
-      key: "building_pin",
-      text: "This unit\u2019s building record is missing, so the site plan page will print without a pin.",
-    });
-  } else if (input.building.master_plan_x === null || input.building.master_plan_y === null) {
-    const code = (input.building.code ?? "").trim();
-    issues.push({
-      key: "building_pin",
-      text: `The site plan page will print without a pin for ${code || "this building"}.`,
-    });
-  }
-  return issues;
+    },
+  ];
 }
 
 /**

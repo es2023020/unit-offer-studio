@@ -1764,7 +1764,6 @@ function ProjectsPage() {
             <div className="mb-5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
               {projectReadiness({
                 project: activeProject,
-                buildings: projectBuildings,
                 types: projectTypes,
                 accessPage,
                 unitPlanPage,
