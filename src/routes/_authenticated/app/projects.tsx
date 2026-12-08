@@ -703,8 +703,11 @@ function ProjectsPage() {
       setError("Choose a PDF brochure or one or more image files.");
       return;
     }
-    if (tooLarge(files)) {
-      setError(`Files must be ${MAX_UPLOAD_LABEL} or smaller.`);
+    // A PDF is never refused for its size: it is rendered here and only the
+    // pieces are uploaded. Images are uploaded as they are, so they do have to
+    // fit under the ceiling.
+    if (allImages && tooLarge(files)) {
+      setError(`Each image must be ${MAX_UPLOAD_LABEL} or smaller.`);
       return;
     }
     setBusy(true);
@@ -754,10 +757,7 @@ function ProjectsPage() {
         return;
       }
 
-      const [{ renderPdfPages, extractPdfPageTexts }, originalPath] = await Promise.all([
-        import("@/lib/pdf-pages"),
-        uploadProjectAsset(projectId, "brochure", firstFile),
-      ]);
+      const { renderPdfPages, extractPdfPageTexts } = await import("@/lib/pdf-pages");
       const [images, pageTexts] = await Promise.all([
         renderPdfPages(firstFile, { scale: 1.4 }),
         extractPdfPageTexts(firstFile),
@@ -789,6 +789,24 @@ function ProjectsPage() {
           use_studio_layout: slot === "branded_apartments",
         });
       }
+      // The archive is decided after the pages exist: the file itself when it
+      // fits, a compressed copy built from these pages when it does not. Uploading
+      // the whole PDF first meant a brochure over the ceiling failed at storage and
+      // took the page extraction with it.
+      const [{ storeBrochureOriginal }, { compressRenderedPages }] = await Promise.all([
+        import("@/lib/brochure-original"),
+        import("@/lib/pdf-compress"),
+      ]);
+      const stored = await storeBrochureOriginal(firstFile, images, {
+        upload: (blob, name) =>
+          uploadProjectAsset(
+            projectId,
+            "brochure",
+            new File([blob], name, { type: "application/pdf" }),
+          ),
+        compress: compressRenderedPages,
+      });
+      const originalPath = stored.path;
       const written =
         mode === "append"
           ? appendBrochurePages(projectId, rows)
@@ -799,7 +817,9 @@ function ProjectsPage() {
       await persistBrochurePages(projectId, written, { brochure_pdf_path: originalPath });
       updateProject(projectId, { brochure_pdf_path: originalPath } as never);
       setNotice(
-        `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`,
+        stored.note
+          ? `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag. ${stored.note}`
+          : `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.`,
       );
       await router.invalidate();
     } catch (cause) {
