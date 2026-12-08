@@ -74,10 +74,13 @@ function installFetch(options: { role?: string; failOnUnitBatch?: number } = {})
   return calls;
 }
 
-function request(file: File, options: { token?: string | null; removeMissing?: boolean } = {}) {
+function request(
+  file: File,
+  options: { token?: string | null; removeMissing?: boolean; projectId?: string } = {},
+) {
   const form = new FormData();
   form.append("file", file);
-  form.append("projectId", PROJECT);
+  form.append("projectId", options.projectId ?? PROJECT);
   form.append("mapping", JSON.stringify(suggestMapping(HEADERS)));
   form.append("removeMissing", String(options.removeMissing ?? false));
   const token = options.token === undefined ? "token" : options.token;
@@ -189,8 +192,10 @@ describe("reading the company's existing rows before planning", () => {
       const method = (init?.method ?? "GET").toUpperCase();
       const headers = (init?.headers ?? {}) as Record<string, string>;
       if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
-      if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
-      if (url.includes("/rest/v1/projects") && method === "GET") return json([]);
+      if (url.includes("/rest/v1/memberships"))
+        return json([{ company_id: COMPANY, role: "admin" }]);
+      if (url.includes("/rest/v1/projects") && method === "GET")
+        return json([{ id: PROJECT, name: "Probe Four Tower" }]);
       if (url.includes("/rest/v1/buildings") && method === "GET") return json([]);
       if (url.includes("/rest/v1/building_types") && method === "GET") return json([]);
       if (url.includes("/rest/v1/units") && method === "GET") {
@@ -202,7 +207,7 @@ describe("reading the company's existing rows before planning", () => {
           status: 206,
           headers: {
             "content-type": "application/json",
-            "content-range": `${from}-${(to ?? 0)}/${all.length}`,
+            "content-range": `${from}-${to ?? 0}/${all.length}`,
           },
         });
       }
@@ -221,12 +226,16 @@ describe("reading the company's existing rows before planning", () => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
-      if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+      if (url.includes("/rest/v1/memberships"))
+        return json([{ company_id: COMPANY, role: "admin" }]);
       if (url.includes("/rest/v1/units") && method === "GET") {
-        return new Response(JSON.stringify([{ id: "unit-0", project_id: PROJECT, code: "EXISTING-0" }]), {
-          status: 206,
-          headers: { "content-type": "application/json", "content-range": "0-0/1400" },
-        });
+        return new Response(
+          JSON.stringify([{ id: "unit-0", project_id: PROJECT, code: "EXISTING-0" }]),
+          {
+            status: 206,
+            headers: { "content-type": "application/json", "content-range": "0-0/1400" },
+          },
+        );
       }
       if (method === "GET") return json([]);
       return json([{ id: "created-1" }]);
@@ -237,5 +246,21 @@ describe("reading the company's existing rows before planning", () => {
     expect(response.status).toBeGreaterThanOrEqual(400);
     const body = (await response.json()) as { message?: string };
     expect(body.message ?? "").toMatch(/partial read|Read 1 of 1400/i);
+  });
+});
+
+describe("importing into a project that is not the caller's", () => {
+  it("refuses instead of writing units against another company's project", async () => {
+    const calls = installFetch();
+    const response = await handleUnitsImport(
+      request(csv(3), { projectId: "00000000-0000-0000-0000-000000000099" }),
+    );
+
+    expect(response.status).toBe(404);
+    const body = (await response.json()) as { error?: string };
+    expect(body.error).toBe("not_found");
+    expect(
+      calls.some((call) => call.method === "POST" && call.url.includes("/rest/v1/units")),
+    ).toBe(false);
   });
 });

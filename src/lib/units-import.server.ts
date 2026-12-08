@@ -40,7 +40,9 @@ function jsonResponse(body: unknown, status = 200): Response {
 function config(): SupabaseConfig | null {
   const url = (process.env["SUPABASE_URL"] ?? "").trim().replace(/\/+$/, "");
   const anonKey = (
-    process.env["SUPABASE_ANON_KEY"] ?? process.env["SUPABASE_PUBLISHABLE_KEY"] ?? ""
+    process.env["SUPABASE_ANON_KEY"] ??
+    process.env["SUPABASE_PUBLISHABLE_KEY"] ??
+    ""
   ).trim();
   const serviceKey = (process.env["SUPABASE_SERVICE_ROLE_KEY"] ?? "").trim();
   if (!url || !anonKey || !serviceKey) return null;
@@ -72,7 +74,10 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
     userId = account.id;
     email = account.email ?? "";
   } catch {
-    return jsonResponse({ error: "session_expired", message: "Could not confirm your session." }, 401);
+    return jsonResponse(
+      { error: "session_expired", message: "Could not confirm your session." },
+      401,
+    );
   }
   if (!userId) return jsonResponse({ error: "session_expired", message: "Sign in." }, 401);
 
@@ -91,7 +96,6 @@ async function identify(request: Request, cfg: SupabaseConfig): Promise<Caller |
     role: membership.role ?? "agent",
   };
 }
-
 
 /**
  * Read a whole table, not the first page of it.
@@ -233,7 +237,10 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
     try {
       mapping = JSON.parse(mappingRaw) as ImportMapping;
     } catch {
-      return jsonResponse({ error: "bad_request", message: "The column mapping was not readable." }, 400);
+      return jsonResponse(
+        { error: "bad_request", message: "The column mapping was not readable." },
+        400,
+      );
     }
   }
 
@@ -261,28 +268,28 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
   let buildingTypes: Array<Record<string, unknown>>;
   let units: Array<Record<string, unknown>>;
   try {
-  [projects, buildings, buildingTypes, units] = await Promise.all([
-    restAll<{ id: string; name: string }>(
-      cfg,
-      `projects?company_id=eq.${company}&select=id,name&order=id`,
-      "projects",
-    ),
-    restAll<Record<string, unknown>>(
-      cfg,
-      `buildings?company_id=eq.${company}&select=*&order=id`,
-      "buildings",
-    ),
-    restAll<Record<string, unknown>>(
-      cfg,
-      `building_types?company_id=eq.${company}&select=*&order=id`,
-      "building types",
-    ),
-    restAll<Record<string, unknown>>(
-      cfg,
-      `units?company_id=eq.${company}&select=*&order=id`,
-      "units",
-    ),
-  ]);
+    [projects, buildings, buildingTypes, units] = await Promise.all([
+      restAll<{ id: string; name: string }>(
+        cfg,
+        `projects?company_id=eq.${company}&select=id,name&order=id`,
+        "projects",
+      ),
+      restAll<Record<string, unknown>>(
+        cfg,
+        `buildings?company_id=eq.${company}&select=*&order=id`,
+        "buildings",
+      ),
+      restAll<Record<string, unknown>>(
+        cfg,
+        `building_types?company_id=eq.${company}&select=*&order=id`,
+        "building types",
+      ),
+      restAll<Record<string, unknown>>(
+        cfg,
+        `units?company_id=eq.${company}&select=*&order=id`,
+        "units",
+      ),
+    ]);
   } catch (cause) {
     // A read that could not be completed is reported as itself: planning against
     // a partial table would re-import rows that already exist.
@@ -292,6 +299,16 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
         message: cause instanceof Error ? cause.message : "Could not read the current units.",
       },
       500,
+    );
+  }
+
+  // The project the sheet is imported into has to be the caller's own. Without
+  // this the rows would carry the caller's company while pointing at another
+  // company's project, which is a reference nobody can resolve or clean up.
+  if (projectId && !projects.some((project) => project.id === projectId)) {
+    return jsonResponse(
+      { error: "not_found", message: "That project is not in your company." },
+      404,
     );
   }
 
@@ -352,10 +369,7 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
   const createdTypeIds = new Map<string, string>();
   const writtenUnitIds: string[] = [];
 
-  const insertOne = async (
-    table: string,
-    row: Record<string, unknown>,
-  ): Promise<string | null> => {
+  const insertOne = async (table: string, row: Record<string, unknown>): Promise<string | null> => {
     const saved = await rest<Array<{ id?: string }>>(cfg, table, {
       method: "POST",
       body: [{ ...row, company_id: caller.companyId }],
@@ -417,18 +431,26 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
     }
 
     for (const change of plan.changed) {
-      await rest(cfg, `units?id=eq.${encodeURIComponent(change.unitId)}&company_id=eq.${encodeURIComponent(caller.companyId)}`, {
-        method: "PATCH",
-        body: change.patch,
-        prefer: "return=minimal",
-      });
+      await rest(
+        cfg,
+        `units?id=eq.${encodeURIComponent(change.unitId)}&company_id=eq.${encodeURIComponent(caller.companyId)}`,
+        {
+          method: "PATCH",
+          body: change.patch,
+          prefer: "return=minimal",
+        },
+      );
     }
     if (removeMissing && plan.missing.length) {
       const ids = plan.missing.map((unit) => encodeURIComponent(unit.id)).join(",");
-      await rest(cfg, `units?id=in.(${ids})&company_id=eq.${encodeURIComponent(caller.companyId)}`, {
-        method: "DELETE",
-        prefer: "return=minimal",
-      });
+      await rest(
+        cfg,
+        `units?id=in.(${ids})&company_id=eq.${encodeURIComponent(caller.companyId)}`,
+        {
+          method: "DELETE",
+          prefer: "return=minimal",
+        },
+      );
     }
   } catch (cause) {
     // Nothing half-imported: the rows this run wrote are removed before the error
@@ -441,10 +463,14 @@ export async function handleUnitsImport(request: Request): Promise<Response> {
             .slice(index, index + 400)
             .map((id) => encodeURIComponent(id))
             .join(",");
-          await rest(cfg, `units?id=in.(${ids})&company_id=eq.${encodeURIComponent(caller.companyId)}`, {
-            method: "DELETE",
-            prefer: "return=minimal",
-          });
+          await rest(
+            cfg,
+            `units?id=in.(${ids})&company_id=eq.${encodeURIComponent(caller.companyId)}`,
+            {
+              method: "DELETE",
+              prefer: "return=minimal",
+            },
+          );
         }
       } catch {
         rollbackFailed = true;
