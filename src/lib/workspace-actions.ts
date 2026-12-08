@@ -123,6 +123,17 @@ export async function saveBuildingPatch(id: string, values: Record<string, unkno
   await patch("buildings", id, values);
 }
 
+/**
+ * Write a building's pin on the numbered plan to the database.
+ *
+ * The store is not touched here: the click already put the pin under the cursor,
+ * and several clicks in a row each own their own write. Re-applying an older
+ * position from this side is how a fast operator would watch a pin jump back.
+ */
+export async function saveBuildingPin(id: string, x: number, y: number): Promise<void> {
+  await patch("buildings", id, { master_plan_x: x, master_plan_y: y });
+}
+
 export async function saveBuildingDelete(id: string): Promise<void> {
   deleteBuilding(id);
   await remove("buildings", id);

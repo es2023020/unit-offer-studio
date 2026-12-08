@@ -38,6 +38,7 @@ import { createUploadGate } from "@/lib/upload-gate";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
 import { brochurePagesToSign, stillExists } from "@/lib/project-presence";
+import { createPinWriter } from "@/lib/building-pin";
 import { projectSetupChanges } from "@/lib/project-setup-diff";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import { brochurePagesClaim, brochureProgressNotice } from "@/lib/brochure-import-notice";
@@ -49,6 +50,8 @@ import {
 import {
   saveBrochurePageDelete,
   saveBuildingDelete,
+  saveBuildingPatch,
+  saveBuildingPin,
   saveBuildingTypeDelete,
   saveBuildingTypePatch,
   saveNewBuilding,
@@ -454,6 +457,45 @@ function ProjectsPage() {
   // objects in the bucket and the database keeps the second, orphaning the first.
   const masterPlanGate = useRef(createUploadGate());
   const unnumberedPlanGate = useRef(createUploadGate());
+
+  // Pins are placed by clicking, often eleven buildings in a row. The writes are
+  // chained per building so the last click is what the database keeps, and a slow
+  // write for one building can never land on another.
+  const pinWriter = useRef(
+    createPinWriter(async (buildingId, x, y) => {
+      await saveBuildingPin(buildingId, x, y);
+    }),
+  );
+  // Which click the notice belongs to: an earlier write finishing late must not
+  // announce itself as the last thing the operator did.
+  const latestPinWrite = useRef(0);
+
+  function persistPin(building: { id: string; code: string }, x: number, y: number) {
+    const ticket = ++latestPinWrite.current;
+    void pinWriter.current.write(building.id, x, y).then(
+      () => {
+        if (ticket === latestPinWrite.current) {
+          setNotice(`Building ${building.code} pin saved (${x}%, ${y}%).`);
+        }
+      },
+      (cause: unknown) => {
+        setError(
+          `Building ${building.code} pin was not saved: ${
+            cause instanceof Error ? cause.message : "the server refused the write"
+          } It stays on this screen until you reload.`,
+        );
+      },
+    );
+  }
+
+  async function assignFloorPlanType(buildingId: string, buildingTypeId: string | null) {
+    try {
+      await saveBuildingPatch(buildingId, { building_type_id: buildingTypeId });
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That floor-plan type was not saved.");
+    }
+  }
 
   async function uploadMasterPlan(file: File | undefined) {
     if (!activeProject || !file) return;
@@ -1486,7 +1528,7 @@ function ProjectsPage() {
     if (url) setFloorPlanPreview({ name: type.name, url });
   }
 
-  async function placeBuildingPin(event: MouseEvent<HTMLDivElement>) {
+  function placeBuildingPin(event: MouseEvent<HTMLDivElement>) {
     if (!activeProject || !selectedBuilding || !masterPlanUrl || !isAdmin) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
@@ -1499,8 +1541,10 @@ function ProjectsPage() {
         Math.max(0, Math.min(100, ((event.clientY - bounds.top) / bounds.height) * 100)) * 100,
       ) / 100;
     updateBuilding(selectedBuilding.id, { master_plan_x: x, master_plan_y: y });
-    setNotice(`Building ${selectedBuilding.code} pin saved (${x}%, ${y}%).`);
-    await router.invalidate();
+    // The pin is under the cursor already; this is the write that makes it survive
+    // a reload. Re-reading the workspace here would put the old position back while
+    // the write is still in flight.
+    persistPin({ id: selectedBuilding.id, code: selectedBuilding.code }, x, y);
   }
 
   if (!projects.length) {
@@ -2268,10 +2312,7 @@ function ProjectsPage() {
                       <Select
                         disabled={!isAdmin}
                         onValueChange={(value) => {
-                          updateBuilding(building.id, {
-                            building_type_id: value === "none" ? null : value,
-                          });
-                          void router.invalidate();
+                          void assignFloorPlanType(building.id, value === "none" ? null : value);
                         }}
                         value={building.building_type_id ?? "none"}
                       >
