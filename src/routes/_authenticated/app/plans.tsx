@@ -570,7 +570,7 @@ function PlansPage() {
         },
       });
       if (response.task !== "extract_plan") {
-        throw new Error("Unexpected OpenRouter response.");
+        throw new Error("Unexpected response from the AI service.");
       }
       applyExtractedPlan(response.data);
       setNotice(
@@ -865,7 +865,6 @@ function PlansPage() {
               <div>
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
                   <Sparkles aria-hidden="true" className="size-3.5" /> AI & File Plan Importer
-                  (OpenRouter)
                 </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   Paste developer payment terms or upload a PDF, screenshot, text, or JSON plan to

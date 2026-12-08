@@ -139,7 +139,7 @@ function SettingsPage() {
       aiLanguage: aiLanguage || "English",
     });
     setAiModel(cleanModel);
-    setNotice("OpenRouter AI preferences saved.");
+    setNotice("AI preferences saved.");
     await router.invalidate();
   }
 
@@ -331,10 +331,10 @@ function SettingsPage() {
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/80 pb-4">
             <div>
               <h2 className="flex items-center gap-2 text-lg font-semibold">
-                <Sparkles aria-hidden="true" className="size-4 text-primary" /> OpenRouter AI
+                <Sparkles aria-hidden="true" className="size-4 text-primary" /> AI
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Choose the OpenRouter model used to extract PDFs, parse payment plans, and draft
+                Choose the model used to extract PDFs, parse payment plans, and draft
                 proposal notes.
               </p>
             </div>
@@ -390,7 +390,7 @@ function SettingsPage() {
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="settings-ai-model-slug">Model ID (OpenRouter slug)</Label>
+                <Label htmlFor="settings-ai-model-slug">Model ID</Label>
                 <Input
                   disabled={!isAdmin}
                   id="settings-ai-model-slug"

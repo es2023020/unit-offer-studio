@@ -310,7 +310,7 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
     return jsonResponse(
       {
         error:
-          "OPENROUTER_API_KEY is not configured on the server. Add it to your environment secrets and restart.",
+          "The AI key is not configured on the server. Add it to your environment secrets and restart.",
       },
       503,
     );

@@ -1264,7 +1264,7 @@ function ProjectsPage() {
         },
       });
       if (response.task !== "extract_project") {
-        throw new Error("Unexpected response format from OpenRouter.");
+        throw new Error("Unexpected response format from the AI service.");
       }
       setExtractedSetup(response.data);
       // An import that leaves no brochure pages leaves no spreads either: the
@@ -2095,7 +2095,7 @@ function ProjectsPage() {
                   <div>
                     <p className="flex items-center gap-1.5 text-sm font-semibold">
                       <Sparkles aria-hidden="true" className="size-4 text-primary" />
-                      AI Brochure & Fact-Sheet Extractor (OpenRouter)
+                      AI Brochure & Fact-Sheet Extractor
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       Drop a brochure PDF, site fact-sheet image, or paste notes to extract

@@ -27,7 +27,7 @@ export async function fetchOpenRouterStatus(): Promise<OpenRouterStatusResponse>
     headers: { "X-Requested-With": "UnitOfferStudio", ...(await aiAuthHeaders()) },
   });
   if (!response.ok) {
-    throw new Error("Could not check OpenRouter configuration status.");
+    throw new Error("Could not check the AI configuration status.");
   }
   return (await response.json()) as OpenRouterStatusResponse;
 }
@@ -58,7 +58,7 @@ export async function runOpenRouterTask(
     throw new Error(msg);
   }
   if (!body || !("task" in body)) {
-    throw new Error("Unexpected response format from OpenRouter proxy.");
+    throw new Error("Unexpected response format from the AI service.");
   }
   return body;
 }
