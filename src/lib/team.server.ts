@@ -5,9 +5,12 @@
  * service role, which never leaves the server:
  *
  *   POST /api/provision/first-admin  — the operator creates a company and its
- *     first admin. Guarded by PROVISION_SECRET (a header the browser never has)
- *     and refuses once any admin exists anywhere, so it cannot mint a second
- *     tenant or a second admin.
+ *     first admin. Guarded by PROVISION_SECRET (a header the browser never has).
+ *     It never joins an existing company, so it cannot add a second admin to one,
+ *     and it refuses an address that already belongs to a company and a company
+ *     name that is already taken. Nothing else stops a second company: this one
+ *     call is how a new customer is onboarded today. (This comment used to say it
+ *     refused once any admin existed, which the body below never did.)
  *
  *   POST /api/team/agents            — a signed-in admin creates an agent in
  *     their own company. The company comes from the caller's membership, the
