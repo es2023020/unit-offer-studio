@@ -43,6 +43,7 @@ import { matchPlanIds } from "@/lib/offer-plan-match";
 import { reviseSeed } from "@/lib/offer-revise";
 import { saveNewOffer } from "@/lib/offer-create";
 import { standardExtraCosts } from "@/lib/standard-extra-costs";
+import { extraCostsCaption } from "@/lib/offer-extra-costs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -2439,6 +2440,22 @@ function OfferDocument({
                   </p>
                 </div>
               </div>
+              {normaliseExtraCosts(snapshot.extraCosts).length ? (
+                <div className="border-t border-border/70 px-6 pb-6 pt-4 text-sm">
+                  <p className="text-xs font-semibold uppercase" style={{ color: brandColor }}>
+                    Charged separately
+                  </p>
+                  <ul className="mt-1 space-y-1 tabular-nums">
+                    {normaliseExtraCosts(snapshot.extraCosts).map((cost, index) => (
+                      <li className="flex justify-between gap-3" key={`${cost.label}-${index}`}>
+                        <span>{cost.label}</span>
+                        <span>{formatCurrency(cost.amount, currency)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-xs italic text-muted-foreground">{extraCostsCaption()}</p>
+                </div>
+              ) : null}
             </section>
           );
         }
