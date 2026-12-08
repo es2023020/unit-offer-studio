@@ -677,8 +677,80 @@ async function bannedUserIds(cfg: SupabaseConfig): Promise<Set<string> | null> {
   }
 }
 
-async function handleMembers(cfg: SupabaseConfig, caller: Caller): Promise<Response> {
-  // The caller's own token: the memberships policy lets a member read their
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Remove a member for good.
+ *
+ * Deactivating keeps the row, so a company had no way to take someone off the
+ * team at all. This deletes the account itself; the membership row follows by
+ * the cascade on auth.users. It takes exactly one account id, and only an
+ * administrator of the same company can call it.
+ */
+async function handleRemoveMember(
+  request: Request,
+  cfg: SupabaseConfig,
+  caller: Caller,
+): Promise<Response> {
+  if (caller.role !== "admin") {
+    return jsonResponse(
+      { error: "not_allowed", message: "Only an administrator can remove a team member." },
+      403,
+    );
+  }
+  const body = await readJson(request);
+  const userId = text(body["user_id"]);
+  if (!userId) return badRequest("Choose whose account to remove.");
+  // One id, in the shape an id has. Nothing here takes a list or a pattern.
+  if (!UUID_PATTERN.test(userId)) return badRequest("That is not an account id.");
+  if (userId === caller.id) return badRequest("You cannot remove your own account.");
+  const target = await targetInCompany(cfg, caller, userId);
+  if (!target) {
+    return jsonResponse({ error: "not_found", message: "That person is not on your team." }, 404);
+  }
+  if (target.role === "admin") {
+    const admins = await serviceRest(
+      cfg,
+      `memberships?company_id=eq.${encodeURIComponent(caller.companyId)}&role=eq.admin&select=user_id`,
+      "GET",
+    );
+    if (admins.ok && Array.isArray(admins.data) && admins.data.length <= 1) {
+      return badRequest("A company needs at least one administrator.");
+    }
+  }
+  const res = await fetch(`${cfg.url}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+    headers: { apikey: cfg.serviceKey, Authorization: `Bearer ${cfg.serviceKey}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    return jsonResponse(
+      {
+        error: "remove_failed",
+        message: messageFrom(
+          data,
+          "That account could not be removed. Deactivating it keeps them out.",
+        ),
+      },
+      400,
+    );
+  }
+  const auditError = await recordAudit(
+    { url: cfg.url, serviceKey: cfg.serviceKey },
+    caller.companyId,
+    { id: caller.id, email: caller.email },
+    {
+      action: "member.removed",
+      entityType: "membership",
+      entityId: userId,
+      summary: `Removed ${target.email ?? "a member"} from the company.`,
+    },
+  );
+  return jsonResponse({ user_id: userId, removed: true, ...(auditError ? { auditError } : {}) });
+}
+
+async function handleMembers(cfg: SupabaseConfig, caller: Caller): Promise<Response> {  // The caller's own token: the memberships policy lets a member read their
   // company's members and nothing else.
   const res = await fetch(
     `${cfg.url}/rest/v1/memberships?company_id=eq.${encodeURIComponent(caller.companyId)}&select=user_id,email,name,role,created_at&order=created_at.asc`,
@@ -738,6 +810,9 @@ export async function handleTeamRequest(request: Request): Promise<Response> {
   }
   if (path === "/api/team/agents/password" && request.method === "POST") {
     return handleSetPassword(request, cfg, caller);
+  }
+  if (path === "/api/team/members" && request.method === "DELETE") {
+    return handleRemoveMember(request, cfg, caller);
   }
   if (path === "/api/team/agents/status" && request.method === "POST") {
     return handleSetStatus(request, cfg, caller);

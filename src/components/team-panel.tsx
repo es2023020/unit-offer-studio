@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { KeyRound, Loader2, UserMinus, UserPlus, Users, UserCheck } from "lucide-react";
+import { KeyRound, Loader2, Trash2, UserMinus, UserPlus, Users, UserCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import {
   generatePassword,
   inviteByEmail,
   listTeam,
+  removeMember,
   resetAgentPassword,
   setAgentActive,
   type TeamList,
@@ -134,8 +135,7 @@ export function TeamPanel() {
     }
   }
 
-  async function handleActive(userId: string, active: boolean, label: string) {
-    if (!active && !window.confirm(`Deactivate ${label}? They will not be able to sign in.`)) {
+  async function handleActive(userId: string, active: boolean, label: string) {    if (!active && !window.confirm(`Deactivate ${label}? They will not be able to sign in.`)) {
       return;
     }
     setNotice(null);
@@ -151,6 +151,30 @@ export function TeamPanel() {
       setNotice({
         kind: "error",
         text: cause instanceof Error ? cause.message : "That account was not changed.",
+      });
+    } finally {
+      setWorkingId(null);
+    }
+  }
+
+  async function handleRemove(userId: string, label: string) {
+    if (
+      !window.confirm(
+        `Remove ${label}? The account is deleted and they lose access to this company. This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setNotice(null);
+    setWorkingId(userId);
+    try {
+      await removeMember(userId);
+      setNotice({ kind: "ok", text: `${label} was removed from the team.` });
+      await load();
+    } catch (cause) {
+      setNotice({
+        kind: "error",
+        text: cause instanceof Error ? cause.message : "That account was not removed.",
       });
     } finally {
       setWorkingId(null);
@@ -409,6 +433,17 @@ export function TeamPanel() {
                             <UserMinus aria-hidden="true" className="size-3.5" /> Deactivate
                           </>
                         )}
+                      </Button>
+                    ) : null}
+                    {!isSelf ? (
+                      <Button
+                        disabled={working}
+                        onClick={() => void handleRemove(member.user_id, member.email)}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <Trash2 aria-hidden="true" className="size-3.5" /> Remove
                       </Button>
                     ) : null}
                   </div>

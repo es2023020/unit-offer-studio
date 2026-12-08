@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   createAgent: vi.fn(),
   listTeam: vi.fn(),
   setAgentActive: vi.fn(),
+  removeMember: vi.fn(),
 }));
 
 vi.mock("@/lib/team", async (importOriginal) => {
@@ -157,5 +158,26 @@ describe("TeamPanel", () => {
     await waitFor(() => expect(mocks.setAgentActive).toHaveBeenCalledWith("u2", false));
     expect(await screen.findByText(/Deactivated, cannot sign in/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Reactivate/ })).toBeTruthy();
+  });
+
+  it("removes a member for good once the admin confirms", async () => {
+    const team = {
+      members: [
+        { user_id: "u1", email: "a@one.test", name: "A", role: "admin", created_at: "2026-12-01", active: true },
+        { user_id: "u2", email: "b@one.test", name: "B", role: "agent", created_at: "2026-12-02", active: true },
+      ],
+      you: "u1",
+      role: "admin",
+    };
+    const after = { ...team, members: [team.members[0]!] };
+    mocks.listTeam.mockResolvedValueOnce(team).mockResolvedValue(after);
+    mocks.removeMember.mockResolvedValue({ user_id: "u2", removed: true });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<TeamPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+
+    await waitFor(() => expect(mocks.removeMember).toHaveBeenCalledWith("u2"));
+    await waitFor(() => expect(screen.getByText("1 member")).toBeTruthy());
   });
 });

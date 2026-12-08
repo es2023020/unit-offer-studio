@@ -18,7 +18,7 @@ export type TeamMember = {
 
 export type TeamList = { members: TeamMember[]; you: string; role: "admin" | "agent" };
 
-async function call<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
+async function call<T>(path: string, method: "GET" | "POST" | "DELETE", body?: unknown): Promise<T> {
   const token = await accessToken();
   if (!token) throw new SessionExpiredError();
 
@@ -72,6 +72,14 @@ export function resetAgentPassword(userId: string, password: string): Promise<un
 
 export function setAgentActive(userId: string, active: boolean): Promise<unknown> {
   return call("/api/team/agents/status", "POST", { user_id: userId, active });
+}
+
+/**
+ * Remove a member for good. One account id, never a list: the server refuses
+ * anything else, and only an administrator can call it at all.
+ */
+export function removeMember(userId: string): Promise<{ user_id: string; removed: boolean }> {
+  return call("/api/team/members", "DELETE", { user_id: userId });
 }
 
 /** A password an admin can read out to the agent once. No ambiguous characters. */
