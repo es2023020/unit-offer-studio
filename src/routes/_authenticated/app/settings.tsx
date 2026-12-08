@@ -53,6 +53,7 @@ import {
   updateWorkspaceSettings,
   type AppRole,
 } from "@/lib/workspace-store";
+import { companySettingsPayload, saveCompanySettings } from "@/lib/workspace-write";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 
 export const Route = createFileRoute("/_authenticated/app/settings")({
@@ -82,6 +83,7 @@ export const Route = createFileRoute("/_authenticated/app/settings")({
     })),
   component: SettingsPage,
 });
+
 
 function SettingsPage() {
   const { currentUser, settings, members, invites, auditLogs } = Route.useLoaderData();
@@ -125,6 +127,12 @@ function SettingsPage() {
       defaultOfferValidityDays: parsedDays,
     });
     setValidityDays(String(parsedDays));
+    try {
+      await saveCompanySettings(companySettingsPayload(getWorkspaceSettings()));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The settings were not saved.");
+      return;
+    }
     setNotice("Workspace preferences saved.");
     await router.invalidate();
   }
@@ -139,6 +147,12 @@ function SettingsPage() {
       aiLanguage: aiLanguage || "English",
     });
     setAiModel(cleanModel);
+    try {
+      await saveCompanySettings(companySettingsPayload(getWorkspaceSettings()));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The settings were not saved.");
+      return;
+    }
     setNotice("AI preferences saved.");
     await router.invalidate();
   }

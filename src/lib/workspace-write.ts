@@ -398,3 +398,36 @@ export async function importUnitsFromSheet(
   }
   return payload as ImportSummary;
 }
+
+/**
+ * Save the company's settings on the server.
+ *
+ * The store updates the browser copy first so the screen answers at once, but the
+ * company's settings live in `companies.settings`, shared by everyone in the
+ * company, and the route is where "only an administrator writes them" is enforced.
+ * Per-user interface preferences - the theme - are not company settings and stay in
+ * the browser.
+ */
+export async function saveCompanySettings(settings: Record<string, unknown>): Promise<void> {
+  await request("/api/workspace/settings", "PATCH", { settings });
+}
+
+/**
+ * The part of the settings that belongs to the company.
+ *
+ * The theme and anything else personal stay in the browser: two people in one
+ * company should not change each other's dark mode by saving the AI model.
+ */
+export function companySettingsPayload(settings: {
+  companyName?: string;
+  defaultOfferValidityDays?: number;
+  aiModel?: string;
+  aiLanguage?: string;
+}): Record<string, unknown> {
+  return {
+    companyName: settings.companyName,
+    defaultOfferValidityDays: settings.defaultOfferValidityDays,
+    aiModel: settings.aiModel,
+    aiLanguage: settings.aiLanguage,
+  };
+}
