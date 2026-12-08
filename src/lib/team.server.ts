@@ -117,6 +117,47 @@ function messageFrom(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/**
+ * Why an invitation email did not go out, in words an admin can act on.
+ *
+ * Supabase answers the invite call with a JSON body naming a machine code. That body
+ * used to be pasted straight into the Team screen, so an admin saw
+ * {"code":400,"error_code":"email_address_invalid",...} where a sentence belonged.
+ * Each code we know becomes a sentence; anything else keeps a plain fallback, and the
+ * raw answer goes to the server log instead of the page.
+ */
+export function inviteFailureMessage(detail: string): string {
+  const code = errorCodeFrom(detail);
+  switch (code) {
+    case "email_address_invalid":
+    case "validation_failed":
+      return "That address was refused as an invalid email. Check it and try again.";
+    case "email_exists":
+    case "user_already_exists":
+      return "That address already has an account. Reset their password instead.";
+    case "over_email_send_rate_limit":
+    case "over_request_rate_limit":
+      return "Too many invitation emails have gone out recently. Wait an hour, or create the account with a password.";
+    case "email_provider_disabled":
+      return "Email sending is turned off on this deployment. Create the account with a password instead.";
+    default:
+      return "The invitation email could not be sent. Try again, or create the account with a password.";
+  }
+}
+
+function errorCodeFrom(detail: string): string {
+  if (!detail) return "";
+  try {
+    const parsed = JSON.parse(detail) as Record<string, unknown>;
+    const code = parsed["error_code"] ?? parsed["code"] ?? parsed["error"];
+    if (typeof code === "string") return code.trim();
+  } catch {
+    // Not JSON: fall through to the loose match below.
+  }
+  const match = /"?(?:error_code|error)"?\s*[:=]\s*"?([a-z_]+)"?/i.exec(detail);
+  return match?.[1] ?? "";
+}
+
 async function readJson(request: Request): Promise<Record<string, unknown>> {
   try {
     const body = await request.json();
@@ -414,10 +455,12 @@ async function handleInviteByEmail(
     // No email went out, so no invitation may sit there waiting to be claimed.
     await serviceRest(cfg, `project_invites?id=eq.${row.id}`, "DELETE");
     const detail = sent ? await sent.text().catch(() => "") : "";
+    // The provider's own answer is diagnostics, not something to put on the page.
+    console.error("invite email failed", sent?.status ?? "no response", detail.slice(0, 500));
     return jsonResponse(
       {
         error: "invite_failed",
-        message: `The invitation email could not be sent.${detail ? ` ${detail.slice(0, 200)}` : ""}`,
+        message: inviteFailureMessage(detail),
       },
       502,
     );

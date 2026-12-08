@@ -20,7 +20,7 @@ function json(body: unknown, status = 200) {
 
 type Call = { url: string; method: string; body: unknown };
 
-function installFetch(options: { inviteOk: boolean }) {
+function installFetch(options: { inviteOk: boolean; inviteBody?: unknown }) {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
@@ -35,7 +35,9 @@ function installFetch(options: { inviteOk: boolean }) {
         return json([{ id: "invite-1" }]);
       }
       if (url.endsWith("/auth/v1/invite")) {
-        return options.inviteOk ? json({ id: "new-user" }) : json({ message: "email failed" }, 500);
+        return options.inviteOk
+          ? json({ id: "new-user" })
+          : json(options.inviteBody ?? { message: "email failed" }, 500);
       }
       if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
       return json([]);
@@ -85,6 +87,27 @@ describe("invite by email", () => {
     expect(email?.body).toMatchObject({ email: "agent@example.com" });
     // No password travels through this route.
     expect(JSON.stringify(email?.body ?? {})).not.toMatch(/password/i);
+  });
+
+  it("tells the admin why the email failed instead of pasting the provider's answer", async () => {
+    installFetch({
+      inviteOk: false,
+      inviteBody: {
+        code: 400,
+        error_code: "email_address_invalid",
+        msg: 'Email address "agent@example.com" is invalid',
+      },
+    });
+    const response = await handleTeamRequest(inviteRequest());
+    expect(response.status).toBe(502);
+    const body = (await response.json()) as { message: string };
+    expect(body.message).toBe(
+      "That address was refused as an invalid email. Check it and try again.",
+    );
+    // Nothing of the provider's payload reaches the screen: no code, no JSON, no field names.
+    expect(body.message).not.toContain("error_code");
+    expect(body.message).not.toContain("email_address_invalid");
+    expect(body.message).not.toContain("{");
   });
 
   it("removes the invitation when the email cannot be sent", async () => {
