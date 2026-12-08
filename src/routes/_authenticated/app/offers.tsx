@@ -42,6 +42,7 @@ import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
 import { planAvailability } from "@/lib/plan-availability";
+import { offerValidUntilDefault, offerValidityHint } from "@/lib/offer-validity";
 import { reviseSeed } from "@/lib/offer-revise";
 import { saveNewOffer } from "@/lib/offer-create";
 import { standardExtraCosts } from "@/lib/standard-extra-costs";
@@ -312,9 +313,17 @@ function OffersPage() {
   // An offer must never outlive the price it quotes, so its validity starts from the
   // unit's own price validity (30 days when the unit has none) and cannot run past it.
   const unitPriceValidUntil = selectedUnit?.price_valid_until ?? null;
+  // The validity follows the offer date, uses the workspace default rather than a
+  // hard-coded 30, and stops at the unit's own price validity.
   useEffect(() => {
-    setValidUntil(unitPriceValidUntil ?? addDaysIso(offerDate, 30));
-  }, [selectedUnit?.id]);
+    setValidUntil(
+      offerValidUntilDefault({
+        offerDate,
+        unitPriceValidUntil,
+        defaultDays: settings.defaultOfferValidityDays,
+      }),
+    );
+  }, [selectedUnit?.id, offerDate, unitPriceValidUntil, settings.defaultOfferValidityDays]);
 
   useEffect(() => {
     setUnitId((current) =>
@@ -1446,9 +1455,11 @@ function OffersPage() {
                   value={validUntil}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {unitPriceValidUntil
-                    ? `This unit's price is only held until ${formatDate(unitPriceValidUntil)}, so the offer cannot run past it.`
-                    : "This unit has no price validity, so the offer defaults to 30 days from the offer date."}
+                  {offerValidityHint({
+                    offerDate,
+                    unitPriceValidUntil,
+                    defaultDays: settings.defaultOfferValidityDays,
+                  })}
                 </p>
               </div>
               <div className="space-y-2 sm:col-span-2">
