@@ -32,6 +32,7 @@ import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
 import { reviseSeed } from "@/lib/offer-revise";
+import { standardExtraCosts } from "@/lib/standard-extra-costs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1083,7 +1084,18 @@ function OffersPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Project">
-                <Select onValueChange={(value) => setProjectId(value)} value={project?.id ?? ""}>
+                <Select
+                  onValueChange={(value) => {
+                    setProjectId(value);
+                    // A new offer starts with the project's standard extra costs.
+                    // An offer being edited keeps the costs it already carries.
+                    if (!editingId) {
+                      const next = listProjects().find((item) => item.id === value);
+                      setExtraCosts(standardExtraCosts(next?.proposal_dossier));
+                    }
+                  }}
+                  value={project?.id ?? ""}
+                >
                   <SelectTrigger aria-label="Project">
                     <SelectValue />
                   </SelectTrigger>

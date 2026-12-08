@@ -1,3 +1,4 @@
+import { ExtraCostsEditor } from "@/components/extra-costs-editor";
 import {
   MAX_UPLOAD_LABEL,
   refusedByVaultType,
@@ -2672,6 +2673,28 @@ function ProjectsPage() {
                   className="mt-6 space-y-6 border-t border-border/80 pt-6"
                   onSubmit={(e) => void handleSaveDossier(e)}
                 >
+                  {isAdmin ? (
+                    <div className="rounded-xl border border-border/80 bg-card p-4">
+                      <h3 className="text-sm font-semibold">Standard extra costs</h3>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        What this developer charges outside the unit price on every offer in this
+                        project: club membership, parking, maintenance deposit. A new offer starts
+                        with these, and can still change its own copy afterwards.
+                      </p>
+                      <div className="mt-3">
+                        <ExtraCostsEditor
+                          currency={activeProject.currency}
+                          onChange={(next) =>
+                            setDossierDraft((current) =>
+                              current ? { ...current, standard_extra_costs: next } : current,
+                            )
+                          }
+                          value={dossierDraft.standard_extra_costs ?? []}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="01 · Developer hotline">
                       <Input

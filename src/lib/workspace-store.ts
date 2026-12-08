@@ -4,6 +4,7 @@ import {
   type PaymentScheduleRow,
 } from "@/lib/offer-engine";
 import { withOnlyEnteredFacts } from "@/lib/offer-dossier-facts";
+import type { ExtraCost } from "@/lib/offer-extra-costs";
 import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
 import { deleteRow, hasServerSession, writesPending } from "@/lib/workspace-write";
 import {
@@ -65,6 +66,12 @@ export type RoomDimension = {
 };
 
 export type ProposalDossier = {
+  /**
+   * What this developer charges outside the unit price on every offer in this
+   * project (club, parking, maintenance deposit). A new offer starts with these;
+   * an offer keeps its own copy from then on.
+   */
+  standard_extra_costs?: ExtraCost[];
   // Page 1 (Cover)
   hotline: string;
   website: string;
