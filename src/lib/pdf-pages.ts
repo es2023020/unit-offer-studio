@@ -120,3 +120,94 @@ export async function extractPdfContent(
     imageDataUrls,
   };
 }
+
+/**
+ * The images embedded in a PDF, per page.
+ *
+ * A page is a composite: the master plan on the self-sufficiency page is an image
+ * inside the page, not the page itself, so lifting it means reading the image
+ * objects rather than re-rendering. Each result carries the page it was found on
+ * and its position there, which is the provenance every lifted asset keeps.
+ *
+ * This is best effort by design: a PDF whose images live somewhere pdf.js cannot
+ * decode simply yields none for that page, and the caller decides what to say. It
+ * never invents an image.
+ */
+export type PdfEmbeddedImage = {
+  pageIndex: number;
+  index: number;
+  width: number;
+  height: number;
+  blob: Blob;
+};
+
+export async function extractPdfEmbeddedImages(file: File): Promise<PdfEmbeddedImage[]> {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const found: PdfEmbeddedImage[] = [];
+  const ops = (pdfjs as unknown as { OPS?: Record<string, number> }).OPS ?? {};
+
+  try {
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const operatorList = await page.getOperatorList();
+      const wanted = new Set(
+        [ops["paintImageXObject"], ops["paintJpegXObject"], ops["paintImageMaskXObject"]].filter(
+          (value): value is number => typeof value === "number",
+        ),
+      );
+      const names: string[] = [];
+      operatorList.fnArray.forEach((fn, position) => {
+        if (!wanted.has(fn)) return;
+        const name = (operatorList.argsArray[position] as unknown[] | undefined)?.[0];
+        if (typeof name === "string" && !names.includes(name)) names.push(name);
+      });
+
+      for (const name of names) {
+        const raw = page.objs.get(name) as
+          | { width?: number; height?: number; data?: Uint8ClampedArray | Uint8Array }
+          | null
+          | undefined;
+        if (!raw || typeof raw.width !== "number" || typeof raw.height !== "number" || !raw.data) {
+          continue;
+        }
+        const blob = await imageDataToBlob(raw.width, raw.height, raw.data);
+        if (!blob) continue;
+        found.push({
+          pageIndex: pageNumber,
+          index: found.filter((item) => item.pageIndex === pageNumber).length + 1,
+          width: raw.width,
+          height: raw.height,
+          blob,
+        });
+      }
+    }
+  } finally {
+    await pdf.cleanup?.();
+  }
+
+  return found;
+}
+
+async function imageDataToBlob(
+  width: number,
+  height: number,
+  data: Uint8ClampedArray | Uint8Array,
+): Promise<Blob | null> {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  const pixels = new Uint8ClampedArray(data.length);
+  pixels.set(data);
+  context.putImageData(new ImageData(pixels, width, height), 0, 0);
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((value) => resolve(value), "image/png");
+  });
+  canvas.width = 0;
+  canvas.height = 0;
+  return blob;
+}
