@@ -7,6 +7,7 @@
  * pixel size is read from the image header instead of a canvas, and the storage
  * links are signed by the server rather than the page.
  */
+import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -91,6 +92,56 @@ describe("the server's image loader", () => {
     const loaded = await serverImageLoader("https://db.test/storage/v1/object/sign/a.png");
     expect(loaded).toMatchObject({ format: "PNG", width: 1, height: 1 });
     expect(loaded?.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+  });
+
+  it("shrinks a big image to 2000 px on its long edge, as the canvas did", async () => {
+    const big = await sharp({
+      create: { width: 3000, height: 1200, channels: 3, background: "#334455" },
+    })
+      .png()
+      .toBuffer();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new Uint8Array(big), { status: 200 })),
+    );
+
+    const loaded = await serverImageLoader("https://db.test/big.png");
+    // The page is laid out from the source size, exactly as the browser laid it out.
+    expect(loaded).toMatchObject({ width: 3000, height: 1200, format: "PNG" });
+    const embedded = Buffer.from(loaded!.dataUrl.split(",")[1]!, "base64");
+    const meta = await sharp(embedded).metadata();
+    expect(meta.width).toBe(2000);
+    expect(meta.height).toBe(800);
+  });
+
+  it("gives a lossless floor plan the 2400 px ceiling instead of 2000", async () => {
+    const plan = await sharp({
+      create: { width: 3000, height: 3000, channels: 3, background: "#ffffff" },
+    })
+      .png()
+      .toBuffer();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(plan), { status: 200 })));
+
+    const loaded = await serverImageLoader("https://db.test/plan.png", { preserveLossless: true });
+    const meta = await sharp(Buffer.from(loaded!.dataUrl.split(",")[1]!, "base64")).metadata();
+    expect(meta.width).toBe(2400);
+  });
+
+  it("encodes a photo as JPEG at the browser's quality, and leaves it alone when small", async () => {
+    const photo = await sharp({
+      create: { width: 800, height: 600, channels: 3, background: "#aa5533" },
+    })
+      .jpeg()
+      .toBuffer();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(photo), { status: 200 })));
+
+    const loaded = await serverImageLoader("https://db.test/photo.jpg");
+    expect(loaded?.format).toBe("JPEG");
+    const embedded = Buffer.from(loaded!.dataUrl.split(",")[1]!, "base64");
+    const meta = await sharp(embedded).metadata();
+    // Not resized: it was already under the ceiling.
+    expect(meta.width).toBe(800);
+    expect(meta.format).toBe("jpeg");
   });
 
   it("returns nothing when the image cannot be fetched, instead of a broken page", async () => {

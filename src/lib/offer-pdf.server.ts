@@ -15,6 +15,8 @@
  * the builder an image loader that reads the bytes and the pixel size straight
  * from the PNG or JPEG header, and prints them at the same aspect ratio.
  */
+import sharp from "sharp";
+
 import { collectSnapshotAssetPaths } from "@/lib/asset-paths";
 import { recalculateSnapshot } from "@/lib/offer-engine";
 import { buildOfferPdfDocument, type OfferPdfOptions } from "@/lib/offer-pdf";
@@ -83,38 +85,74 @@ export function toDataUrl(bytes: Uint8Array, format: "PNG" | "JPEG"): string {
 /**
  * The image loader the builder uses on the server.
  *
- * Same contract as the browser one: a data URL, its format, and the size in
- * pixels. It does not downscale - there is no canvas to do it with - so an image
- * is embedded as it was uploaded. The builder draws it by its aspect ratio, so the
- * page looks the same; the file is larger for a very large source image.
+ * Same contract, and the same numbers, as the browser loader it replaces: an image
+ * longer than 2000 px on its long edge is scaled down to it (2400 for the lossless
+ * floor plans), a PNG source stays PNG, and anything without alpha is flattened onto
+ * white before it is encoded as JPEG at 92. That is what the canvas did, so the
+ * pages print the same - the file just is not four times its old size any more.
+ *
+ * sharp does the decoding and encoding: it runs in the Node route on Vercel, it reads
+ * and writes JPEG and PNG without a browser, and it is the library the platform
+ * already supports for server-side image work. The pixel size it reports back is the
+ * source image's own, because the builder lays the page out from that.
  */
+export type ServerImageOptions = { preserveLossless?: boolean; preserveAlpha?: boolean };
+
 export async function serverImageLoader(
   src: string | undefined,
+  options: ServerImageOptions = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ dataUrl: string; format: "PNG" | "JPEG"; width: number; height: number } | null> {
+  const bytes = await readImageBytes(src, fetchImpl);
+  if (!bytes) return null;
+  const format = imageFormat(bytes);
+  const size = imageSize(bytes);
+  if (!format || !size) return null;
+
+  const maxDim = options.preserveLossless ? 2400 : 2000;
+  const scale = Math.min(1, maxDim / Math.max(size.width, size.height));
+  const usePng = Boolean(options.preserveLossless || options.preserveAlpha || format === "PNG");
+
+  let pipeline = sharp(Buffer.from(bytes));
+  if (scale < 1) {
+    pipeline = pipeline.resize({
+      width: Math.max(1, Math.round(size.width * scale)),
+      height: Math.max(1, Math.round(size.height * scale)),
+      fit: "fill",
+    });
+  }
+  if (!options.preserveAlpha) pipeline = pipeline.flatten({ background: "#ffffff" });
+  pipeline = usePng ? pipeline.png() : pipeline.jpeg({ quality: 92 });
+
+  const out = await pipeline.toBuffer().catch(() => null);
+  if (!out) return null;
+  return {
+    dataUrl: toDataUrl(new Uint8Array(out), usePng ? "PNG" : "JPEG"),
+    format: usePng ? "PNG" : "JPEG",
+    width: size.width,
+    height: size.height,
+  };
+}
+
+/** The bytes behind an image src: a data URL, or a URL the server can fetch. */
+async function readImageBytes(
+  src: string | undefined,
+  fetchImpl: typeof fetch,
+): Promise<Uint8Array | null> {
   if (!src) return null;
   if (src.startsWith("data:image/")) {
     const comma = src.indexOf(",");
     if (comma < 0) return null;
     const header = src.slice(0, comma);
-    const isBase64 = header.includes(";base64");
     const payload = src.slice(comma + 1);
-    const bytes = isBase64
+    return header.includes(";base64")
       ? new Uint8Array(Buffer.from(payload, "base64"))
       : new Uint8Array(Buffer.from(decodeURIComponent(payload), "binary"));
-    const format = imageFormat(bytes);
-    const size = imageSize(bytes);
-    if (!format || !size) return null;
-    return { dataUrl: toDataUrl(bytes, format), format, width: size.width, height: size.height };
   }
   if (!/^https?:\/\//i.test(src)) return null;
   const res = await fetchImpl(src, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
   if (!res || !res.ok) return null;
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const format = imageFormat(bytes);
-  const size = imageSize(bytes);
-  if (!format || !size) return null;
-  return { dataUrl: toDataUrl(bytes, format), format, width: size.width, height: size.height };
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 /**
@@ -239,7 +277,7 @@ export async function handleOfferPdf(request: Request): Promise<Response> {
       assetUrls,
       {
         preparedBy: typeof body?.preparedBy === "string" ? body.preparedBy : undefined,
-        imageLoader: (src) => serverImageLoader(src),
+        imageLoader: (src, opts) => serverImageLoader(src, opts as ServerImageOptions),
       } as OfferPdfOptions,
     );
     buffer = doc.output("arraybuffer") as ArrayBuffer;
