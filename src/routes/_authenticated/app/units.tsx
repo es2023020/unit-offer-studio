@@ -57,6 +57,12 @@ import {
   saveUnitPatch,
   saveUnitRestore,
 } from "@/lib/workspace-actions";
+import {
+  mappingForHeaders,
+  readRememberedImportMapping,
+  withRememberedImportMapping,
+} from "@/lib/unit-import-mapping-memory";
+import { saveProjectPatch } from "@/lib/workspace-actions";
 import { UndoDeleteNotice } from "@/components/undo-delete-notice";
 import { rememberDelete } from "@/lib/undoable-delete";
 import {
@@ -212,6 +218,9 @@ function UnitsPage() {
   const project = showingAllProjects
     ? null
     : (projects.find((item) => item.id === projectId) ?? projects[0] ?? null);
+  // What the last import into this project confirmed, if anything: a starting point
+  // for the mapping below, so the same price list does not have to be re-mapped.
+  const rememberedImportMapping = readRememberedImportMapping(project?.proposal_dossier);
   const projectUnits = useMemo(
     () => (showingAllProjects ? units : unitsInScope(units, project?.id ?? "")),
     [units, project?.id, showingAllProjects],
@@ -361,7 +370,7 @@ function UnitsPage() {
       );
       setHeaders(foundHeaders);
       setRows(dataRows);
-      setMapping(suggestMapping(foundHeaders));
+      setMapping(mappingForHeaders(rememberedImportMapping, foundHeaders));
       setCsvOpen(true);
       setNotice(
         `Read ${sheets.length} sheet${sheets.length === 1 ? "" : "s"} · header on row ${
@@ -542,7 +551,7 @@ function UnitsPage() {
       setCsvName(options.file ? `AI: ${options.file.name}` : "AI Extracted Price Sheet");
       setHeaders(csvDoc.headers);
       setRows(csvDoc.rows);
-      setMapping(suggestMapping(csvDoc.headers));
+      setMapping(mappingForHeaders(rememberedImportMapping, csvDoc.headers));
       setCsvOpen(true);
       setNotice(
         `AI extracted ${csvDoc.rows.length} unit row${csvDoc.rows.length === 1 ? "" : "s"}. Review column mapping below before importing.`,
@@ -735,6 +744,15 @@ function UnitsPage() {
         setHeaders([]);
         setRows([]);
         setRemoveMissing(false);
+        // The columns this import used are the developer's own vocabulary: keep them
+        // so the next sheet of the same price list opens already mapped.
+        try {
+          await saveProjectPatch(project.id, {
+            proposal_dossier: withRememberedImportMapping(project.proposal_dossier, mapping),
+          });
+        } catch {
+          // The units landed. A mapping that did not save must not fail the import.
+        }
         setNotice(
           [
             `${summary.added} added`,
