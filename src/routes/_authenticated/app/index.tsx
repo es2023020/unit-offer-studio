@@ -204,7 +204,7 @@ function DashboardPage() {
         <Metric
           label="Developments"
           value={projects.length.toString()}
-          detail={`${projects.filter((p) => p.status === "active").length} active · ${plans.length} payment plans`}
+          detail={`${projects.filter((p) => p.status === "active").length} active · ${plans.length} payment ${plans.length === 1 ? "plan" : "plans"}`}
           icon={<Building2 aria-hidden="true" className="size-4" />}
         />
         <Metric

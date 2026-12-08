@@ -1387,7 +1387,7 @@ function ProjectsPage() {
                 <p className="mt-1 text-sm text-muted-foreground">
                   {activeProject.developer_name || "Developer not specified"}
                   {activeProject.location ? ` · ${activeProject.location}` : ""} ·{" "}
-                  <span className="capitalize">{activeProject.status}</span> ·{" "}
+                  <span className="capitalize">{activeProject.status}</span> · Prices in{" "}
                   {activeProject.currency}
                 </p>
               </div>
