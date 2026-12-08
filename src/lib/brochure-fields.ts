@@ -76,6 +76,27 @@ function largestImage(parse: BrochureParse, pageIndex: number): ParsedImage | nu
   );
 }
 
+/** The sentence that states the terms, or null when none does. */
+export function paymentTermsOf(text: string): string | null {
+  const sentences = text
+    .split(/(?<=[.;·])\s+|\n/)
+    .map((sentence) => sentence.replace(/\s+/g, " ").trim())
+    .filter((sentence) => sentence.length >= 8 && sentence.length <= 300);
+  const withTerms = sentences.filter(
+    (sentence) =>
+      /\d+\s*%/.test(sentence) && /(year|month|quarter|installment|down ?payment)/i.test(sentence),
+  );
+  if (!withTerms.length) return null;
+  const shortest = withTerms.sort((a, b) => a.length - b.length)[0] ?? null;
+  if (!shortest) return null;
+  // A schedule row can run on from the terms sentence with no punctuation between
+  // them ("12 years quarterly instalments 1 Down payment ..."). The row starts at a
+  // number followed by its own label, and everything from there is the table.
+  const tableStart = shortest.search(/\s\d+\s+(?:Down payment|Quarterly|Handover|Installment)/i);
+  const terms = (tableStart > 0 ? shortest.slice(0, tableStart) : shortest).trim();
+  return terms.length >= 8 ? terms : null;
+}
+
 export function extractProjectFields(parse: BrochureParse): ExtractionResult {
   const fields: FieldProposal[] = [];
   const assets: AssetProposal[] = [];
@@ -128,17 +149,19 @@ export function extractProjectFields(parse: BrochureParse): ExtractionResult {
     }
   }
 
-  // Payment terms only when a page states them. No page, no plan.
+  // Payment terms only when a page states them, and only the sentence that states
+  // them: the schedule table under it is the offer's arithmetic, not the
+  // developer's terms, and pasting a whole page in as a payment plan is how a
+  // project ends up with a schedule nobody wrote.
   const paymentPage = parse.pages.find(
     (page) =>
       /payment plan|installments?|down ?payment/i.test(page.text) && PAYMENT_HINT.test(page.text),
   );
   if (paymentPage) {
-    fields.push({
-      field: "payment_plan",
-      value: paymentPage.text,
-      pageIndex: paymentPage.pageIndex,
-    });
+    const terms = paymentTermsOf(paymentPage.text);
+    if (terms) {
+      fields.push({ field: "payment_plan", value: terms, pageIndex: paymentPage.pageIndex });
+    }
   }
 
   // A page of plates yields its images as renders, each with the page it sits on.

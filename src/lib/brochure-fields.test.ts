@@ -64,6 +64,20 @@ describe("what the brochure says, and where", () => {
     expect(result.fields.some((item) => item.field === "payment_plan")).toBe(false);
   });
 
+  it("takes the terms sentence, not the schedule table under it", () => {
+    // A real offer page: the terms are one sentence, then a 48-row table follows.
+    const page =
+      "PER-OFFER PAYMENT PLAN A Payment Plan A · Palm Hills Badya - 1.5% down payment, 12 years quarterly instalments " +
+      "1 Down payment (1.5% on signing) Dec 15, 2026 1.50% EGP 245,569.00 " +
+      "2 Quarterly instalment 1/48 Mar 15, 2027 2.05% EGP 335,952.00";
+    const result = extractProjectFields(parseOf([[7, page]]));
+    const plan = result.fields.find((item) => item.field === "payment_plan");
+    expect(plan?.pageIndex).toBe(7);
+    expect(plan?.value).toContain("1.5% down payment");
+    expect(plan?.value.length).toBeLessThan(120);
+    expect(plan?.value).not.toContain("EGP 335,952");
+  });
+
   it("proposes a payment plan only when the page actually states terms", () => {
     const result = extractProjectFields(
       parseOf([...PAGES, [21, "PAYMENT PLAN 5% down payment, 7 years installments, quarterly"]]),
