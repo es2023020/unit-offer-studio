@@ -991,7 +991,7 @@ function OffersPage() {
               // list, so at 1280px wide the four columns were ~125px each and the price ran
               // into the garage figure. Four across only when the card itself has the room.
               <div className="@container rounded-xl border border-border/80 bg-muted/35 p-4">
-                <div className="grid grid-cols-2 gap-4 text-sm @[42rem]:grid-cols-4">
+                <div className="grid grid-cols-2 gap-4 text-sm @[38rem]:grid-cols-4">
                   <UnitDatum
                     label="List price"
                     value={formatCurrency(selectedUnit.list_price, project.currency)}
