@@ -129,7 +129,7 @@ function SignInPage() {
           </h1>
           <p className="mt-5 max-w-md text-base leading-7 text-sidebar-foreground/80">
             Verified unit pricing, validated payment schedules, interactive site pins, and
-            client-ready PDF offer dossiers in one local workspace.
+            client-ready PDF offer dossiers in one workspace.
           </p>
 
           <div className="mt-9 max-w-lg overflow-hidden rounded-xl border border-sidebar-border bg-sidebar-accent/70 shadow-lg backdrop-blur-sm">
@@ -202,7 +202,7 @@ function SignInPage() {
         </div>
 
         <p className="relative z-10 text-xs text-sidebar-foreground/60">
-          Unit Offer Studio · Local-first real estate proposal & inventory system
+          Unit Offer Studio · Real estate proposal & inventory system
         </p>
       </aside>
 
