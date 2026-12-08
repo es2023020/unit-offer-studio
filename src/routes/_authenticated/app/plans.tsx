@@ -55,10 +55,12 @@ import {
   derivePlanTerms,
   derivedPlanName,
   entryFromExtraction,
+  importedPlanLabel,
   roundingNote,
   type PlanCadence,
 } from "@/lib/payment-plan-terms";
 import { handoverWords } from "@/lib/schedule-labels";
+import type { AiExtractedPlan } from "@/lib/openrouter-models";
 import { downloadPaymentPlansPdf } from "@/lib/offer-pdf";
 import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
 import { extractPdfContent } from "@/lib/pdf-pages";
@@ -155,6 +157,9 @@ function PlansPage() {
   const [appliesTo, setAppliesTo] = useState<string[]>([]);
   const [previewUnitId, setPreviewUnitId] = useState("");
   const [aiPlanText, setAiPlanText] = useState("");
+  // A document can state more than one plan. The first fills the form; the rest wait
+  // here until he picks one, and only the plan in the form is ever saved.
+  const [planAlternatives, setPlanAlternatives] = useState<AiExtractedPlan[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState("");
@@ -287,6 +292,7 @@ function PlansPage() {
     setQuickCadence("");
     setQuickHandoverYear("");
     setQuickExtra("");
+    setPlanAlternatives([]);
     setAppliesTo([]);
     setError("");
     setNotice("");
@@ -313,6 +319,7 @@ function PlansPage() {
     setQuickCadence("");
     setQuickHandoverYear("");
     setQuickExtra(plan.terms_note ?? "");
+    setPlanAlternatives([]);
     setAppliesTo([...plan.applies_to_unit_ids]);
     setError("");
     setNotice("");
@@ -554,6 +561,7 @@ function PlansPage() {
             : {}),
           scheduleRows: rowsList,
         });
+        setPlanAlternatives([]);
         setNotice(`Loaded payment plan from ${file.name}. Verify math and save.`);
         return;
       }
@@ -599,8 +607,12 @@ function PlansPage() {
         throw new Error("Unexpected response from the AI service.");
       }
       applyExtractedPlan(response.data);
+      const alternatives = response.alternatives ?? [];
+      setPlanAlternatives(alternatives);
       setNotice(
-        `AI (${response.model}) parsed “${response.data.name}” into verified schedule rules. Review below and save.`,
+        alternatives.length
+          ? `The document states ${alternatives.length + 1} plans. “${response.data.name}” is in the form; pick another below if you want that one instead.`
+          : `AI parsed “${response.data.name}” into verified schedule rules. Review below and save.`,
       );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not parse payment plan.");
@@ -934,6 +946,27 @@ function PlansPage() {
                 {aiBusy ? "Parsing…" : "AI Extract Rules"}
               </Button>
             </div>
+            {planAlternatives.length ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card px-3 py-2">
+                <span className="text-xs font-medium">This document also states:</span>
+                {planAlternatives.map((alternative, index) => (
+                  <Button
+                    key={`${alternative.name}-${index}`}
+                    onClick={() => {
+                      applyExtractedPlan(alternative);
+                      setNotice(
+                        `"${alternative.name}" is now in the form. Nothing is saved until you save the plan.`,
+                      );
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    {importedPlanLabel(alternative)}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

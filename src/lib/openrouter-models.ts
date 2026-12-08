@@ -128,6 +128,13 @@ export type OpenRouterCompleteRequest = {
 export type OpenRouterCompleteResponse =
   | { task: "extract_project"; model: string; data: AiExtractedProject }
   | { task: "extract_units"; model: string; data: AiExtractedUnitRow[] }
-  | { task: "extract_plan"; model: string; data: AiExtractedPlan }
+  | {
+      task: "extract_plan";
+      model: string;
+      /** The document's first plan: the one that fills the form. */
+      data: AiExtractedPlan;
+      /** Any further alternatives the document states, in its own order. */
+      alternatives?: AiExtractedPlan[];
+    }
   | { task: "draft_offer_note"; model: string; text: string }
   | { task: "draft_client_message"; model: string; text: string };

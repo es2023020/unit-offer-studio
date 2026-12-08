@@ -308,6 +308,22 @@ export function entryFromExtraction(
   return result.ok ? { input, terms: result.terms } : null;
 }
 
+/** How an imported alternative is offered: its terms when it states them, else its name. */
+export function importedPlanLabel(plan: {
+  name?: string | undefined;
+  downPaymentPercent?: number | undefined;
+  years?: number | undefined;
+  monthsBetweenInstallments?: number | undefined;
+}): string {
+  if (typeof plan.downPaymentPercent === "number" && typeof plan.years === "number") {
+    const cadence = cadenceFromMonths(plan.monthsBetweenInstallments);
+    return `${plan.downPaymentPercent}% down · ${plan.years} year${
+      plan.years === 1 ? "" : "s"
+    }${cadence ? ` ${cadence}` : ""}`;
+  }
+  return plan.name?.trim() || "Plan";
+}
+
 /** The plan's name when he has not written one: what the terms say, in one line. */
 export function derivedPlanName(terms: DerivedPlanTerms): string {
   return `${terms.downPaymentPercent}% down · ${terms.installmentCount} ${terms.cadence}`;

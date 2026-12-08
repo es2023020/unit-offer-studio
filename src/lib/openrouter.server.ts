@@ -84,7 +84,7 @@ const extractedScheduleRowSchema = z.object({
   customDate: z.string().trim().optional(),
 });
 
-const extractedPlanSchema = z.object({
+const singlePlanSchema = z.object({
   name: z.string().trim().min(1),
   discountPercent: z.coerce.number().min(0).max(100).default(0),
   monthsBetweenInstallments: z.coerce.number().int().min(1).max(60).default(3),
@@ -98,6 +98,15 @@ const extractedPlanSchema = z.object({
   handoverYear: z.coerce.number().int().min(2000).max(2200).optional(),
   extraTerm: z.string().trim().max(600).optional(),
   scheduleRows: z.array(extractedScheduleRowSchema).min(1).max(24),
+});
+
+/**
+ * One document can state more than one plan - "20% down over three years, or 30%
+ * over four" - and each is its own plan, never a merge of the two. The first is the
+ * one that fills the form; the rest are offered as alternatives.
+ */
+const extractedPlanSchema = z.object({
+  plans: z.array(singlePlanSchema).min(1).max(3),
 });
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -171,7 +180,8 @@ function systemPromptFor(task: OpenRouterTask, language: string): string {
       return [
         "You convert real-estate payment terms into exact installment rules.",
         "Return ONLY valid JSON (no markdown, no explanation):",
-        '{"name":"8-Year Standard Plan","discountPercent":0,"monthsBetweenInstallments":3,"garageInstallments":1,"downPaymentPercent":15,"years":8,"handoverYear":2032,"extraTerm":"","scheduleRows":[{"label":"Down payment","percentage":15,"installments":1,"remainder":false,"deliveryMilestone":false,"timingMode":"immediate"},{"label":"Quarterly installment","percentage":null,"installments":12,"remainder":true,"deliveryMilestone":false,"timingMode":"sequence"},{"label":"Handover milestone","percentage":25,"installments":1,"remainder":false,"deliveryMilestone":true,"timingMode":"months_after_start","offsetMonths":36}]}',
+        '{"plans":[{"name":"8-Year Standard Plan","discountPercent":0,"monthsBetweenInstallments":3,"garageInstallments":1,"downPaymentPercent":15,"years":8,"handoverYear":2032,"extraTerm":"","scheduleRows":[{"label":"Down payment","percentage":15,"installments":1,"remainder":false,"deliveryMilestone":false,"timingMode":"immediate"},{"label":"Quarterly installment","percentage":null,"installments":12,"remainder":true,"deliveryMilestone":false,"timingMode":"sequence"},{"label":"Handover milestone","percentage":25,"installments":1,"remainder":false,"deliveryMilestone":true,"timingMode":"months_after_start","offsetMonths":36}]}]}',
+        "When the document offers more than one alternative - 20% down over three years, or 30% over four - return each as its own entry in the plans array, in the order the document gives them. Never merge two alternatives into one plan, never average them, and never invent a third one.",
         "Rules: (1) Exact percentages plus exactly one remainder row (or fixed percentages summing to 100%). (2) Exactly one row MUST have deliveryMilestone: true with installments: 1. (3) timingMode must be one of sequence, immediate, months_after_start, custom_date.",
         "Also state the terms the document itself gives, and omit any you cannot read with confidence: downPaymentPercent (the down payment as a share of the price), years (how many years the instalments run), handoverYear (the calendar year of handover, never a percentage), and extraTerm (any other condition the document states, copied in its own words, such as a maintenance reserve or a delivery instalment).",
         "Never compute a figure the document does not state, and never turn a handover percentage into a year or a year into a percentage.",
@@ -550,21 +560,32 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
     return jsonResponse({ task: "extract_units", model, data: validUnits });
   }
 
-  const planChecked = extractedPlanSchema.safeParse(parsedJson);
-  if (!planChecked.success) {
+  const envelope = extractedPlanSchema.safeParse(parsedJson);
+  const single = envelope.success ? null : singlePlanSchema.safeParse(parsedJson);
+  const stated = envelope.success
+    ? envelope.data.plans
+    : single?.success
+      ? [single.data]
+      : null;
+  if (!stated) {
     return jsonResponse(
       { error: "Could not convert the text into a valid payment schedule structure." },
       422,
     );
   }
-  const p = planChecked.data;
-  const cleanPlan: AiExtractedPlan = {
+  const cleanPlans: AiExtractedPlan[] = stated.map((p) => ({
     name: p.name,
     discountPercent: p.discountPercent,
     monthsBetweenInstallments: p.monthsBetweenInstallments,
     garageInstallments: p.garageInstallments,
     ...(p.startDate ? { startDate: p.startDate } : {}),
     ...(p.validityEnd ? { validityEnd: p.validityEnd } : {}),
+    ...(typeof p.downPaymentPercent === "number"
+      ? { downPaymentPercent: p.downPaymentPercent }
+      : {}),
+    ...(typeof p.years === "number" ? { years: p.years } : {}),
+    ...(typeof p.handoverYear === "number" ? { handoverYear: p.handoverYear } : {}),
+    ...(p.extraTerm ? { extraTerm: p.extraTerm } : {}),
     scheduleRows: p.scheduleRows.map((row) => ({
       label: row.label,
       percentage: row.remainder ? null : (row.percentage ?? 0),
@@ -575,6 +596,11 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
       ...(typeof row.offsetMonths === "number" ? { offsetMonths: row.offsetMonths } : {}),
       ...(row.customDate ? { customDate: row.customDate } : {}),
     })),
-  };
-  return jsonResponse({ task: "extract_plan", model, data: cleanPlan });
+  }));
+  return jsonResponse({
+    task: "extract_plan",
+    model,
+    data: cleanPlans[0]!,
+    alternatives: cleanPlans.slice(1),
+  });
 }

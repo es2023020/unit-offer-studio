@@ -10,6 +10,7 @@ import {
 import {
   cadenceFromMonths,
   derivedPlanName,
+  importedPlanLabel,
   derivePlanTerms,
   entryFromExtraction,
   type DerivedPlanTerms,
@@ -293,5 +294,24 @@ describe("what an imported document gives the form", () => {
     expect(cadenceFromMonths(12)).toBe("yearly");
     expect(cadenceFromMonths(6)).toBe("");
     expect(cadenceFromMonths(undefined)).toBe("");
+  });
+});
+
+describe("how an imported alternative is offered", () => {
+  it("names it by its terms when the document states them", () => {
+    expect(
+      importedPlanLabel({
+        name: "Plan B",
+        downPaymentPercent: 30,
+        years: 4,
+        monthsBetweenInstallments: 3,
+      }),
+    ).toBe("30% down · 4 years quarterly");
+    expect(importedPlanLabel({ downPaymentPercent: 20, years: 3 })).toBe("20% down · 3 years");
+  });
+
+  it("falls back to the document's own name when there are no terms to show", () => {
+    expect(importedPlanLabel({ name: "Staged handover plan" })).toBe("Staged handover plan");
+    expect(importedPlanLabel({})).toBe("Plan");
   });
 });
