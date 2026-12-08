@@ -114,11 +114,11 @@ export async function approveOfferOnServer<T extends Record<string, unknown>>(
  * request so the file prints exactly what is on screen, unsaved edits included;
  * the server still checks that the offer belongs to the caller's company.
  */
-export async function downloadOfferPdfFromServer(input: {
+export async function fetchOfferPdfBlob(input: {
   offerId: string;
   snapshot?: unknown;
   preparedBy?: string | undefined;
-}): Promise<string> {
+}): Promise<{ blob: Blob; filename: string }> {
   const token = await accessToken();
   let response: Response;
   try {
@@ -128,7 +128,7 @@ export async function downloadOfferPdfFromServer(input: {
       body: JSON.stringify(input),
     });
   } catch {
-    throw new ServerWriteError("Could not reach the server. The offer was not downloaded.", 0);
+    throw new ServerWriteError("Could not reach the server. The offer PDF was not built.", 0);
   }
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as
@@ -145,6 +145,23 @@ export async function downloadOfferPdfFromServer(input: {
   const blob = await response.blob();
   const disposition = response.headers.get("content-disposition") ?? "";
   const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "offer.pdf";
+  return { blob, filename };
+}
+
+/**
+ * The offer PDF, built by the server, saved to the person's machine.
+ *
+ * It used to be drawn in the browser, image by image, and one image that failed to
+ * load could leave the client with a blank page. The snapshot is sent with the
+ * request so the file prints exactly what is on screen, unsaved edits included;
+ * the server still checks that the offer belongs to the caller's company.
+ */
+export async function downloadOfferPdfFromServer(input: {
+  offerId: string;
+  snapshot?: unknown;
+  preparedBy?: string | undefined;
+}): Promise<string> {
+  const { blob, filename } = await fetchOfferPdfBlob(input);
   const url = URL.createObjectURL(blob);
   try {
     const anchor = document.createElement("a");

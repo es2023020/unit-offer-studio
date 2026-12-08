@@ -9,6 +9,7 @@ import {
   approveOfferOnServer,
   createOfferOnServer,
   downloadOfferPdfFromServer,
+  fetchOfferPdfBlob,
   recordWhatsappDraftOnServer,
   updateOfferOnServer,
 } from "@/lib/offers-write";
@@ -96,7 +97,7 @@ import {
   type OfferUnit,
   type PaymentPlan,
 } from "@/lib/offer-engine";
-import { buildOfferPdfFile, clientCopyDroppedSpreads, downloadOfferPdf } from "@/lib/offer-pdf";
+import { clientCopyDroppedSpreads } from "@/lib/offer-pdf";
 import { fetchOpenRouterStatus, runOpenRouterTask } from "@/lib/openrouter-client";
 import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
 import {
@@ -943,14 +944,12 @@ function OffersPage() {
     setWaBusyId(offerRecord.id);
     try {
       const snap = { ...recalculateSnapshot(offerRecord.snapshot), fullProposal: true };
-      const paths = collectSnapshotAssetPaths(offerRecord.snapshot);
-      const resolved = await Promise.all(
-        paths.map(async (path) => [path, await signedAssetUrl(path)] as const),
-      );
-      const urls = Object.fromEntries(
-        resolved.flatMap(([path, url]) => (url ? [[path, url]] : [])),
-      );
-      const { blob, filename } = await buildOfferPdfFile(offerRecord, snap, urls, {
+      // The same bytes the download now hands over: built by the server, signed
+      // there, and uploaded here. A big offer could fail to build in the page, and
+      // on a send that failure looks like a message that went when it did not.
+      const { blob, filename } = await fetchOfferPdfBlob({
+        offerId: offerRecord.id,
+        snapshot: snap,
         preparedBy: currentUser?.name,
       });
       const storedPath = await uploadOfferPdfAsset(

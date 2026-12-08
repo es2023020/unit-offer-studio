@@ -9,7 +9,19 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { SessionExpiredError, fetchOfferPdfBlob } from "@/lib/offers-write";
+
+vi.mock("@/lib/supabase", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/supabase")>();
+  return {
+    ...actual,
+    getSupabaseClient: () => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: "token-1" } } }) },
+    }),
+  };
+});
 
 const page = readFileSync(
   path.join(process.cwd(), "src/routes/_authenticated/app/offers.tsx"),
@@ -26,5 +38,66 @@ describe("downloading the offer PDF", () => {
     // the file he hands to a client. The upload that rides on a send is a separate
     // path and still builds in the page; that one is named in the report, not hidden.
     expect(page).not.toContain("await downloadOfferPdf(");
+  });
+});
+
+describe("the file a send uploads", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is the server's bytes, with the server's filename", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+        return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+          status: 200,
+          headers: {
+            "content-type": "application/pdf",
+            "content-disposition": 'attachment; filename="Offer-D2A8-Ahmed.pdf"',
+          },
+        });
+      }),
+    );
+
+    const { blob, filename } = await fetchOfferPdfBlob({
+      offerId: "offer-1",
+      snapshot: { unit: { code: "D2A8" } },
+      preparedBy: "Sayed",
+    });
+
+    expect(calls[0]?.url).toBe("/api/offers/pdf");
+    expect(calls[0]?.body).toMatchObject({ offerId: "offer-1", preparedBy: "Sayed" });
+    expect(filename).toBe("Offer-D2A8-Ahmed.pdf");
+    expect(blob.size).toBe(4);
+  });
+
+  it("is the same request the download makes, not a second build", async () => {
+    const source = readFileSync(path.join(process.cwd(), "src/lib/offers-write.ts"), "utf8");
+    // One route, one request builder: the download and the send cannot drift apart.
+    expect(source.match(/fetch\("\/api\/offers\/pdf"/g) ?? []).toHaveLength(1);
+    expect(source).toContain("const { blob, filename } = await fetchOfferPdfBlob(input);");
+  });
+
+  it("refuses to hand back a file when the session is gone", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify({ error: "session_expired", message: "Sign in again." }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    await expect(fetchOfferPdfBlob({ offerId: "offer-1" })).rejects.toBeInstanceOf(
+      SessionExpiredError,
+    );
+  });
+
+  it("builds nothing in the page on a send either", () => {
+    expect(page).not.toContain("buildOfferPdfFile(");
+    expect(page).toContain("await fetchOfferPdfBlob(");
   });
 });
