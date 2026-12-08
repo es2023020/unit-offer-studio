@@ -1,5 +1,13 @@
+import { MAX_UPLOAD_LABEL, tooLarge } from "@/lib/upload-limits";
 import * as React from "react";
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type MouseEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
   ArrowDown,
@@ -126,9 +134,9 @@ export const Route = createFileRoute("/_authenticated/app/projects")({
   loader: async () =>
     await loadWorkspaceSlice(() => ({
       projects: listProjects(),
-    buildings: listBuildings(),
-    buildingTypes: listBuildingTypes(),
-    brochurePages: listBrochurePages(),
+      buildings: listBuildings(),
+      buildingTypes: listBuildingTypes(),
+      brochurePages: listBrochurePages(),
       projectDocuments: listProjectDocuments(),
     })),
   component: ProjectsPage,
@@ -145,7 +153,10 @@ function ProjectsPage() {
   // project still exist" while the route's loader data is still catching up.
   const storeProjectIds = useSyncExternalStore(
     subscribeWorkspace,
-    () => listProjects().map((project) => project.id).join(","),
+    () =>
+      listProjects()
+        .map((project) => project.id)
+        .join(","),
     () => "",
   );
   const knownProjectIds = new Set(storeProjectIds ? storeProjectIds.split(",") : []);
@@ -417,9 +428,7 @@ function ProjectsPage() {
       );
       await router.invalidate();
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "That project was not deleted. Try again.",
-      );
+      setError(cause instanceof Error ? cause.message : "That project was not deleted. Try again.");
     } finally {
       setBusy(false);
     }
@@ -590,9 +599,7 @@ function ProjectsPage() {
       setNotice("Project logo updated for Cover right half.");
       await router.invalidate();
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "The project logo could not be uploaded.",
-      );
+      setError(cause instanceof Error ? cause.message : "The project logo could not be uploaded.");
     } finally {
       setBusy(false);
     }
@@ -605,10 +612,7 @@ function ProjectsPage() {
     await router.invalidate();
   }
 
-  async function uploadDossierSlotImage(
-    field: keyof ProposalDossier,
-    file: File | undefined,
-  ) {
+  async function uploadDossierSlotImage(field: keyof ProposalDossier, file: File | undefined) {
     if (!activeProject || !dossierDraft || !file) return;
     const projectId = activeProject.id;
     if (!file.type.startsWith("image/") && file.type !== "application/pdf") {
@@ -658,7 +662,6 @@ function ProjectsPage() {
     }
   }
 
-
   /**
    * Brochure pages are created locally first so the 23-page proposal updates at
    * once; when a real session exists they are then written to the database, and
@@ -700,8 +703,8 @@ function ProjectsPage() {
       setError("Choose a PDF brochure or one or more image files.");
       return;
     }
-    if (files.some((item) => item.size > 50 * 1024 * 1024)) {
-      setError("Files must be 50 MB or smaller.");
+    if (tooLarge(files)) {
+      setError(`Files must be ${MAX_UPLOAD_LABEL} or smaller.`);
       return;
     }
     setBusy(true);
@@ -787,7 +790,9 @@ function ProjectsPage() {
         });
       }
       const written =
-        mode === "append" ? appendBrochurePages(projectId, rows) : replaceBrochurePages(projectId, rows);
+        mode === "append"
+          ? appendBrochurePages(projectId, rows)
+          : replaceBrochurePages(projectId, rows);
       // The PDF's path goes in the same request that saves the pages: two
       // follow-up writes were skipped whenever the session check came back false,
       // and every upload left its PDF in storage with nothing pointing at it.
@@ -846,7 +851,10 @@ function ProjectsPage() {
 
       for (const file of files) {
         const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-        const baseName = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+        const baseName = file.name
+          .replace(/\.[^.]+$/, "")
+          .replace(/[_-]+/g, " ")
+          .trim();
         if (isPdf) {
           const { renderPdfPages } = await import("@/lib/pdf-pages");
           const pages = await renderPdfPages(file, { maxPages: 12, scale: 1.8 });
@@ -854,7 +862,9 @@ function ProjectsPage() {
             const pageBlob = pages[i];
             if (!pageBlob) continue;
             const label =
-              pages.length === 1 ? makeUniqueName(baseName) : makeUniqueName(`${baseName} Page ${i + 1}`);
+              pages.length === 1
+                ? makeUniqueName(baseName)
+                : makeUniqueName(`${baseName} Page ${i + 1}`);
             const imgFile = new File([pageBlob], `${label}.png`, { type: "image/png" });
             const path = await uploadProjectAsset(projectId, "floor-plans", imgFile);
             const created = await saveNewBuildingType({
@@ -970,8 +980,12 @@ function ProjectsPage() {
         ...(extractedSetup.developer_name ? { developer_name: extractedSetup.developer_name } : {}),
         ...(extractedSetup.location ? { location: extractedSetup.location } : {}),
         ...(extractedSetup.currency ? { currency: extractedSetup.currency.toUpperCase() } : {}),
-        ...(extractedSetup.developer_email ? { developer_email: extractedSetup.developer_email } : {}),
-        ...(extractedSetup.developer_phone ? { developer_phone: extractedSetup.developer_phone } : {}),
+        ...(extractedSetup.developer_email
+          ? { developer_email: extractedSetup.developer_email }
+          : {}),
+        ...(extractedSetup.developer_phone
+          ? { developer_phone: extractedSetup.developer_phone }
+          : {}),
         ...(extractedSetup.disclaimer ? { disclaimer: extractedSetup.disclaimer } : {}),
       });
 
@@ -1023,8 +1037,8 @@ function ProjectsPage() {
     if (!activeProject || !fileList.length) return;
     const projectId = activeProject.id;
     const files = Array.from(fileList);
-    if (files.some((f) => f.size > 50 * 1024 * 1024)) {
-      setError("Each uploaded document must be 50 MB or smaller.");
+    if (tooLarge(files)) {
+      setError(`Each uploaded document must be ${MAX_UPLOAD_LABEL} or smaller.`);
       return;
     }
     setBusy(true);
@@ -1465,7 +1479,9 @@ function ProjectsPage() {
                   <div>
                     <p className="text-sm font-medium">Project logo (Cover right)</p>
                     <p className="text-xs text-muted-foreground">
-                      {activeProject.project_logo_path ? "Project logo ready" : "Optional project mark"}
+                      {activeProject.project_logo_path
+                        ? "Project logo ready"
+                        : "Optional project mark"}
                     </p>
                   </div>
                 </div>
@@ -1574,7 +1590,9 @@ function ProjectsPage() {
                         <FileImage aria-hidden="true" className="size-4" />
                       </span>
                       <div>
-                        <p className="text-sm font-medium">Unnumbered master plan (Spread 06 · Access)</p>
+                        <p className="text-sm font-medium">
+                          Unnumbered master plan (Spread 06 · Access)
+                        </p>
                         <p className="text-xs text-muted-foreground">
                           {activeProject.unnumbered_master_plan_path
                             ? "Clean unnumbered plan ready"
@@ -1620,7 +1638,9 @@ function ProjectsPage() {
                         <MapPin aria-hidden="true" className="size-4" />
                       </span>
                       <div>
-                        <p className="text-sm font-medium">Numbered master plan (Spread 18 · Unit pin)</p>
+                        <p className="text-sm font-medium">
+                          Numbered master plan (Spread 18 · Unit pin)
+                        </p>
                         <p className="text-xs text-muted-foreground">
                           {activeProject.master_plan_path
                             ? "Numbered site plan ready for pins"
@@ -1702,7 +1722,9 @@ function ProjectsPage() {
                     onFiles={(files) => {
                       if (files[0]) void handleAiExtractProject({ file: files[0] });
                     }}
-                    title={aiExtractBusy ? "Extracting project details…" : "Drop file for AI analysis"}
+                    title={
+                      aiExtractBusy ? "Extracting project details…" : "Drop file for AI analysis"
+                    }
                   />
                   <div className="flex flex-col gap-2">
                     <Textarea
@@ -2175,10 +2197,13 @@ function ProjectsPage() {
                         <Select
                           disabled={!isAdmin}
                           onValueChange={(value) => {
-                            const nextSlot = value === "unassigned" ? null : (value as StaticSlotKey);
+                            const nextSlot =
+                              value === "unassigned" ? null : (value as StaticSlotKey);
                             updateBrochurePage(page.id, {
                               slot_key: nextSlot,
-                              ...(nextSlot === "branded_apartments" ? { use_studio_layout: true } : {}),
+                              ...(nextSlot === "branded_apartments"
+                                ? { use_studio_layout: true }
+                                : {}),
                             });
                             void router.invalidate();
                           }}
@@ -2228,7 +2253,9 @@ function ProjectsPage() {
                             type="checkbox"
                           />
                           Use fixed Studio spread instead of raw image
-                          {page.slot_key === "branded_apartments" ? " (recommended for Spread 22)" : ""}
+                          {page.slot_key === "branded_apartments"
+                            ? " (recommended for Spread 22)"
+                            : ""}
                         </label>
                       ) : null}
                     </div>
@@ -2249,9 +2276,9 @@ function ProjectsPage() {
                 <div>
                   <h2 className="text-xl font-semibold">23-page proposal dossier studio</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Configure every two-page spread (Cover, Tagline, Landmarks, Page 6 Access, Page 7
-                    Named Hotel Brand, Clubhouse, Interiors, fixed Page 22 Branded Apartments &amp; Page 23
-                    Developer Track Record).
+                    Configure every two-page spread (Cover, Tagline, Landmarks, Page 6 Access, Page
+                    7 Named Hotel Brand, Clubhouse, Interiors, fixed Page 22 Branded Apartments
+                    &amp; Page 23 Developer Track Record).
                   </p>
                 </div>
                 <Button
@@ -2288,26 +2315,35 @@ function ProjectsPage() {
               </div>
 
               {dossierOpen ? (
-                <form className="mt-6 space-y-6 border-t border-border/80 pt-6" onSubmit={(e) => void handleSaveDossier(e)}>
+                <form
+                  className="mt-6 space-y-6 border-t border-border/80 pt-6"
+                  onSubmit={(e) => void handleSaveDossier(e)}
+                >
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field label="01 · Developer hotline">
                       <Input
                         disabled={!isAdmin}
-                        onChange={(e) => setDossierDraft({ ...dossierDraft, hotline: e.target.value })}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, hotline: e.target.value })
+                        }
                         value={dossierDraft.hotline}
                       />
                     </Field>
                     <Field label="01 · Developer website">
                       <Input
                         disabled={!isAdmin}
-                        onChange={(e) => setDossierDraft({ ...dossierDraft, website: e.target.value })}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, website: e.target.value })
+                        }
                         value={dossierDraft.website}
                       />
                     </Field>
                     <Field label="02 · Project tagline">
                       <Input
                         disabled={!isAdmin}
-                        onChange={(e) => setDossierDraft({ ...dossierDraft, tagline: e.target.value })}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, tagline: e.target.value })
+                        }
                         value={dossierDraft.tagline}
                       />
                     </Field>
@@ -2344,7 +2380,10 @@ function ProjectsPage() {
                       <Input
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, neighboring_development: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            neighboring_development: e.target.value,
+                          })
                         }
                         value={dossierDraft.neighboring_development}
                       />
@@ -2379,7 +2418,9 @@ function ProjectsPage() {
                     <Field label="07 · Named hotel brand (replaces 'world-famous')">
                       <Input
                         disabled={!isAdmin}
-                        onChange={(e) => setDossierDraft({ ...dossierDraft, hotel_brand: e.target.value })}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, hotel_brand: e.target.value })
+                        }
                         placeholder="e.g. Fairmont / Four Seasons / Vespera Grand"
                         value={dossierDraft.hotel_brand}
                       />
@@ -2422,7 +2463,9 @@ function ProjectsPage() {
                       <Textarea
                         className="min-h-16"
                         disabled={!isAdmin}
-                        onChange={(e) => setDossierDraft({ ...dossierDraft, fb_outlets: e.target.value })}
+                        onChange={(e) =>
+                          setDossierDraft({ ...dossierDraft, fb_outlets: e.target.value })
+                        }
                         value={dossierDraft.fb_outlets}
                       />
                     </Field>
@@ -2431,7 +2474,10 @@ function ProjectsPage() {
                         className="min-h-16"
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, entertainment_area_text: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            entertainment_area_text: e.target.value,
+                          })
                         }
                         value={dossierDraft.entertainment_area_text}
                       />
@@ -2441,7 +2487,10 @@ function ProjectsPage() {
                         className="min-h-16"
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, entertainment_outlets: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            entertainment_outlets: e.target.value,
+                          })
                         }
                         value={dossierDraft.entertainment_outlets}
                       />
@@ -2471,7 +2520,10 @@ function ProjectsPage() {
                         className="min-h-16"
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, lounges_coworking_text: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            lounges_coworking_text: e.target.value,
+                          })
                         }
                         value={dossierDraft.lounges_coworking_text}
                       />
@@ -2481,7 +2533,10 @@ function ProjectsPage() {
                         className="min-h-16"
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, restaurants_cafes_text: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            restaurants_cafes_text: e.target.value,
+                          })
                         }
                         value={dossierDraft.restaurants_cafes_text}
                       />
@@ -2490,7 +2545,10 @@ function ProjectsPage() {
                       <Input
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, apartments_render_caption: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            apartments_render_caption: e.target.value,
+                          })
                         }
                         value={dossierDraft.apartments_render_caption}
                       />
@@ -2499,7 +2557,10 @@ function ProjectsPage() {
                       <Input
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, building_render_caption: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            building_render_caption: e.target.value,
+                          })
                         }
                         value={dossierDraft.building_render_caption}
                       />
@@ -2519,7 +2580,10 @@ function ProjectsPage() {
                         className="min-h-16"
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, interior_features_text: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            interior_features_text: e.target.value,
+                          })
                         }
                         value={dossierDraft.interior_features_text}
                       />
@@ -2528,7 +2592,10 @@ function ProjectsPage() {
                       <Input
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, branded_apartments_title: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            branded_apartments_title: e.target.value,
+                          })
                         }
                         value={dossierDraft.branded_apartments_title}
                       />
@@ -2541,29 +2608,43 @@ function ProjectsPage() {
                             className="sr-only"
                             disabled={!isAdmin || busy}
                             onChange={(e) => {
-                              void uploadDossierSlotImage("branded_apartments_image_path", e.target.files?.[0]);
+                              void uploadDossierSlotImage(
+                                "branded_apartments_image_path",
+                                e.target.files?.[0],
+                              );
                               e.target.value = "";
                             }}
                             type="file"
                           />
                           <span className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background px-3 text-xs font-medium hover:bg-muted">
                             <Upload aria-hidden="true" className="size-3.5" />
-                            {dossierDraft.branded_apartments_image_path ? "Replace render" : "Upload render"}
+                            {dossierDraft.branded_apartments_image_path
+                              ? "Replace render"
+                              : "Upload render"}
                           </span>
                         </label>
                       </div>
                     </Field>
-                    <Field className="sm:col-span-2" label="22 · Branded apartments narrative (fixed, no duplicates)">
+                    <Field
+                      className="sm:col-span-2"
+                      label="22 · Branded apartments narrative (fixed, no duplicates)"
+                    >
                       <Textarea
                         className="min-h-20"
                         disabled={!isAdmin}
                         onChange={(e) =>
-                          setDossierDraft({ ...dossierDraft, branded_apartments_text: e.target.value })
+                          setDossierDraft({
+                            ...dossierDraft,
+                            branded_apartments_text: e.target.value,
+                          })
                         }
                         value={dossierDraft.branded_apartments_text}
                       />
                     </Field>
-                    <Field className="sm:col-span-2" label="23 · Developer history & track record summary">
+                    <Field
+                      className="sm:col-span-2"
+                      label="23 · Developer history & track record summary"
+                    >
                       <Textarea
                         className="min-h-20"
                         disabled={!isAdmin}
@@ -2911,8 +2992,8 @@ function ProjectForm({
               value="true"
             />
             <span>
-              This project is ready to send: from now on an offer needs the legal disclaimer and
-              the building’s pin on the master plan before it can be created.
+              This project is ready to send: from now on an offer needs the legal disclaimer and the
+              building’s pin on the master plan before it can be created.
             </span>
           </label>
         </Field>
