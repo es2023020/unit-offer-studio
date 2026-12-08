@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanRowLabel, installmentLabel, renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
+import {
+  cleanRowLabel,
+  instalmentHeadline,
+  installmentLabel,
+  renderRowLabel,
+  scheduleCounts,
+  scheduleSummary,
+} from "@/lib/schedule-labels";
 
 describe("payment row labels", () => {
   it("drops the range left over from a split that no longer exists", () => {
@@ -82,5 +89,24 @@ describe("the label printed for a row saved before the fix", () => {
 
   it("still removes a range with no index", () => {
     expect(renderRowLabel("Quarterly instalment 1-16")).toBe("Quarterly instalment");
+  });
+});
+
+describe("the instalment figure in a plan head", () => {
+  const format = (amount: number) => `EGP ${amount.toLocaleString("en-US")}`;
+
+  it("states the count alone when the last instalment carries the rounding", () => {
+    // 47 x 335,952 and a final 335,904. The head used to print "48 x 335,952.00",
+    // which comes to 48 EGP more than the rows printed under it.
+    const amounts = [...Array.from({ length: 47 }, () => 335_952), 335_904];
+    expect(instalmentHeadline(amounts, format)).toBe("48 instalments");
+  });
+
+  it("keeps the multiplier when every instalment really carries it", () => {
+    expect(instalmentHeadline([100, 100, 100], format)).toBe("3 × EGP 100");
+  });
+
+  it("has nothing to multiply when there are no instalments", () => {
+    expect(instalmentHeadline([], format)).toBe("—");
   });
 });

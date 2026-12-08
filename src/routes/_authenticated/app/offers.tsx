@@ -1279,6 +1279,13 @@ function OffersPage() {
             <ExtraCostsEditor
               currency={project ? readText(project as unknown as Record<string, unknown>, "currency") || "EGP" : "EGP"}
               onChange={setExtraCosts}
+              // The offer prints the club membership and the maintenance reserve from the
+              // unit record, so a typed row under either name would be the same charge
+              // twice. The editor says so instead of letting it happen quietly.
+              ownedLines={{
+                club: selectedUnit?.club_fee ?? 0,
+                maintenance: liveComparison[0]?.maintenanceAmount ?? 0,
+              }}
               value={extraCosts}
             />
 

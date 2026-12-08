@@ -94,3 +94,22 @@ export function renderRowLabel(label: string): string {
   if (!base) return index || "Payment";
   return index ? `${base} ${index}` : base;
 }
+
+/**
+ * The instalment figure in the head of a payment plan.
+ *
+ * The head used to multiply the count by the first instalment's amount: "48 ×
+ * 335,952.00" on a schedule whose last instalment is smaller, because the last one
+ * absorbs the rounding. The head then claimed 48 EGP more than the rows printed
+ * under it. The figure is read from the amounts actually charged, and the
+ * multiplier appears only when every instalment carries it.
+ */
+export function instalmentHeadline(
+  amounts: number[],
+  format: (amount: number) => string,
+): string {
+  if (!amounts.length) return "—";
+  const first = amounts[0]!;
+  const uniform = amounts.every((amount) => amount === first);
+  return uniform ? `${amounts.length} × ${format(first)}` : `${amounts.length} instalments`;
+}

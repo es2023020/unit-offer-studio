@@ -1,5 +1,5 @@
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
-import { extraCostsCaption, normaliseExtraCosts } from "@/lib/offer-extra-costs";
+import { extraCostsCaption, normaliseExtraCosts, splitExtraCosts } from "@/lib/offer-extra-costs";
 import { priceBreakdown } from "@/lib/price-breakdown";
 import { poolsWording, renderDisclaimer } from "@/lib/render-labels";
 import { brochurePageSurvivesClientCopy, slotHasSourcedContent } from "@/lib/proposal-sourced";
@@ -8,7 +8,7 @@ import { printableDossier } from "@/lib/dossier-sources";
 import { dossierAssetPaths } from "@/lib/asset-paths";
 import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
-import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
+import { instalmentHeadline, renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
 import { jsPDF } from "jspdf";
 
@@ -2477,15 +2477,43 @@ function drawPaymentComparisonFallbackSpread(
     });
     y = barY + 12;
   }
-  paragraph(
+  const captionEnd = paragraph(
     doc,
     theme,
-    "Charged separately by the developer and not part of the unit price or the schedule.",
+    extraCostsCaption(),
     leftX,
     y + 5,
     colW,
     { size: theme.size.micro, role: "italic", color: theme.color.muted, leading: 3.6, maxLines: 3 },
   );
+
+  // The operator's own rows: parking, or anything else the developer charges outside
+  // the price. A row that repeats a line above is left out, because the computed line
+  // owns that number and the page states each one once.
+  const extraCosts = splitExtraCosts(normaliseExtraCosts(snapshot.extraCosts), {
+    club: clubFee,
+    maintenance: maintenanceAmount,
+  }).printed;
+  let extraY = captionEnd + 8;
+  for (const cost of extraCosts) {
+    if (extraY > PAGE.contentBottom - 6) {
+      throw new Error(
+        `Layout overflow: ${extraCosts.length} costs charged outside the price do not fit the summary page. Nothing was saved. Report this offer rather than sending it.`,
+      );
+    }
+    typeLine(doc, theme, cost.label, leftX, extraY, {
+      size: theme.size.small,
+      color: theme.color.body,
+      maxWidth: colW * 0.7,
+    });
+    typeLine(doc, theme, formatCurrency(cost.amount, currency), leftX + colW, extraY, {
+      size: theme.size.small,
+      color: theme.color.body,
+      align: "right",
+    });
+    extraY += 8;
+    hairline(doc, leftX, extraY - 3.4, leftX + colW, extraY - 3.4, theme.color.rule, 0.2);
+  }
 
   // Right: what the selected schedule asks for.
   const plan = snapshot.plans[0];
@@ -2634,7 +2662,7 @@ function drawPaymentPlanSpread(
   const down = rows[0];
   const handover = rows.find((row) => row.deliveryMilestone);
   const instalments = rows.filter((row) => !row.deliveryMilestone && row !== down);
-  const quarterly = instalments[0]?.totalAmount ?? 0;
+  const instalmentAmounts = instalments.map((row) => row.totalAmount);
   const total = rows.reduce((sum, row) => sum + row.totalAmount, 0);
 
   const terms: Array<[string, string]> = [
@@ -2646,7 +2674,7 @@ function drawPaymentPlanSpread(
     [
       "Instalments",
       instalments.length > 0
-        ? `${instalments.length} × ${formatCurrency(quarterly, currency)}`
+        ? instalmentHeadline(instalmentAmounts, (amount) => formatCurrency(amount, currency))
         : "—",
     ],
     ["Handover", handover ? docDateShort(handover.date) : "—"],

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { extraCostsCaption, normaliseExtraCosts, totalExtraCosts } from "@/lib/offer-extra-costs";
+import {
+  extraCostOwner,
+  extraCostsCaption,
+  normaliseExtraCosts,
+  splitExtraCosts,
+  totalExtraCosts,
+} from "@/lib/offer-extra-costs";
 
 describe("costs charged outside the unit price", () => {
   it("keeps a real club membership", () => {
@@ -39,5 +45,39 @@ describe("a club fee must not print twice", () => {
     ]);
     const kept = entered.filter((cost) => !/club/i.test(cost.label));
     expect(kept.map((cost) => cost.label)).toEqual(["Parking"]);
+  });
+});
+
+describe("one owner for each charge on the page", () => {
+  it("leaves the club membership and the maintenance deposit to the unit record", () => {
+    const split = splitExtraCosts(
+      [
+        { label: "Club membership", amount: 320_000, note: "" },
+        { label: "Maintenance deposit", amount: 1_309_698, note: "" },
+        { label: "Parking", amount: 50_000, note: "" },
+      ],
+      { club: 320_000, maintenance: 1_309_698 },
+    );
+    expect(split.printed.map((cost) => cost.label)).toEqual(["Parking"]);
+    expect(split.duplicated.map((cost) => cost.label)).toEqual([
+      "Club membership",
+      "Maintenance deposit",
+    ]);
+  });
+
+  it("prints a typed club membership when the unit records none", () => {
+    const split = splitExtraCosts([{ label: "Club membership", amount: 320_000, note: "" }], {
+      club: 0,
+      maintenance: 0,
+    });
+    expect(split.printed).toHaveLength(1);
+    expect(split.duplicated).toEqual([]);
+  });
+
+  it("does not mistake a clubhouse for a club membership", () => {
+    expect(extraCostOwner("Clubhouse access")).toBeNull();
+    expect(extraCostOwner("Sports club")).toBe("club");
+    expect(extraCostOwner("Maintenance deposit")).toBe("maintenance");
+    expect(extraCostOwner("Parking")).toBeNull();
   });
 });

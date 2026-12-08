@@ -43,3 +43,42 @@ describe("costs charged outside the unit price", () => {
     expect(onChange).toHaveBeenLastCalledWith([]);
   });
 });
+
+describe("a cost the offer already prints", () => {
+  it("says so instead of letting the page state it twice", () => {
+    render(
+      <ExtraCostsEditor
+        currency="EGP"
+        onChange={() => {}}
+        ownedLines={{ club: 320_000, maintenance: 1_309_698 }}
+        value={[{ label: "Club membership", amount: 320_000, note: "" }]}
+      />,
+    );
+    expect(screen.getByText(/Already printed from the unit record/)).toBeTruthy();
+    expect(screen.getByText(/will not appear on the offer/)).toBeTruthy();
+  });
+
+  it("says when the typed amount differs from the recorded one", () => {
+    render(
+      <ExtraCostsEditor
+        currency="EGP"
+        onChange={() => {}}
+        ownedLines={{ club: 320_000 }}
+        value={[{ label: "Club membership", amount: 350_000, note: "" }]}
+      />,
+    );
+    expect(screen.getByText(/its amount differs from the recorded figure/)).toBeTruthy();
+  });
+
+  it("stays quiet for a cost the unit record does not carry", () => {
+    render(
+      <ExtraCostsEditor
+        currency="EGP"
+        onChange={() => {}}
+        ownedLines={{ club: 320_000 }}
+        value={[{ label: "Parking", amount: 50_000, note: "" }]}
+      />,
+    );
+    expect(screen.queryByText(/Already printed from the unit record/)).toBeNull();
+  });
+});
