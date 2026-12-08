@@ -78,6 +78,24 @@ export async function updateOfferOnServer<T extends Record<string, unknown>>(
   return Array.isArray(rows) ? (rows[0] as T) : rows;
 }
 
+/**
+ * Mark an offer sent, naming the number it went to.
+ *
+ * The status and the number go in one request so the audit line says where the
+ * offer went, rather than only that it moved.
+ */
+export async function markOfferSentOnServer<T extends Record<string, unknown>>(
+  id: string,
+  sentTo: string,
+): Promise<T> {
+  const rows = await call<T[] | T>("/api/offers", "PATCH", {
+    id,
+    fields: { status: "sent" },
+    sentTo,
+  });
+  return Array.isArray(rows) ? (rows[0] as T) : rows;
+}
+
 export async function approveOfferOnServer<T extends Record<string, unknown>>(
   offerId: string,
   decision: "approved" | "rejected",

@@ -3314,17 +3314,42 @@ export function droppedSpreadCount(doc: jsPDF): number {
   return (doc as unknown as { droppedSpreads?: number }).droppedSpreads ?? 0;
 }
 
+/**
+ * The offer PDF as a file, built by the same path as the download.
+ *
+ * Sending to WhatsApp needs the bytes, not a save dialog, and the two must be
+ * the same document: one builder, so what the client opens cannot differ from
+ * what the operator downloaded.
+ */
+export async function buildOfferPdfFile(
+  offer: OfferRecord,
+  snapshot: OfferSnapshotInput,
+  assetUrls: Record<string, string>,
+  options: OfferPdfOptions = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const doc = await buildOfferPdfDocument(offer, snapshot, assetUrls, options);
+  const unitSlug = snapshot.unit.code.replace(/[^a-zA-Z0-9_-]+/g, "-");
+  const clientSlug = offer.client_name.trim().replace(/[^a-zA-Z0-9_-]+/g, "-") || "Client";
+  const filename = `Offer-${unitSlug}-${clientSlug}.pdf`;
+  return { blob: doc.output("blob"), filename };
+}
+
 export async function downloadOfferPdf(
   offer: OfferRecord,
   snapshot: OfferSnapshotInput,
   assetUrls: Record<string, string>,
   options: OfferPdfOptions = {},
 ): Promise<string> {
-  const doc = await buildOfferPdfDocument(offer, snapshot, assetUrls, options);
-  const unitSlug = snapshot.unit.code.replace(/[^a-zA-Z0-9_-]+/g, "-");
-  const clientSlug = offer.client_name.trim().replace(/[^a-zA-Z0-9_-]+/g, "-") || "Client";
-  const filename = `Offer-${unitSlug}-${clientSlug}.pdf`;
-  doc.save(filename);
+  const { blob, filename } = await buildOfferPdfFile(offer, snapshot, assetUrls, options);
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
   return filename;
 }
 

@@ -274,6 +274,46 @@ export async function uploadSupabaseStorageAsset(
   return `${SUPABASE_PATH_PREFIX}${objectPath}`;
 }
 
+/**
+ * The offer PDF, stored once per offer under the company's own folder.
+ *
+ * A re-send replaces the previous file rather than piling copies up, and the
+ * path names the offer so a link can be traced back to it.
+ */
+export async function uploadOfferPdfAsset(
+  projectId: string,
+  offerId: string,
+  blob: Blob,
+  filename: string,
+): Promise<string> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("The server is not configured, so the PDF cannot be stored.");
+  const companyId = await currentCompanyId(client);
+  if (!companyId) throw new Error("Sign in to send an offer.");
+  const objectPath = `${companyId}/${projectId}/offer-${offerId}/${filename}`;
+  const { error } = await client.storage
+    .from(SUPABASE_ASSET_BUCKET)
+    .upload(objectPath, blob, { contentType: "application/pdf", upsert: true });
+  if (error) throw new Error(`The PDF could not be stored: ${error.message}`);
+  return `${SUPABASE_PATH_PREFIX}${objectPath}`;
+}
+
+/** A link that lives exactly as long as the caller asks, up to a year. */
+export async function resolveSupabaseSignedUrlFor(
+  path: string,
+  seconds: number,
+): Promise<string | null> {
+  if (!path.startsWith(SUPABASE_PATH_PREFIX)) return null;
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const objectPath = path.slice(SUPABASE_PATH_PREFIX.length);
+  const { data, error } = await client.storage
+    .from(SUPABASE_ASSET_BUCKET)
+    .createSignedUrl(objectPath, Math.max(60, Math.min(seconds, 31_536_000)));
+  if (error || !data?.signedUrl) return null;
+  return data.signedUrl;
+}
+
 export async function resolveSupabaseSignedUrl(path: string): Promise<string | null> {
   if (!path.startsWith(SUPABASE_PATH_PREFIX)) return null;
   const cached = signedUrlCache.get(path);

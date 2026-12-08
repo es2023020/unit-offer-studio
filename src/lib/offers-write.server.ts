@@ -305,6 +305,8 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => null)) as {
       id?: string;
       fields?: Record<string, unknown>;
+      /** Where a sent offer went, so the audit line names the number. */
+      sentTo?: string;
     } | null;
     if (!body?.id || !body.fields) {
       return jsonResponse(
@@ -348,11 +350,12 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
       fields,
     );
     const status = typeof fields["status"] === "string" ? fields["status"] : "";
+    const sentTo = typeof body.sentTo === "string" ? body.sentTo.trim() : "";
     if (!status) return saved;
     return await afterWrite(saved, cfg, caller, company.companyId, {
       action: "offer.status_changed",
       entityId: body.id,
-      summary: `Offer marked as ${status}`,
+      summary: sentTo ? `Offer marked as ${status}, sent to ${sentTo}` : `Offer marked as ${status}`,
     });
   }
 

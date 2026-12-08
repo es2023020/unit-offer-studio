@@ -8,8 +8,16 @@ import { printableDossier } from "@/lib/dossier-sources";
 import {
   approveOfferOnServer,
   createOfferOnServer,
+  markOfferSentOnServer,
   updateOfferOnServer,
 } from "@/lib/offers-write";
+import { resolveSupabaseSignedUrlFor, uploadOfferPdfAsset } from "@/lib/supabase";
+import {
+  normaliseWhatsappNumber,
+  offerLinkLifetimeSeconds,
+  whatsappLink,
+  whatsappOfferMessage,
+} from "@/lib/whatsapp-offer";
 import { hasServerSession, ServerWriteError } from "@/lib/workspace-write";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import {
@@ -23,6 +31,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Send,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -72,7 +81,7 @@ import {
   type OfferUnit,
   type PaymentPlan,
 } from "@/lib/offer-engine";
-import { clientCopyDroppedSpreads, downloadOfferPdf } from "@/lib/offer-pdf";
+import { buildOfferPdfFile, clientCopyDroppedSpreads, downloadOfferPdf } from "@/lib/offer-pdf";
 import { fetchOpenRouterStatus, runOpenRouterTask } from "@/lib/openrouter-client";
 import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
 import {
@@ -221,6 +230,7 @@ function OffersPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [waBusyId, setWaBusyId] = useState<string | null>(null);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [aiNoteError, setAiNoteError] = useState("");
   const [exportBlocked, setExportBlocked] = useState(false);
@@ -837,6 +847,90 @@ function OffersPage() {
     }
   }
 
+  /**
+   * Send the offer to the client on WhatsApp.
+   *
+   * WhatsApp cannot carry a file, so the client gets a short message and a link
+   * to the PDF. The PDF is built by the same builder as Download PDF, stored once
+   * per offer, and the link lives until the offer stops being valid (30 days at
+   * most). Nothing opens and nothing is marked Sent until all of that worked: a
+   * dead link must never reach a client.
+   */
+  async function handleSendWhatsapp(offerRecord: OfferRecord) {
+    setError("");
+    setNotice("");
+    let number = normaliseWhatsappNumber(offerRecord.client_phone);
+    if (!number) {
+      const typed = window.prompt(
+        `WhatsApp number for ${offerRecord.client_name} (with the country code, or 01… for Egypt)`,
+        offerRecord.client_phone ?? "",
+      );
+      number = normaliseWhatsappNumber(typed);
+      if (!number) {
+        setError("That is not a number WhatsApp can open. Nothing was sent.");
+        return;
+      }
+      try {
+        await updateOfferOnServer(offerRecord.id, { client_phone: String(typed ?? "").trim() });
+      } catch {
+        // The number still works for this send; it just was not saved on the offer.
+      }
+    }
+    const seconds = offerLinkLifetimeSeconds(offerRecord.valid_until);
+    if (!seconds) {
+      setError(
+        "This offer's validity date has passed, so there is nothing to link to. Change the date and send again.",
+      );
+      return;
+    }
+    setWaBusyId(offerRecord.id);
+    try {
+      const snap = { ...recalculateSnapshot(offerRecord.snapshot), fullProposal: true };
+      const paths = collectSnapshotAssetPaths(offerRecord.snapshot);
+      const resolved = await Promise.all(
+        paths.map(async (path) => [path, await signedAssetUrl(path)] as const),
+      );
+      const urls = Object.fromEntries(
+        resolved.flatMap(([path, url]) => (url ? [[path, url]] : [])),
+      );
+      const { blob, filename } = await buildOfferPdfFile(offerRecord, snap, urls, {
+        preparedBy: currentUser?.name,
+      });
+      const storedPath = await uploadOfferPdfAsset(
+        offerRecord.project_id,
+        offerRecord.id,
+        blob,
+        filename,
+      );
+      const link = await resolveSupabaseSignedUrlFor(storedPath, seconds);
+      if (!link) throw new Error("The link to the PDF could not be made, so nothing was sent.");
+      const currency = readText(snap.project, "currency") || "USD";
+      const extras = normaliseExtraCosts(snap.extraCosts).reduce((sum, row) => sum + row.amount, 0);
+      const total = snap.unit.listPrice + (snap.unit.garagePrice ?? 0) + extras;
+      const text = whatsappOfferMessage({
+        clientName: offerRecord.client_name,
+        projectName: readText(snap.project, "name") || "the project",
+        unitCode: snap.unit.code,
+        area: snap.unit.area,
+        totalPrice: formatCurrency(total, currency),
+        validUntil: formatDate(offerRecord.valid_until),
+        link,
+      });
+      window.open(whatsappLink(number, text), "_blank", "noopener,noreferrer");
+      await markOfferSentOnServer(offerRecord.id, `+${number}`);
+      setNotice(
+        `Opened WhatsApp for ${offerRecord.client_name} at +${number}. The offer is marked Sent.`,
+      );
+      await router.invalidate();
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : "The offer could not be prepared for WhatsApp.";
+      setError(`${message} Nothing was opened.`);
+    } finally {
+      setWaBusyId(null);
+    }
+  }
+
   async function handleAiDraftNote() {
     if (!project || !selectedUnit) {
       setError("Choose a project and available unit before drafting an AI note.");
@@ -1051,6 +1145,8 @@ function OffersPage() {
             }
           }}
           onCopySummary={() => void handleCopySummary(preview, previewSnapshot)}
+          onSendWhatsapp={() => void handleSendWhatsapp(preview)}
+          waBusy={waBusyId === preview.id}
           onDraftClientMessage={() => void handleAiClientMessage(preview, previewSnapshot)}
           onDownloadPdf={() => void handleDownloadPdf()}
           onRevise={() => handleReviseOffer(preview)}
@@ -1708,8 +1804,10 @@ function OfferDocument({
   onRevise,
   onEdit,
   onCopySummary,
+  onSendWhatsapp,
   onStatusChange,
   pdfBusy,
+  waBusy,
 }: {
   offer: OfferRecord;
   snapshot: OfferSnapshotInput;
@@ -1727,8 +1825,10 @@ function OfferDocument({
   onRevise: () => void;
   onEdit: () => void;
   onCopySummary: () => void;
+  onSendWhatsapp: () => void;
   onStatusChange: (status: OfferStatus) => void;
   pdfBusy: boolean;
+  waBusy: boolean;
 }) {
   const projectName = readText(snapshot.project, "name") || "Property offer";
   const developerName = readText(snapshot.project, "developer_name") || projectName;
@@ -1876,6 +1976,22 @@ function OfferDocument({
             variant="outline"
           >
             <Copy aria-hidden="true" className="size-3.5" /> Copy summary
+          </Button>
+          <Button
+            className="whitespace-nowrap"
+            disabled={waBusy || !isAdmin}
+            onClick={onSendWhatsapp}
+            size="sm"
+            title={
+              isAdmin
+                ? "Open WhatsApp with the client's number and a link to the PDF."
+                : "Only an administrator can mark an offer sent."
+            }
+            type="button"
+            variant="outline"
+          >
+            <Send aria-hidden="true" className="size-3.5" />
+            {waBusy ? "Preparing…" : "Send to WhatsApp"}
           </Button>
           <Button
             disabled={pdfBusy || heldForApproval}
