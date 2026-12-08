@@ -24,8 +24,11 @@ type StatusInput = Pick<OfferRecord, "approval_status" | "status"> & {
  * An offer that has passed its validity date is expired, whether or not anything
  * got round to writing that down: nothing runs on a timer, so the date is what
  * makes it true. An accepted offer stays accepted - the client said yes.
+ *
+ * Every screen asks this, including the open offer's own badge. The stored row is
+ * never rewritten: the label is derived, the status stays what it was.
  */
-export function effectiveOfferStatus(offer: StatusInput, today: string): OfferStatus {
+export function effectiveOfferStatus(offer: StatusInput, today = todayIso()): OfferStatus {
   const stored = (offer.status ?? "draft") as OfferStatus;
   if (stored === "accepted") return "accepted";
   const until = (offer.valid_until ?? "").slice(0, 10);

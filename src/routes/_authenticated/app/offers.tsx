@@ -37,6 +37,7 @@ import {
 
 import { ExtraCostsEditor } from "@/components/extra-costs-editor";
 import { WhatsappSend, type WhatsappSendRequest } from "@/components/whatsapp-send";
+import { OfferStatusControl } from "@/components/offer-status-control";
 import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
@@ -88,7 +89,6 @@ import { fetchOpenRouterStatus, runOpenRouterTask } from "@/lib/openrouter-clien
 import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
 import {
   offerIsHeldForApproval,
-  offerStatusDotClass,
   offerStatusDotClassFor,
   offerStatusLabel,
 } from "@/lib/offer-status";
@@ -1847,7 +1847,6 @@ function OfferDocument({
   const unnumberedMasterPath =
     readText(snapshot.project, "unnumbered_master_plan_path") || masterPath;
   const floorPath = readText(snapshot.buildingType, "floor_plan_path");
-  const currentStatus: OfferStatus = offer.status ?? "sent";
   const heldForApproval = offer.approval_status === "pending_approval";
   const { dossier, hotline, website, hotelBrand } = previewDossierFields(snapshot.project);
   const [spreadGroup, setSpreadGroup] = useState<
@@ -1903,45 +1902,7 @@ function OfferDocument({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {heldForApproval ? (
-            <span
-              className="inline-flex h-8 items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 text-xs font-medium text-amber-900"
-              title="Held for discount approval. This offer cannot be marked sent until a manager approves it."
-            >
-              <span aria-hidden="true" className="size-2 rounded-full bg-amber-500" />
-              Pending approval
-            </span>
-          ) : isAdmin ? (
-            <Select
-              onValueChange={(value) => onStatusChange(value as OfferStatus)}
-              value={currentStatus}
-            >
-              <SelectTrigger aria-label="Offer status" className="h-8 w-32 text-xs capitalize">
-                <span className="flex items-center gap-2">
-                  <span className={`size-2 rounded-full ${offerStatusDotClass(currentStatus)}`} />
-                  <SelectValue />
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="draft">Draft</SelectItem>
-                <SelectItem value="sent">Sent</SelectItem>
-                <SelectItem value="accepted">Accepted</SelectItem>
-                <SelectItem value="expired">Expired</SelectItem>
-              </SelectContent>
-            </Select>
-          ) : (
-            // Changing an offer's status is an administrator's decision. A sales
-            // agent sees where the offer stands and who to ask, not a control the
-            // server refuses.
-            <span
-              aria-label="Offer status"
-              className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium capitalize text-muted-foreground"
-              title="Only an administrator can change an offer's status."
-            >
-              <span className={`size-2 rounded-full ${offerStatusDotClass(currentStatus)}`} />
-              {currentStatus}
-            </span>
-          )}
+          <OfferStatusControl isAdmin={isAdmin} offer={offer} onStatusChange={onStatusChange} />
           <Button
             className="whitespace-nowrap"
             onClick={onEdit}
