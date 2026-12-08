@@ -86,6 +86,44 @@ describe("what the brochure says, and where", () => {
     ]);
   });
 
+  it("lifts the images of a page of plates as renders, with that page", () => {
+    const result = extractProjectFields(
+      parseOf(
+        [
+          [9, "ROOF TOP RESTAURANTS PARKS Gems School Badyã University CLUBHOUSE LIVING STREETS"],
+          [22, "CLUBHOUSE amenities include a gym"],
+        ],
+        [
+          { pageIndex: 9, index: 1, width: 800, height: 600, dataUrl: "plate 1" },
+          { pageIndex: 9, index: 2, width: 800, height: 600, dataUrl: "plate 2" },
+          { pageIndex: 22, index: 1, width: 900, height: 700, dataUrl: "single photo" },
+        ],
+      ),
+    );
+    expect(result.assets.filter((item) => item.kind === "render")).toEqual([
+      { kind: "render", pageIndex: 9, index: 1, width: 800, height: 600 },
+      { kind: "render", pageIndex: 9, index: 2, width: 800, height: 600 },
+    ]);
+  });
+
+  it("lifts a floor plan only from a page that says it holds one", () => {
+    const result = extractProjectFields(
+      parseOf(
+        [
+          [17, "TYPICAL FLOOR PLAN - APARTMENT TYPE A"],
+          [18, "APARTMENT TYPE B 120 sqm"],
+        ],
+        [
+          { pageIndex: 17, index: 1, width: 1000, height: 1400, dataUrl: "plan" },
+          { pageIndex: 18, index: 1, width: 1000, height: 1400, dataUrl: "unlabelled drawing" },
+        ],
+      ),
+    );
+    expect(result.assets.filter((item) => item.kind === "floor_plan")).toEqual([
+      { kind: "floor_plan", pageIndex: 17, index: 1, width: 1000, height: 1400 },
+    ]);
+  });
+
   it("proposes nothing at all for a brochure with no recognisable pages", () => {
     const result = extractProjectFields(
       parseOf([

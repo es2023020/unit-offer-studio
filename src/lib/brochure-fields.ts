@@ -37,6 +37,24 @@ export type ExtractionResult = {
 const TAGLINE_LINE = /^[A-ZĀÃ0-9 ,.&'’-]{4,60}$/;
 const PAYMENT_HINT = /(\d+\s*%|installment|down ?payment|years?\b|quarterly|monthly)/i;
 
+// Words a brochure prints under its own photographs. Two of them on one page is a
+// page of plates, which is what a render is. One is not enough: a page can mention
+// a clubhouse and still be a plan.
+const RENDER_CAPTIONS = [
+  "clubhouse",
+  "living streets",
+  "roof top restaurants",
+  "rooftop restaurants",
+  "parks",
+  "gems school",
+  "university",
+  "retail",
+  "fountain",
+  "water feature",
+];
+
+const FLOOR_PLAN_HINT = /(floor plan|typical floor|unit plan|unit layout|floor layout)/i;
+
 function bullets(text: string): string[] {
   return text
     .split(/\s*•\s*/)
@@ -121,6 +139,36 @@ export function extractProjectFields(parse: BrochureParse): ExtractionResult {
       value: paymentPage.text,
       pageIndex: paymentPage.pageIndex,
     });
+  }
+
+  // A page of plates yields its images as renders, each with the page it sits on.
+  for (const page of parse.pages) {
+    const text = page.text.toLowerCase();
+    const captions = RENDER_CAPTIONS.filter((caption) => text.includes(caption)).length;
+    if (captions < 2) continue;
+    for (const image of parse.images.filter((item) => item.pageIndex === page.pageIndex)) {
+      assets.push({
+        kind: "render",
+        pageIndex: image.pageIndex,
+        index: image.index,
+        width: image.width,
+        height: image.height,
+      });
+    }
+  }
+
+  // Floor plans are only lifted from a page that says it holds one.
+  for (const page of parse.pages) {
+    if (!FLOOR_PLAN_HINT.test(page.text)) continue;
+    for (const image of parse.images.filter((item) => item.pageIndex === page.pageIndex)) {
+      assets.push({
+        kind: "floor_plan",
+        pageIndex: image.pageIndex,
+        index: image.index,
+        width: image.width,
+        height: image.height,
+      });
+    }
   }
 
   return { fields, assets };
