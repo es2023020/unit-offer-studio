@@ -348,3 +348,66 @@ describe("an offer status change by an agent", () => {
     expect(patched[0]?.["status"]).toBe("accepted");
   });
 });
+
+describe("opening a WhatsApp draft is not a send", () => {
+  type Call = { method: string; url: string; body: string };
+
+  function stub(calls: Call[], options: { role?: string; owned?: unknown } = {}) {
+    const owned = options.owned ?? [{ id: "offer-1" }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ method, url, body: typeof init?.body === "string" ? init.body : "" });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1", email: "agent@test" });
+        if (url.includes("/rest/v1/memberships")) {
+          return json([{ company_id: COMPANY, role: options.role ?? "agent" }]);
+        }
+        if (url.includes("/rest/v1/audit_logs")) return json([{ id: "audit-1" }]);
+        if (url.includes("/rest/v1/offers") && method === "GET") return json(owned);
+        return json([{ id: "offer-1" }]);
+      }),
+    );
+  }
+
+  function draft(number = "+201029324783") {
+    return new Request("https://app.test/api/offers", {
+      method: "PATCH",
+      headers: { authorization: "Bearer token", "content-type": "application/json" },
+      body: JSON.stringify({ id: "offer-1", draftShared: { channel: "whatsapp", number } }),
+    });
+  }
+
+  it("records the number and leaves the offer's status alone", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const response = await handleOffersWrite(draft());
+    expect(response.status).toBe(200);
+    expect(
+      calls.some((call) => call.method === "PATCH" && call.url.includes("/rest/v1/offers")),
+    ).toBe(false);
+    const audit = calls.find((call) => call.url.includes("/rest/v1/audit_logs"));
+    expect(audit).toBeTruthy();
+    const entry = (JSON.parse(audit!.body) as Array<Record<string, unknown>>)[0]!;
+    expect(entry["action"]).toBe("offer.whatsapp_draft_opened");
+    expect(String(entry["summary"])).toContain("+201029324783");
+    expect(String(entry["summary"])).toContain("Nothing was sent");
+    expect(entry["entity_id"]).toBe("offer-1");
+  });
+
+  it("does not refuse a salesperson, who cannot change a status anyway", async () => {
+    const calls: Call[] = [];
+    stub(calls, { role: "agent" });
+    const response = await handleOffersWrite(draft());
+    expect(response.status).toBe(200);
+  });
+
+  it("refuses an offer that is not in the caller's company, and writes no trail", async () => {
+    const calls: Call[] = [];
+    stub(calls, { owned: [] });
+    const response = await handleOffersWrite(draft());
+    expect(response.status).toBe(404);
+    expect(calls.some((call) => call.url.includes("/rest/v1/audit_logs"))).toBe(false);
+  });
+});

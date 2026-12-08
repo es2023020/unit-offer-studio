@@ -79,21 +79,22 @@ export async function updateOfferOnServer<T extends Record<string, unknown>>(
 }
 
 /**
- * Mark an offer sent, naming the number it went to.
+ * Record that a WhatsApp draft was opened for an offer.
  *
- * The status and the number go in one request so the audit line says where the
- * offer went, rather than only that it moved.
+ * Opening the composer is not a delivery. The salesperson still presses Send in
+ * WhatsApp, and may close the tab, so this sends no status at all: the offer stays
+ * where it was and the server writes a trail line that says only that a draft was
+ * opened, for which number. Marking an offer sent stays an administrator's own
+ * action.
  */
-export async function markOfferSentOnServer<T extends Record<string, unknown>>(
+export async function recordWhatsappDraftOnServer(
   id: string,
-  sentTo: string,
-): Promise<T> {
-  const rows = await call<T[] | T>("/api/offers", "PATCH", {
+  number: string,
+): Promise<{ ok?: boolean }> {
+  return await call<{ ok?: boolean }>("/api/offers", "PATCH", {
     id,
-    fields: { status: "sent" },
-    sentTo,
+    draftShared: { channel: "whatsapp", number },
   });
-  return Array.isArray(rows) ? (rows[0] as T) : rows;
 }
 
 export async function approveOfferOnServer<T extends Record<string, unknown>>(

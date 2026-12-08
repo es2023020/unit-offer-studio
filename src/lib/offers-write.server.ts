@@ -307,12 +307,46 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
       fields?: Record<string, unknown>;
       /** Where a sent offer went, so the audit line names the number. */
       sentTo?: string;
+      /** A WhatsApp draft was opened for this number. Opening is not a send. */
+      draftShared?: { channel?: string; number?: string };
     } | null;
-    if (!body?.id || !body.fields) {
+    if (!body?.id || (!body.fields && !body.draftShared)) {
       return jsonResponse(
         { error: "bad_request", message: "An update needs an offer and fields." },
         400,
       );
+    }
+    if (body.draftShared) {
+      // Opening a WhatsApp composer is not a delivery: the salesperson still presses
+      // Send inside WhatsApp, and may close the tab first. So the offer's status is
+      // left exactly where it was, and the trail records only what happened, with
+      // the actor and the time the audit row is stamped. "Sent" stays an
+      // administrator's own action on the status control.
+      const key = cfg.serviceKey || caller.token;
+      const owned = await fetch(
+        `${cfg.url}/rest/v1/offers?id=eq.${encodeURIComponent(body.id)}&company_id=eq.${encodeURIComponent(company.companyId)}&select=id`,
+        {
+          headers: { apikey: key, Authorization: `Bearer ${key}` },
+          signal: AbortSignal.timeout(10_000),
+        },
+      )
+        .then((res) => (res.ok ? (res.json() as Promise<Array<{ id: string }>>) : []))
+        .catch(() => [] as Array<{ id: string }>);
+      if (!owned.length) {
+        return jsonResponse(
+          { error: "not_found", message: "That offer is not in this company." },
+          404,
+        );
+      }
+      const number =
+        typeof body.draftShared.number === "string" ? body.draftShared.number.trim() : "";
+      return afterWrite(jsonResponse({ ok: true }, 200), cfg, caller, company.companyId, {
+        action: "offer.whatsapp_draft_opened",
+        entityId: body.id,
+        summary: number
+          ? `Opened a WhatsApp draft for ${number}. Nothing was sent.`
+          : "Opened a WhatsApp draft. Nothing was sent.",
+      });
     }
     const fields = { ...body.fields };
     delete fields["company_id"];

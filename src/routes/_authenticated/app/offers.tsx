@@ -8,7 +8,7 @@ import { printableDossier } from "@/lib/dossier-sources";
 import {
   approveOfferOnServer,
   createOfferOnServer,
-  markOfferSentOnServer,
+  recordWhatsappDraftOnServer,
   updateOfferOnServer,
 } from "@/lib/offers-write";
 import { resolveSupabaseSignedUrlFor, uploadOfferPdfAsset } from "@/lib/supabase";
@@ -971,9 +971,9 @@ function OffersPage() {
         link,
       });
       window.open(whatsappLink(number, text), "_blank", "noopener,noreferrer");
-      await markOfferSentOnServer(offerRecord.id, `+${number}`);
+      await recordWhatsappDraftOnServer(offerRecord.id, `+${number}`);
       setNotice(
-        `Opened WhatsApp for ${clientNameLabel(offerRecord.client_name, "the buyer")} at +${number}. The offer is marked Sent.`,
+        `Opened WhatsApp for ${clientNameLabel(offerRecord.client_name, "the buyer")} at +${number}. Nothing is marked sent: opening the composer is not a send.`,
       );
       await router.invalidate();
     } catch (cause) {
