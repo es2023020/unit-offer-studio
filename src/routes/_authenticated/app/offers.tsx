@@ -66,7 +66,7 @@ import {
   type OfferUnit,
   type PaymentPlan,
 } from "@/lib/offer-engine";
-import { downloadOfferPdf } from "@/lib/offer-pdf";
+import { clientCopyDroppedSpreads, downloadOfferPdf } from "@/lib/offer-pdf";
 import { fetchOpenRouterStatus, runOpenRouterTask } from "@/lib/openrouter-client";
 import { OPENROUTER_LANGUAGES } from "@/lib/openrouter-models";
 import {
@@ -305,6 +305,12 @@ function OffersPage() {
   // effect below, which set state, which rendered again: React stopped it with
   // "Maximum update depth exceeded" and the export never returned.
   const previewSnapshot = usePreviewSnapshot(preview);
+  // What the client copy will not contain, named, so nobody has to count pages to
+  // find out that a spread they expected is missing.
+  const droppedSpreads = React.useMemo(
+    () => (previewSnapshot ? clientCopyDroppedSpreads(previewSnapshot) : []),
+    [previewSnapshot],
+  );
   const previewPaths = useMemo(
     () => (previewSnapshot ? collectSnapshotAssetPaths(previewSnapshot) : []),
     [previewSnapshot],
@@ -894,6 +900,21 @@ function OffersPage() {
               Open {project.name} in Projects
             </Link>
           </Button>
+        </div>
+      ) : null}
+
+      {previewSnapshot && droppedSpreads.length ? (
+        <div className="no-print rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
+          <p className="text-xs font-medium">
+            The client copy leaves out {droppedSpreads.length}{" "}
+            {droppedSpreads.length === 1 ? "spread" : "spreads"} with nothing sourced to print.
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {droppedSpreads.map((spread) => `${spread.slot} \u00b7 ${spread.title}`).join(", ")}.
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            They are not in the PDF. Fill them in Projects if the document needs them.
+          </p>
         </div>
       ) : null}
 

@@ -941,6 +941,45 @@ type SpreadAssetSet = {
 };
 
 /** The mark on a badge when there is no logo: the name's initials, not its first two letters. */
+/**
+ * The spreads a client copy will leave out, named.
+ *
+ * A client copy drops every spread with nothing sourced to print, and that is right:
+ * an empty frame is worse than a page that is not there. Doing it silently is not. A
+ * salesperson who knows the plan has a lounges spread and gets a document without one
+ * has no way to tell whether the app forgot it or the project has no data for it, so
+ * the spreads are named before the export, from the same test the export runs.
+ *
+ * The one difference from the export itself: the export also drops a spread whose only
+ * content is an image that failed to load, which this cannot know before the images are
+ * fetched. So this list is "spreads with nothing sourced", not a promise about images.
+ */
+export function clientCopyDroppedSpreads(
+  snapshot: OfferSnapshotInput,
+): Array<{ slot: number; title: string }> {
+  if (!snapshot.fullProposal) return [];
+  const pagePlan = buildOfferPagePlan(snapshot.includedBrochurePages, snapshot.plans, {
+    fullProposal: true,
+  });
+  const dossier = readDossier(snapshot.project) as unknown as Record<string, unknown>;
+  const projectRecord = snapshot.project as unknown as Record<string, unknown>;
+  const extra = {
+    projectLogoPath: readText(projectRecord, "project_logo_path") || null,
+    masterPlanPath:
+      readText(projectRecord, "master_plan_path") ||
+      readText(projectRecord, "unnumbered_master_plan_path") ||
+      null,
+  };
+  const dropped: Array<{ slot: number; title: string }> = [];
+  for (const entry of pagePlan) {
+    if (entry.kind !== "studio_spread") continue;
+    if (slotHasSourcedContent(entry.slotKey, dossier, extra)) continue;
+    const slot = PROPOSAL_SLOTS.find((candidate) => candidate.key === entry.slotKey);
+    dropped.push({ slot: slot?.slot ?? 0, title: slot?.title ?? entry.slotKey });
+  }
+  return dropped;
+}
+
 export function brandInitials(name: string): string {
   const words = name
     .split(/\s+/)
