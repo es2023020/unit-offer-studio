@@ -945,7 +945,6 @@ const CHAPTERS: Partial<Record<StaticSlotKey, string>> = {
   location: "The project",
   facilities: "What surrounds you",
   access: "What surrounds you",
-  hotel_retail: "What surrounds you",
   business_dining: "What surrounds you",
   entertainment: "What surrounds you",
   clubhouse: "What surrounds you",
@@ -957,7 +956,7 @@ const CHAPTERS: Partial<Record<StaticSlotKey, string>> = {
   interior_intro: "The homes",
   interior_features: "The homes",
   branded_apartments: "Closing",
-  about_developer: "Closing",
+  about_developer: "The developer",
 };
 
 export type SpreadSpec = {
@@ -1304,12 +1303,6 @@ function drawEditorialSpread(
   // and the chapter number set large and pale in the space beside it, so the spread
   // reads as composed rather than half-built. A long one runs in two columns.
   if (measureCopy(doc, theme, parts, fullW * 0.54) < 100) {
-    const numeral = (spec.eyebrow.match(/^\s*(\d+)/) ?? [])[1];
-    if (numeral) {
-      useFont(doc, theme, "light", 150);
-      doc.setTextColor(...theme.color.rule);
-      doc.text(numeral, page.w - m, top + 92, { align: "right" });
-    }
     drawCopyColumn(
       doc,
       theme,
@@ -1384,7 +1377,9 @@ function drawStudioStaticSpread(
   const eyebrowFor = (key: StaticSlotKey): string => {
     const slot = PROPOSAL_SLOTS.find((candidate) => candidate.key === key);
     if (!slot) return "";
-    return `${String(slot.slot).padStart(2, "0")} · ${CHAPTERS[key] ?? slot.title}`;
+    // The section mark names the chapter, never a number: the folio in the running foot
+    // is the only page number in the document, so no two numbering systems can disagree.
+    return CHAPTERS[key] ?? slot.title;
   };
   const base: Pick<SpreadSpec, "eyebrow" | "subtitle" | "source"> = {
     eyebrow: eyebrowFor(slotKey),
@@ -1542,7 +1537,10 @@ function drawStudioStaticSpread(
           ...base,
           title: "Site Access & Entry Points",
           label: "Getting in",
-          body: routes.length ? routes.join(" ") : "",
+          body: routes.length
+            ? routes.join(" ")
+            : ((dossier as unknown as Record<string, string | undefined>)["access_routes_note"] ??
+              ""),
           secondBody: dossier.access_disclaimer || "",
           image:
             slotImg(
@@ -1554,26 +1552,6 @@ function drawStudioStaticSpread(
       );
       return;
     }
-
-    case "hotel_retail":
-      drawEditorialSpread(
-        doc,
-        page,
-        {
-          ...base,
-          title: hotelBrand ? `Hotel & Retail · ${hotelBrand}` : "Hotel & Retail",
-          label: "Hospitality and retail",
-          body: readStringArray(dossier.hotel_services).join(" "),
-          secondBody: dossier.retail_outlets || "",
-          image: slotImg(dossier.hotel_image_path),
-          facts: [
-            ...(hotelBrand ? ([["Hotel", hotelBrand]] as Array<[string, string]>) : []),
-            ...(dossier.hotel_rooms ? ([["Rooms", String(dossier.hotel_rooms)]] as Array<[string, string]>) : []),
-          ],
-        },
-        theme,
-      );
-      return;
 
     case "business_dining":
       drawEditorialSpread(
@@ -1761,99 +1739,86 @@ function drawStudioStaticSpread(
       return;
 
     case "about_developer": {
+      // The page a buyer reads second: who is behind the project, before any of it is
+      // described. It prints the developer's own record as the brochure states it, with
+      // the advisor a client would call, and nothing the brochure does not say.
       drawSpreadTitle(
         doc,
         page,
-        `About ${developerName}`,
-        "Company history, track record and official sales contact",
+        developerName,
+        subtitleLine(location, projectName),
         eyebrowFor("about_developer"),
       );
       const m = PAGE.margin;
       const top = PAGE.contentTop + 26;
       const bottom = PAGE.contentBottom;
-      const leftW = (page.w - m * 2) * 0.5;
-      const rightX = m + leftW + 14;
-      const rightW = page.w - m - rightX;
-      let y = top;
-      if (assets.logoImg) {
-        const chipH = 17;
-        fill(doc, m, y, 52, chipH, theme.color.ink);
-        const sized = fitInside(assets.logoImg.width, assets.logoImg.height, 42, 9);
-        doc.addImage(
-          assets.logoImg.dataUrl,
-          assets.logoImg.format,
-          m + (52 - sized.w) / 2,
-          y + (chipH - sized.h) / 2,
-          sized.w,
-          sized.h,
-        );
-        y += chipH + 8;
-      }
-      tracked(doc, theme, "Company history", m, y, {
+      const fullW = page.w - m * 2;
+      const panelW = fullW * 0.32;
+      const panelX = page.w - m - panelW;
+      const colW = fullW - panelW - 18;
+
+      fill(doc, panelX, top, panelW, bottom - top, theme.color.brandDeep);
+      let py = top + 15;
+      tracked(doc, theme, "Your advisor", panelX + 11, py, {
         size: theme.size.eyebrow,
-        color: theme.color.brand,
+        color: themeMutedOnBrand(),
+        charSpace: 0.6,
       });
-      y = paragraph(
+      py += 9;
+      if (offer.agent_name?.trim()) {
+        useFont(doc, theme, "light", 16);
+        doc.setTextColor(...theme.color.white);
+        const nameLines = doc.splitTextToSize(offer.agent_name.trim(), panelW - 22) as string[];
+        nameLines.forEach((line, index) => doc.text(line, panelX + 11, py + index * 6.6));
+        py += (nameLines.length - 1) * 6.6 + 9;
+      }
+      const advisorContact = (offer.agent_contact || devPhone || "").trim();
+      if (advisorContact) {
+        typeLine(doc, theme, advisorContact, panelX + 11, py, {
+          size: theme.size.small,
+          color: themeMutedOnBrand(),
+          maxWidth: panelW - 22,
+        });
+        py += 7;
+      }
+      hairline(doc, panelX + 11, py + 4, panelX + panelW - 11, py + 4, themeRuleOnBrand(), 0.3);
+      py += 14;
+      const reference = offer.id ? `#${offer.id.slice(0, 8).toUpperCase()}` : "";
+      const panelRows: Array<[string, string]> = [
+        ...(offer.client_name?.trim()
+          ? ([["Prepared for", offer.client_name.trim()]] as Array<[string, string]>)
+          : []),
+        ...(reference ? ([["Reference", reference]] as Array<[string, string]>) : []),
+        ...(offer.valid_until
+          ? ([["Valid until", formatDate(offer.valid_until)]] as Array<[string, string]>)
+          : []),
+      ];
+      for (const [label, value] of panelRows) {
+        if (py > bottom - 16) break;
+        tracked(doc, theme, label, panelX + 11, py, {
+          size: theme.size.micro,
+          color: themeMutedOnBrand(),
+        });
+        typeLine(doc, theme, value, panelX + 11, py + 5, {
+          size: theme.size.small,
+          role: "bold",
+          color: theme.color.white,
+          maxWidth: panelW - 22,
+        });
+        py += 12;
+      }
+
+      drawCopyColumn(
         doc,
         theme,
-        dossier.developer_history?.trim() || "Not provided",
-        m,
-        y + 7.5,
-        leftW,
-        { size: theme.size.body + 0.2, leading: 5.2 },
+        { x: m, y: top + 2, w: colW, limit: bottom - 12 },
+        {
+          label: "On record",
+          body: dossier.developer_history?.trim() || "",
+          source,
+        },
+        { showSource: true, size: theme.size.lead },
       );
-
-      // The sales desk card: how a client reaches this developer, sized by its own copy.
-      const cardLines = salesDeskLine({ hotline, website });
-      const advisor = advisorLine({ name: offer.agent_name, contact: offer.agent_contact || devEmail });
-      const cardTop = bottom - 34;
-      fill(doc, m, cardTop, leftW, 34, theme.color.tint);
-      tracked(doc, theme, "Official sales desk", m + 8, cardTop + 9, {
-        size: theme.size.eyebrow,
-        color: theme.color.brand,
-      });
-      paragraph(doc, theme, cardLines, m + 8, cardTop + 16.5, leftW - 16, {
-        size: theme.size.small,
-        color: theme.color.body,
-        leading: 4,
-        maxLines: 2,
-      });
-      paragraph(doc, theme, advisor, m + 8, cardTop + 25, leftW - 16, {
-        size: theme.size.small,
-        color: theme.color.body,
-        leading: 4,
-        maxLines: 2,
-      });
-
-      const record = trackRecordItems(
-        (dossier as unknown as Record<string, unknown>)["developer_track_record"],
-      );
-      tracked(doc, theme, "Track record", rightX, top, {
-        size: theme.size.eyebrow,
-        color: theme.color.brand,
-      });
-      let ry = top + 8;
-      for (const item of record) {
-        hairline(doc, rightX, ry - 4.5, rightX + rightW, ry - 4.5, theme.color.rule, 0.2);
-        useFont(doc, theme, "light", 24);
-        doc.setTextColor(...theme.color.ink);
-        doc.text(item.metric, rightX, ry + 6);
-        typeLine(doc, theme, item.label, rightX, ry + 12.5, {
-          size: theme.size.small,
-          color: theme.color.muted,
-          maxWidth: rightW,
-        });
-        ry += 22;
-      }
-      if (disclaimer) {
-        paragraph(doc, theme, disclaimer, rightX, bottom - 12, rightW, {
-          size: theme.size.micro,
-          role: "italic",
-          color: theme.color.muted,
-          leading: 3.4,
-          maxLines: 3,
-        });
-      }
       return;
     }
 
@@ -2984,6 +2949,9 @@ export async function buildOfferPdfDocument(
             caption: "This brochure page could not be loaded.",
           },
         );
+        // A plate is a page of the same document, so it carries the same foot: without
+        // it the folio skips every brochure page and the reader loses their place.
+        drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
         break;
       }
       case "studio_spread":
@@ -2998,6 +2966,12 @@ export async function buildOfferPdfDocument(
           brandColor,
           brandMutedText,
         );
+        // The cover is its own composition and the tagline is a full-bleed brand field;
+        // every other spread carries the document's running foot, so the reader always
+        // knows which page they hold and who prepared it.
+        if (entry.slotKey !== "cover" && entry.slotKey !== "tagline") {
+          drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
+        }
         break;
       case "summary_cover":
         drawCoverPage(doc, page, offer, snapshot, spreadAssets, offerTheme);

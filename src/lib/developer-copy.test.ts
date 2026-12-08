@@ -34,6 +34,6 @@ describe("developer copy", () => {
     expect(slotHasSourcedContent("interior_intro", {})).toBe(false);
     expect(slotHasSourcedContent("lounges_coworking", {})).toBe(false);
     expect(slotHasDeveloperCopy("overview")).toBe(true);
-    expect(slotHasDeveloperCopy("about_developer")).toBe(false);
+    expect(slotHasDeveloperCopy("about_developer")).toBe(true);
   });
 });

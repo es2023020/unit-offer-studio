@@ -11,13 +11,20 @@ describe("amenity line and brochure pages", () => {
     expect(line?.source).toBe("Badya brochure, p28 - Moon Heights’s Amenities");
   });
 
-  it("fills the overview with the Introduction bullets and the access page with the routes sentence", () => {
+  it("splits the Introduction between the overview and the developer spread", () => {
     const overview = applyDeveloperCopy({}, "overview", { developer_name: "Palm Hills Developments" });
     expect(String(overview.dossier["overview_text"])).toContain(
-      "BADYA is the first city developed by Palm Hills in partnership with the government.",
-    );
-    expect(String(overview.dossier["overview_text"])).toContain(
       "in a strategic location that links between old and new October city.",
+    );
+    // The first-city line is the developer's own credential and prints on their spread.
+    expect(String(overview.dossier["overview_text"])).not.toContain(
+      "first city developed by Palm Hills",
+    );
+    const developer = applyDeveloperCopy({}, "about_developer", {
+      developer_name: "Palm Hills Developments",
+    });
+    expect(String(developer.dossier["developer_history"])).toContain(
+      "BADYA is the first city developed by Palm Hills in partnership with the government.",
     );
     expect(overview.sources).toEqual(["Badya brochure, p4 - Introduction"]);
     expect(DEVELOPER_PARAGRAPHS.accessRoutes.text).toBe("BADYA is accessible from 4 different routes.");

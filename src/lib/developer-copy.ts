@@ -13,7 +13,19 @@ export type DeveloperParagraph = {
   text: string;
   /** The brochure page it came from, printed with it. */
   source: string;
+  /** When set, only this bullet of a multi-bullet passage is printed. */
+  block?: number;
 };
+
+/** The paragraph as it will be printed: the whole passage, or the one bullet asked for. */
+function paragraphText(paragraph: DeveloperParagraph & { block?: number }): string {
+  if (paragraph.block === undefined) return paragraph.text;
+  const blocks = paragraph.text
+    .split(/\n\s*\n/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return blocks[paragraph.block] ?? paragraph.text;
+}
 
 const BADYA = "Badya brochure";
 
@@ -63,17 +75,26 @@ export const DEVELOPER_PARAGRAPHS = {
  * Which brochure paragraphs back each spread, and which dossier field they fill when
  * the operator has not written that field. Order is print order.
  */
-const SLOT_COPY: Partial<Record<StaticSlotKey, { field: string; paragraph: DeveloperParagraph }[]>> = {
-  overview: [{ field: "overview_text", paragraph: DEVELOPER_PARAGRAPHS.introduction }],
+const SLOT_COPY: Partial<
+  Record<StaticSlotKey, { field: string; paragraph: DeveloperParagraph; block?: number }[]>
+> = {
+  // The introduction's second line is where the city sits; the overview keeps it so the
+  // opening pages do not print the same sentence twice.
+  overview: [{ field: "overview_text", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 1 }],
+  // The introduction's first line is about the developer - the first city they built with
+  // the government - so it opens the developer spread rather than sitting on the overview.
+  about_developer: [
+    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 0 },
+    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
+  ],
   access: [{ field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.accessRoutes }],
   facilities: [
     { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
     { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.moonHeightsAmenities },
   ],
-  business_dining: [
-    { field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark },
-    { field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.core },
-  ],
+  // The Core is the entertainment spread's own subject. Printing it under business and
+  // dining as well made that page point at itself, so it is printed once, here.
+  business_dining: [{ field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark }],
   entertainment: [{ field: "entertainment_area_text", paragraph: DEVELOPER_PARAGRAPHS.core }],
   location: [
     { field: "location_text", paragraph: DEVELOPER_PARAGRAPHS.parks },
@@ -113,11 +134,13 @@ export function applyDeveloperCopy(
     const existing = typeof next[entry.field] === "string" ? String(next[entry.field]).trim() : "";
     if (existing.length > 0) continue;
     const list = byField.get(entry.field) ?? [];
-    list.push(entry.paragraph);
+    // One paragraph of a longer passage: the brochure's bullets are separate claims and
+    // a spread may only want the one that belongs to it.
+    list.push({ ...entry.paragraph, block: entry.block } as DeveloperParagraph & { block?: number });
     byField.set(entry.field, list);
   }
   for (const [field, paragraphs] of byField) {
-    next[field] = paragraphs.map((p) => p.text).join("\n\n");
+    next[field] = paragraphs.map((p) => paragraphText(p)).join("\n\n");
     sources.push(...paragraphs.map((p) => p.source));
   }
   return { dossier: next, sources };

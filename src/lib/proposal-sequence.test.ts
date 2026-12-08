@@ -10,17 +10,22 @@ import {
 } from "@/lib/proposal-sequence";
 
 describe("proposal slot table", () => {
-  it("defines the full 23-page sequence", () => {
-    expect(PROPOSAL_SLOTS).toHaveLength(23);
+  it("defines the full 22-spread sequence", () => {
+    expect(PROPOSAL_SLOTS).toHaveLength(22);
     expect(PROPOSAL_SLOTS.map((slot) => slot.slot)).toEqual(
-      Array.from({ length: 23 }, (_, i) => i + 1),
+      Array.from({ length: 22 }, (_, i) => i + 1),
     );
   });
 
-  it("has 19 static brochure slots", () => {
-    expect(STATIC_SLOT_ORDER).toHaveLength(19);
+  it("opens on the cover, then the developer, and closes on the branded apartments", () => {
+    expect(STATIC_SLOT_ORDER).toHaveLength(18);
     expect(STATIC_SLOT_ORDER[0]).toBe("cover");
-    expect(STATIC_SLOT_ORDER[STATIC_SLOT_ORDER.length - 1]).toBe("about_developer");
+    expect(STATIC_SLOT_ORDER[1]).toBe("about_developer");
+    expect(STATIC_SLOT_ORDER[STATIC_SLOT_ORDER.length - 1]).toBe("branded_apartments");
+  });
+
+  it("no longer carries a hotel and retail spread", () => {
+    expect(PROPOSAL_SLOTS.map((slot) => slot.key)).not.toContain("hotel_retail");
   });
 
   it("maps legacy page types onto slots", () => {
@@ -47,13 +52,13 @@ describe("looksLikeGeneratedPage", () => {
 });
 
 describe("assignBrochureSlots", () => {
-  it("maps a 19-page brochure positionally", () => {
-    const slots = assignBrochureSlots(Array.from({ length: 19 }, () => ""));
+  it("maps an 18-page brochure positionally", () => {
+    const slots = assignBrochureSlots(Array.from({ length: 18 }, () => ""));
     expect(slots).toEqual(STATIC_SLOT_ORDER);
   });
 
-  it("excludes generated pages from a full 23-page proposal export", () => {
-    const texts = Array.from({ length: 23 }, () => "");
+  it("excludes generated pages from a full 22-page proposal export", () => {
+    const texts = Array.from({ length: 22 }, () => "");
     texts[17] = "Unit Number B-210 Master Plan callout";
     texts[18] = "Floor Plan Unit Number B-210";
     texts[19] = "Payment Plan A Down Payment and Installments";
@@ -67,7 +72,6 @@ describe("assignBrochureSlots", () => {
     expect(slots[0]).toBe("cover");
     expect(slots[16]).toBe("interior_features");
     expect(slots[21]).toBe("branded_apartments");
-    expect(slots[22]).toBe("about_developer");
   });
 
   it("classifies by keywords and keeps slots monotonic", () => {
@@ -82,8 +86,12 @@ describe("assignBrochureSlots", () => {
     expect(slots[1]).toBe("location");
     expect(slots[2]).toBe("clubhouse");
     expect(slots[3]).toBe("pools_gym");
+    // The developer spread prints early even though a brochure usually carries its
+    // "about us" page at the back, so it is the one key allowed out of order.
     expect(slots[4]).toBe("about_developer");
-    const order = slots.map((key) => STATIC_SLOT_ORDER.indexOf(key!));
+    const order = slots
+      .filter((key) => key !== "about_developer")
+      .map((key) => STATIC_SLOT_ORDER.indexOf(key!));
     for (let i = 1; i < order.length; i += 1) {
       expect(order[i]!).toBeGreaterThanOrEqual(order[i - 1]!);
     }
@@ -106,13 +114,13 @@ describe("buildOfferPagePlan", () => {
     expect(entries.map((e) => e.kind)).toEqual([
       "brochure",
       "brochure",
+      "brochure",
       "unit_master_plan",
       "floor_plan",
       "payment_plan",
       "payment_plan",
-      "brochure",
     ]);
-    expect(entries.map((e) => e.slot)).toEqual([1, 3, 18, 19, 20, 21, 23]);
+    expect(entries.map((e) => e.slot)).toEqual([1, 2, 4, 18, 19, 20, 21]);
   });
 
   it("orders payment plans longest first and labels them A then B", () => {
@@ -157,10 +165,10 @@ describe("buildOfferPagePlan", () => {
       [plan(6), plan(2)],
     );
     const brochure = entries.find((e) => e.kind === "brochure");
-    expect(brochure).toMatchObject({ kind: "brochure", slotKey: "location", slot: 4 });
+    expect(brochure).toMatchObject({ kind: "brochure", slotKey: "location", slot: 5 });
   });
 
-  it("emits all 23 spreads in exact order when fullProposal is true", () => {
+  it("emits all 22 spreads in exact order when fullProposal is true", () => {
     const entries = buildOfferPagePlan(
       [
         { slot_key: "cover", page_number: 1, include_in_offer: true },
@@ -169,15 +177,19 @@ describe("buildOfferPagePlan", () => {
       [plan(8), plan(2)],
       { fullProposal: true },
     );
-    expect(entries).toHaveLength(23);
-    expect(entries.map((e) => e.slot)).toEqual(Array.from({ length: 23 }, (_, i) => i + 1));
+    expect(entries).toHaveLength(22);
+    expect(entries.map((e) => e.slot)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
     expect(entries[0]).toMatchObject({ kind: "brochure", slot: 1, slotKey: "cover" });
+    expect(entries[1]).toMatchObject({
+      kind: "studio_spread",
+      slot: 2,
+      slotKey: "about_developer",
+    });
     expect(entries[17]).toMatchObject({ kind: "unit_master_plan", slot: 18 });
     expect(entries[18]).toMatchObject({ kind: "floor_plan", slot: 19 });
     expect(entries[19]).toMatchObject({ kind: "payment_plan", slot: 20, label: "A" });
     expect(entries[20]).toMatchObject({ kind: "payment_plan", slot: 21, label: "B" });
     // Page 22 uses the fixed studio spread rather than the broken brochure image
     expect(entries[21]).toMatchObject({ kind: "studio_spread", slot: 22, slotKey: "branded_apartments" });
-    expect(entries[22]).toMatchObject({ kind: "studio_spread", slot: 23, slotKey: "about_developer" });
   });
 });

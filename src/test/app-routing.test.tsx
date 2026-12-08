@@ -216,7 +216,7 @@ describe("Workspace store, PDF generation & backup workflow", () => {
       {},
       { mode: "draft" },
     );
-    expect(fullPdfDoc.getNumberOfPages()).toBe(23);
+    expect(fullPdfDoc.getNumberOfPages()).toBe(22);
 
     // Verify cover overflow pagination when many plans are included
     const manyPlansSnapshot = {

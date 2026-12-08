@@ -1,28 +1,29 @@
 /**
- * The 23-page proposal sequence.
+ * The proposal sequence.
  *
- * Every client offer is assembled in this fixed order. Pages 1-17, 22 and 23
- * are static marketing spreads that come from the project's imported brochure
- * pages. Pages 18-21 are generated per offer: the unit on the master plan,
- * the floor plan with its spec table, and the two payment-plan schedules
- * (A = longer term, B = shorter term).
+ * Every client offer is assembled in this fixed order. The static marketing spreads
+ * come from the project's imported brochure pages; the per-offer spreads (the unit on
+ * the master plan, the floor plan with its spec table, and the payment-plan schedules)
+ * are generated from the offer itself.
+ *
+ * The order is the operator's, not this file's. Two things changed it on 8 Dec 2026,
+ * both at the operator's request: the hotel-and-retail spread was removed, and the
+ * developer spread moved from the back of the document to the page after the cover,
+ * where a buyer meets the developer before anything else. Nothing else was reordered.
+ *
+ * Slot numbers are derived from the order below, so removing or moving a spread
+ * renumbers everything after it on its own. Every printed number - the section mark,
+ * the foot, a cross-reference - reads its number from here.
  */
-
-export const GENERATED_SLOTS = {
-  unitMasterPlan: 18,
-  floorPlan: 19,
-  paymentPlanA: 20,
-  paymentPlanB: 21,
-} as const;
 
 export type StaticSlotKey =
   | "cover"
+  | "about_developer"
   | "tagline"
   | "overview"
   | "location"
   | "facilities"
   | "access"
-  | "hotel_retail"
   | "business_dining"
   | "entertainment"
   | "clubhouse"
@@ -33,55 +34,64 @@ export type StaticSlotKey =
   | "building_render"
   | "interior_intro"
   | "interior_features"
-  | "branded_apartments"
-  | "about_developer";
+  | "branded_apartments";
+
+export type GeneratedSlotKey =
+  | "unit_master_plan"
+  | "floor_plan"
+  | "payment_plan_a"
+  | "payment_plan_b";
 
 export type ProposalSlot = {
   slot: number;
-  key: StaticSlotKey | "unit_master_plan" | "floor_plan" | "payment_plan_a" | "payment_plan_b";
+  key: StaticSlotKey | GeneratedSlotKey;
   title: string;
   description: string;
   kind: "brochure" | "generated";
 };
 
-export const PROPOSAL_SLOTS: ProposalSlot[] = [
+type SlotSeed = Omit<ProposalSlot, "slot">;
+
+/** The sequence, in print order. Slot numbers are the positions of this list. */
+const SEQUENCE: SlotSeed[] = [
   {
-    slot: 1,
     key: "cover",
     title: "Cover",
     description: "Developer logo with hotline and website (left), project logo (right)",
     kind: "brochure",
   },
   {
-    slot: 2,
+    key: "about_developer",
+    title: "About the developer",
+    description:
+      "Who is behind the project - the developer's own record, printed on the page after the cover",
+    kind: "brochure",
+  },
+  {
     key: "tagline",
     title: "Tagline",
     description: "The project's tagline on a solid color background",
     kind: "brochure",
   },
   {
-    slot: 3,
     key: "overview",
     title: "Overview",
     description: "Illustration (left), project overview text (right)",
     kind: "brochure",
   },
   {
-    slot: 4,
     key: "location",
     title: "Location",
     description: "Map with travel times to key landmarks plus location text",
     kind: "brochure",
   },
   {
-    slot: 5,
     key: "facilities",
     title: "Facilities and amenities",
     description: "Section opener with a render and a short intro",
     kind: "brochure",
   },
   {
-    slot: 6,
     key: "access",
     title: "Access",
     description:
@@ -89,84 +99,66 @@ export const PROPOSAL_SLOTS: ProposalSlot[] = [
     kind: "brochure",
   },
   {
-    slot: 7,
-    key: "hotel_retail",
-    title: "Hotel and retail",
-    description: "Named hotel brand (rooms, services) and retail outlets",
-    kind: "brochure",
-  },
-  {
-    slot: 8,
     key: "business_dining",
     title: "Business and dining",
     description: "Business park and food and beverage outlets",
     kind: "brochure",
   },
   {
-    slot: 9,
     key: "entertainment",
     title: "Entertainment",
     description: "Entertainment outlets and entertainment area",
     kind: "brochure",
   },
   {
-    slot: 10,
     key: "clubhouse",
     title: "Residential clubhouse",
     description: "Clubhouse dedicated to the apartments zone, with a render",
     kind: "brochure",
   },
   {
-    slot: 11,
     key: "pools_gym",
     title: "Pools and gym",
     description: "Swimming pools and gym",
     kind: "brochure",
   },
   {
-    slot: 12,
     key: "lounges_coworking",
     title: "Lounges and coworking",
     description: "Lounges and coworking spaces",
     kind: "brochure",
   },
   {
-    slot: 13,
     key: "restaurants_cafes",
     title: "Restaurants and cafes",
     description: "Dining inside the clubhouses",
     kind: "brochure",
   },
   {
-    slot: 14,
     key: "apartments_render",
     title: "Residential apartments",
     description: "Full-width render of the apartment buildings",
     kind: "brochure",
   },
   {
-    slot: 15,
     key: "building_render",
     title: "Building render",
     description: "Front view of the apartment building",
     kind: "brochure",
   },
   {
-    slot: 16,
     key: "interior_intro",
     title: "Interior",
     description: "Interior intro with a render",
     kind: "brochure",
   },
   {
-    slot: 17,
     key: "interior_features",
     title: "Interior features",
     description: "Clean lines, natural light, open layout, natural wooden elements",
     kind: "brochure",
   },
   {
-    slot: 18,
     key: "unit_master_plan",
     title: "Unit on master plan",
     description:
@@ -174,41 +166,49 @@ export const PROPOSAL_SLOTS: ProposalSlot[] = [
     kind: "generated",
   },
   {
-    slot: 19,
     key: "floor_plan",
     title: "Floor plan",
     description: "Room dimensions, terrace, dressing room, bathrooms, and the spec table",
     kind: "generated",
   },
   {
-    slot: 20,
     key: "payment_plan_a",
     title: "Payment plan A",
     description: "Longer plan schedule",
     kind: "generated",
   },
   {
-    slot: 21,
     key: "payment_plan_b",
     title: "Payment plan B",
     description: "Shorter plan schedule",
     kind: "generated",
   },
   {
-    slot: 22,
     key: "branded_apartments",
     title: "Branded apartments",
     description: "Polished spread about the hotel-branded apartments",
     kind: "brochure",
   },
-  {
-    slot: 23,
-    key: "about_developer",
-    title: "About the developer",
-    description: "Company history and track record",
-    kind: "brochure",
-  },
 ];
+
+export const PROPOSAL_SLOTS: ProposalSlot[] = SEQUENCE.map((seed, index) => ({
+  ...seed,
+  slot: index + 1,
+}));
+
+function slotNumberOf(key: StaticSlotKey | GeneratedSlotKey): number {
+  const found = PROPOSAL_SLOTS.find((slot) => slot.key === key);
+  if (!found) throw new Error(`The proposal sequence has no ${key} spread.`);
+  return found.slot;
+}
+
+/** The per-offer spreads, numbered by their place in the sequence above. */
+export const GENERATED_SLOTS = {
+  unitMasterPlan: slotNumberOf("unit_master_plan"),
+  floorPlan: slotNumberOf("floor_plan"),
+  paymentPlanA: slotNumberOf("payment_plan_a"),
+  paymentPlanB: slotNumberOf("payment_plan_b"),
+} as const;
 
 /** Static slots in sequence order, for dropdowns and positional assignment. */
 export const STATIC_SLOT_ORDER: StaticSlotKey[] = PROPOSAL_SLOTS.filter(
@@ -294,11 +294,6 @@ const SLOT_SIGNALS: Record<StaticSlotKey, SlotSignal[]> = {
     { pattern: /\bentry points?\b/i, weight: 3 },
     { pattern: /\bmain (road|gate)/i, weight: 1 },
     { pattern: /\bdisclaimer\b/i, weight: 1 },
-  ],
-  hotel_retail: [
-    { pattern: /\bhotel\b/i, weight: 3 },
-    { pattern: /\bretail\b/i, weight: 3 },
-    { pattern: /\brooms?\b/i, weight: 1 },
   ],
   business_dining: [
     { pattern: /\bbusiness (park|district|hub|center)\b/i, weight: 3 },
@@ -463,9 +458,15 @@ type BrochurePageLike = {
 };
 
 function resolveSlotKey(page: BrochurePageLike): StaticSlotKey | null {
-  if (page.slot_key && STATIC_SLOT_ORDER.includes(page.slot_key as StaticSlotKey)) {
-    return page.slot_key as StaticSlotKey;
+  const stored = page.slot_key;
+  if (stored && STATIC_SLOT_ORDER.includes(stored as StaticSlotKey)) {
+    return stored as StaticSlotKey;
   }
+  // A page tagged with a slot the sequence no longer has - the hotel-and-retail spread,
+  // for one - is not printed. Falling back to its old page_type would file it under
+  // whichever spread that type maps to, which is how a walkable-city plate ended up
+  // opening the overview.
+  if (stored) return null;
   if (page.page_type && LEGACY_PAGE_TYPE_TO_SLOT[page.page_type]) {
     return LEGACY_PAGE_TYPE_TO_SLOT[page.page_type]!;
   }

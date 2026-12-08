@@ -312,7 +312,7 @@ describe("buildOfferPdfDocument", () => {
     expect(doc.getNumberOfPages()).toBe(7);
   });
 
-  it("generates all 23 two-page spreads with unnumbered Page 6, named hotel brand Page 7, room specs Page 19, and fixed Page 22", async () => {
+  it("generates all 22 spreads, with the developer page after the cover and the branded apartments fixed at the back", async () => {
     const base = makeSnapshot([
       {
         image_path: "assets/page3.png",
@@ -357,7 +357,7 @@ describe("buildOfferPdfDocument", () => {
       "assets/unnumbered-master.png": makePngDataUrl(160, 100, [50, 100, 80]),
     };
     const doc = await buildOfferPdfDocument(offer, snapshot, assets, options);
-    expect(doc.getNumberOfPages()).toBe(23);
+    expect(doc.getNumberOfPages()).toBe(22);
     expect(doc.output("arraybuffer").byteLength).toBeGreaterThan(5000);
   });
 });

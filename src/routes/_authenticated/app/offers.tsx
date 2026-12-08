@@ -2343,24 +2343,6 @@ export function StudioSpreadPreviewCard({
         </div>
       );
       break;
-    case "hotel_retail":
-      leftContent = spreadVisual(
-        resolveSlotSrc(dossier.hotel_image_path),
-        [hotelBrand, dossier.hotel_rooms ? `${dossier.hotel_rooms} Rooms` : ""].filter(Boolean).join(" · "),
-      );
-      rightContent = (
-        <div className="space-y-3 text-sm">
-          <p className="text-xs font-semibold uppercase" style={{ color: brandColor }}>
-            {hotelBrand ? `Hotel Partner: ${hotelBrand}` : "Hospitality partner not named"}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {dossier.hotel_rooms ? `${dossier.hotel_rooms} rooms & suites · ` : ""}
-            {(dossier.hotel_services ?? []).join(" · ")}
-          </p>
-          <p className="text-xs leading-5 text-muted-foreground">{dossier.retail_outlets}</p>
-        </div>
-      );
-      break;
     case "branded_apartments":
       leftContent = spreadVisual(
         resolveSlotSrc(dossier.branded_apartments_image_path),
