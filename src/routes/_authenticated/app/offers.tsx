@@ -191,6 +191,11 @@ export const Route = createFileRoute("/_authenticated/app/offers")({
   component: OffersPage,
 });
 
+/** The buyer's name, or a stand-in when the offer was built before they were known. */
+function clientNameLabel(name: string | null | undefined, fallback = "No client yet") {
+  return (name ?? "").trim() || fallback;
+}
+
 function OffersPage() {
   const { projects, units, buildings, buildingTypes, pages, plans, offers } = Route.useLoaderData();
   const searchParams = Route.useSearch();
@@ -525,11 +530,8 @@ function OffersPage() {
       }
     }
 
+    // The buyer may not be known yet: an offer can be built first and named later.
     const cleanClientName = clientName.trim();
-    if (!cleanClientName) {
-      setError("Enter the client’s name.");
-      return;
-    }
     if (!currentUser) {
       setError("Sign in again before creating an offer.");
       return;
@@ -707,7 +709,11 @@ function OffersPage() {
     setValidUntil(addDaysIso(todayIsoDate(), settings.defaultOfferValidityDays));
     setOfferNote(source.note);
     setPreview(null);
-    setNotice(`Loaded ${source.client_name}’s proposal into the builder for revision.`);
+    setNotice(
+      source.client_name.trim()
+        ? `Loaded ${source.client_name.trim()}’s proposal into the builder for revision.`
+        : "Loaded the offer into the builder for revision.",
+    );
   }
 
   /**
@@ -750,7 +756,7 @@ function OffersPage() {
     const currency = readText(snap.project, "currency") || "USD";
     const lines = [
       `*${projectName}* — Unit Proposal`,
-      `Client: ${offerRecord.client_name}`,
+      `Client: ${clientNameLabel(offerRecord.client_name, "not named yet")}`,
       `Unit: ${snap.unit.code} (Building ${snap.building.code}) · ${snap.unit.area} m² · ${snap.unit.bedrooms} bd`,
       `List Price: ${formatCurrency(snap.unit.listPrice, currency)}${snap.unit.garagePrice > 0 ? ` (+ ${formatCurrency(snap.unit.garagePrice, currency)} garage)` : ""}`,
       `Valid through: ${formatDate(offerRecord.valid_until)}`,
@@ -967,7 +973,7 @@ function OffersPage() {
       window.open(whatsappLink(number, text), "_blank", "noopener,noreferrer");
       await markOfferSentOnServer(offerRecord.id, `+${number}`);
       setNotice(
-        `Opened WhatsApp for ${offerRecord.client_name} at +${number}. The offer is marked Sent.`,
+        `Opened WhatsApp for ${clientNameLabel(offerRecord.client_name, "the buyer")} at +${number}. The offer is marked Sent.`,
       );
       await router.invalidate();
     } catch (cause) {
@@ -1463,8 +1469,7 @@ function OffersPage() {
                   autoComplete="name"
                   name="client_name"
                   onChange={(event) => setClientName(event.target.value)}
-                  placeholder="Client’s full name"
-                  required
+                  placeholder="Client’s full name (optional)"
                   value={clientName}
                 />
               </Field>
@@ -1473,7 +1478,7 @@ function OffersPage() {
                   autoComplete="email"
                   name="client_email"
                   onChange={(event) => setClientEmail(event.target.value)}
-                  placeholder="client@example.com"
+                  placeholder="client@example.com (optional)"
                   type="email"
                   value={clientEmail}
                 />
@@ -1672,7 +1677,7 @@ function OffersPage() {
                     key={offer.id}
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{offer.client_name}</p>
+                      <p className="truncate text-sm font-medium">{clientNameLabel(offer.client_name)}</p>
                       <p className="mt-0.5 text-xs text-muted-foreground">
                         {offer.snapshot.unit.code} · {offer.agent_name || "Unassigned"} ·{" "}
                         {offer.approval_reason || "Discount above the standard policy"}
@@ -1729,7 +1734,9 @@ function OffersPage() {
                     >
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <p className="truncate font-medium">{offer.client_name}</p>
+                          <p className="truncate font-medium">
+                            {offer.client_name.trim() || "No client yet"}
+                          </p>
                           <span className="inline-flex shrink-0 items-center gap-1.5 text-xs capitalize text-muted-foreground">
                             <span
                               className={`size-1.5 rounded-full ${offerStatusDotClassFor(offer)}`}
@@ -1771,8 +1778,8 @@ function OffersPage() {
                         <Button
                           aria-label={
                             held
-                              ? `PDF locked for ${offer.client_name} until the discount is approved`
-                              : `Download PDF for ${offer.client_name}`
+                              ? `PDF locked for ${clientNameLabel(offer.client_name, "the buyer")} until the discount is approved`
+                              : `Download PDF for ${clientNameLabel(offer.client_name, "the buyer")}`
                           }
                           className="h-8 rounded-md px-2.5 text-xs whitespace-nowrap"
                           disabled={offerPdfBusyId === offer.id || held}
@@ -1809,7 +1816,7 @@ function OffersPage() {
                             </div>
                           ) : (
                             <Button
-                              aria-label={`Delete offer for ${offer.client_name}`}
+                              aria-label={`Delete offer for ${clientNameLabel(offer.client_name, "the buyer")}`}
                               className="size-8 text-muted-foreground hover:text-destructive"
                               onClick={() => setConfirmDeleteId(offer.id)}
                               size="icon"
@@ -1984,7 +1991,7 @@ function OfferDocument({
           <div className="h-5 w-px bg-border" />
           <div>
             <p className="text-sm font-semibold">
-              Proposal for {offer.client_name}
+              Proposal for {clientNameLabel(offer.client_name, "the buyer")}
               {offer.offer_number ? (
                 <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">
                   {offer.offer_number}

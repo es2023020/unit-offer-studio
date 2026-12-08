@@ -400,6 +400,24 @@ export function preparedByCredit(
  * the quietest line on the page: this is the developer's document, sent by their sales
  * desk, and the studio's mark must not sit over theirs.
  */
+/**
+ * The credit line in the running foot, as separate facts.
+ *
+ * An offer can be built before the buyer is known, so the buyer's clause is dropped
+ * rather than printed as "Prepared exclusively for ." with nothing after it.
+ */
+export function generatedFooterFacts(
+  offer: Pick<OfferRecord, "id" | "client_name" | "valid_until">,
+): string[] {
+  const client = (offer.client_name ?? "").trim();
+  const ref = offer.id ? offer.id.slice(0, 8).toUpperCase() : "";
+  return [
+    client ? `Prepared exclusively for ${client}` : "",
+    ref ? `Ref #${ref}` : "",
+    offer.valid_until ? `Valid until ${formatDate(offer.valid_until)}` : "",
+  ].filter(Boolean);
+}
+
 function drawGeneratedFooter(
   doc: jsPDF,
   page: PageFormat,
@@ -421,13 +439,7 @@ function drawGeneratedFooter(
     onBrand ? themeRuleOnBrand() : theme.color.rule,
     0.3,
   );
-  const client = (offer.client_name ?? "").trim();
-  const ref = offer.id ? offer.id.slice(0, 8).toUpperCase() : "";
-  const facts = [
-    client ? `Prepared exclusively for ${client}` : "",
-    ref ? `Ref #${ref}` : "",
-    offer.valid_until ? `Valid until ${formatDate(offer.valid_until)}` : "",
-  ].filter(Boolean);
+  const facts = generatedFooterFacts(offer);
   chromeText(() => {
     // Who prepared it: the offer's own agent, then the workspace profile. No name
     // baked into the source: this document is sent by whoever is selling.
@@ -931,18 +943,24 @@ function drawCoverPage(
   fill(doc, panelX, panelY, panelW, panelH, theme.color.tint);
   const px = panelX + 9;
   const pw = panelW - 18;
-  tracked(doc, theme, "Prepared for", px, panelY + 12, {
-    size: theme.size.eyebrow,
-    color: theme.color.muted,
-  });
-  paragraph(doc, theme, offer.client_name ?? "", px, panelY + 21, pw, {
-    size: theme.size.h2,
-    role: "bold",
-    color: theme.color.ink,
-    leading: 5.6,
-    maxLines: 2,
-  });
-  hairline(doc, px, panelY + 34, px + pw, panelY + 34, theme.color.rule, 0.3);
+  // An offer can be built before the buyer is known. With no client name the block
+  // and its rule are left out rather than printed empty; the facts below it stay
+  // exactly where they are.
+  const clientName = (offer.client_name ?? "").trim();
+  if (clientName) {
+    tracked(doc, theme, "Prepared for", px, panelY + 12, {
+      size: theme.size.eyebrow,
+      color: theme.color.muted,
+    });
+    paragraph(doc, theme, clientName, px, panelY + 21, pw, {
+      size: theme.size.h2,
+      role: "bold",
+      color: theme.color.ink,
+      leading: 5.6,
+      maxLines: 2,
+    });
+    hairline(doc, px, panelY + 34, px + pw, panelY + 34, theme.color.rule, 0.3);
+  }
   factCell(doc, theme, "Reference", `#${offer.id.slice(0, 8).toUpperCase()}`, px, panelY + 44, {
     width: pw,
     valueSize: theme.size.h3,

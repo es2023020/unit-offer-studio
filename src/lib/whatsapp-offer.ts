@@ -61,8 +61,9 @@ export type WhatsappOfferInput = {
 
 /** Short and plain: who it is for, what it is, what it costs, when it stops. */
 export function whatsappOfferMessage(input: WhatsappOfferInput): string {
+  const greeting = input.clientName.trim() ? `Hello ${input.clientName.trim()},` : "Hello,";
   return [
-    `Hello ${input.clientName},`,
+    greeting,
     ``,
     `Here is the offer for unit ${input.unitCode} at ${input.projectName}: ${input.area} m², total ${input.totalPrice}, valid until ${input.validUntil}.`,
     ``,

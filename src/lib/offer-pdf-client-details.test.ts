@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { OfferRecord } from "@/lib/app-data";
 import type { OfferSnapshotInput } from "@/lib/offer-engine";
-import { buildOfferPdfDocument, loadDataUrlImage } from "@/lib/offer-pdf";
+import { buildOfferPdfDocument, generatedFooterFacts, loadDataUrlImage } from "@/lib/offer-pdf";
 
 /**
  * The client's own details on the document.
@@ -172,5 +172,33 @@ describe("the client's details on the proposal", () => {
     // paragraph() cuts a third line with an ellipsis.
     expect(drawn.filter((text) => text.includes("Reserved for you"))).toHaveLength(1);
     expect(drawn).toContain("maxLines:2");
+  });
+});
+
+describe("an offer built before the buyer is known", () => {
+  const noClient = { client_name: "", client_email: "", client_phone: "" };
+
+  it("names no client on the cover, and keeps the page count", async () => {
+    const named = await render();
+    const namedPages = named.getNumberOfPages();
+    const anonymous = await render(noClient);
+    expect(anonymous.getNumberOfPages()).toBe(namedPages);
+    expect(drawn.some((text) => text.includes("Prepared for"))).toBe(false);
+    expect(drawn).toContain("Reference");
+    expect(drawn).toContain("Valid until");
+  });
+
+  it("drops the buyer's clause from the running foot, and keeps the reference", () => {
+    const facts = generatedFooterFacts(makeOffer(noClient));
+    expect(facts.some((fact) => fact.includes("Prepared exclusively for"))).toBe(false);
+    expect(facts.some((fact) => fact.startsWith("Ref #"))).toBe(true);
+    expect(facts.some((fact) => fact.startsWith("Valid until"))).toBe(true);
+  });
+
+  it("still names the client when there is one", async () => {
+    await render();
+    expect(drawn).toContain("Prepared for");
+    expect(drawn).toContain("Ahmed Samy");
+    expect(generatedFooterFacts(makeOffer())).toContain("Prepared exclusively for Ahmed Samy");
   });
 });

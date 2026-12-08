@@ -66,6 +66,21 @@ describe("the message", () => {
     expect(text.trim().endsWith("https://example.test/offer.pdf")).toBe(true);
   });
 
+  it("greets the buyer without a name when the offer was built before they were known", () => {
+    const text = whatsappOfferMessage({
+      clientName: "",
+      projectName: "Badya",
+      unitCode: "A-101",
+      area: 120,
+      totalPrice: "EGP 8,500,000",
+      validUntil: "20 Dec 2026",
+      link: "https://example.test/offer.pdf",
+    });
+
+    expect(text.startsWith("Hello,")).toBe(true);
+    expect(text).not.toContain("Hello ,");
+  });
+
   it("encodes the link so a quote or an ampersand survives WhatsApp", () => {
     const link = whatsappLink("201012345678", "Hi \"there\" & welcome");
     expect(link.startsWith("https://wa.me/201012345678?text=")).toBe(true);
