@@ -187,3 +187,59 @@ describe("a refresh while a write is in flight", () => {
     expect(fetchWorkspace).toHaveBeenCalledTimes(2);
   });
 });
+
+/**
+ * The company's settings come from the company.
+ *
+ * They used to be taken from the browser's copy even in server mode, so two people
+ * in the same company could open the same screen and see two different AI models or
+ * two different default validity periods, and neither would ever see the other's.
+ */
+describe("company settings in server mode", () => {
+  it("takes the stored settings from the server, not the browser's copy", async () => {
+    const before = store.getWorkspaceSettings();
+    fetchWorkspace.mockResolvedValueOnce({
+      projects: [],
+      units: [],
+      buildings: [],
+      buildingTypes: [],
+      brochurePages: [],
+      projectDocuments: [],
+      paymentPlans: [],
+      offers: [],
+      auditLogs: [],
+      invites: [],
+      users: [],
+      settings: { ...before, defaultOfferValidityDays: 21, aiModel: "openai/gpt-4o" },
+    } as never);
+
+    await store.hydrateFromSupabase();
+
+    const settings = store.getWorkspaceSettings();
+    expect(settings.defaultOfferValidityDays).toBe(21);
+    expect(settings.aiModel).toBe("openai/gpt-4o");
+  });
+
+  it("keeps the value it had when the company has stored nothing", async () => {
+    const before = store.getWorkspaceSettings();
+    fetchWorkspace.mockResolvedValueOnce({
+      projects: [],
+      units: [],
+      buildings: [],
+      buildingTypes: [],
+      brochurePages: [],
+      projectDocuments: [],
+      paymentPlans: [],
+      offers: [],
+      auditLogs: [],
+      invites: [],
+      users: [],
+    } as never);
+
+    await store.hydrateFromSupabase();
+
+    expect(store.getWorkspaceSettings().defaultOfferValidityDays).toBe(
+      before.defaultOfferValidityDays,
+    );
+  });
+});

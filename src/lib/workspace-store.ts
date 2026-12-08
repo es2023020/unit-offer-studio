@@ -1781,7 +1781,10 @@ export async function hydrateFromSupabase(): Promise<boolean> {
       paymentPlans: remote.paymentPlans ?? [],
       offers: remote.offers ?? [],
       auditLogs: remote.auditLogs ?? [],
-      settings: current.settings,
+      // The company's settings are the company's: two people in one company read the
+      // same AI model and the same default validity. Anything the server has not
+      // stored yet keeps the value this browser already had.
+      settings: { ...current.settings, ...(remote.settings ?? {}) },
     });
     return true;
   }

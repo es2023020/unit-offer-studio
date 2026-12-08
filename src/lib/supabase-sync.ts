@@ -11,6 +11,7 @@ import type {
   ProjectInvite,
   Unit,
   WorkspaceData,
+  WorkspaceSettings,
   WorkspaceUser,
 } from "@/lib/workspace-store";
 
@@ -157,6 +158,23 @@ export async function fetchWorkspaceFromSupabase(): Promise<Partial<WorkspaceDat
       ),
     ]);
 
+  // The company's settings, from the caller's own membership row. They used to come
+  // from the browser's copy, so two people in one company could work from two
+  // different answers and neither would see the other's; row level security decides
+  // whether the company row is readable at all.
+  const companyId = String((memberships ?? [])[0]?.["company_id"] ?? "");
+  let settings: Partial<WorkspaceSettings> | undefined;
+  if (companyId) {
+    const { data } = await client
+      .from("companies")
+      .select("settings")
+      .eq("id", companyId)
+      .limit(1)
+      .maybeSingle();
+    const stored = readSettingsObject((data as { settings?: unknown } | null)?.settings);
+    if (stored) settings = stored;
+  }
+
   const users: WorkspaceUser[] = (memberships ?? []).map((row) => ({
     id: String(row["user_id"]),
     email: String(row["email"] ?? ""),
@@ -177,7 +195,18 @@ export async function fetchWorkspaceFromSupabase(): Promise<Partial<WorkspaceDat
     paymentPlans: plans,
     offers,
     auditLogs,
+    ...(settings ? { settings: settings as WorkspaceSettings } : {}),
   };
+}
+
+/**
+ * A company's stored settings, or nothing when the column holds something that is
+ * not an object. A settings blob that is an array or a string is not a setting, and
+ * the browser's copy is a better answer than a broken one.
+ */
+export function readSettingsObject(value: unknown): Partial<WorkspaceSettings> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Partial<WorkspaceSettings>;
 }
 
 /**
