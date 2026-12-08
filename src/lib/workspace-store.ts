@@ -2622,6 +2622,10 @@ export function createPaymentPlan(
   const now = new Date().toISOString();
   const plan: PlanRecord = {
     ...input,
+    // A plan typed in the app is the sales desk's own. Recording that here means no
+    // screen treats it as a developer document it is not, and nothing in the app
+    // treats its terms as something still to be found or completed.
+    terms_source: input.terms_source ?? "sales_desk",
     id: crypto.randomUUID(),
     created_at: now,
     updated_at: now,
@@ -2639,6 +2643,11 @@ export function updatePaymentPlan(
   const data = readData();
   const index = data.paymentPlans.findIndex((p) => p.id === id);
   if (index < 0) throw new Error("Payment plan not found.");
+  // An edited plan is still his: a plan that arrived with no source recorded is
+  // marked as the sales desk's own the first time he touches it.
+  if (patch.terms_source === undefined && data.paymentPlans[index]!.terms_source === undefined) {
+    patch = { ...patch, terms_source: "sales_desk" };
+  }
   const updated: PlanRecord = {
     ...data.paymentPlans[index]!,
     ...patch,
