@@ -45,6 +45,13 @@ describe("the delete confirmation panel", () => {
     );
     const confirm = screen.getByRole("button", { name: /delete caesar permanently/i });
     expect(onConfirm).not.toHaveBeenCalled();
+    // The name has to be typed: the button refuses until it is, because a project
+    // takes its units, its offers and its files with it and cannot be undone.
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/type caesar to confirm/i), {
+      target: { value: "Caesar" },
+    });
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(confirm);
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onCancel).not.toHaveBeenCalled();
