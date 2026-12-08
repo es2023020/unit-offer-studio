@@ -33,6 +33,7 @@ import { createUploadGate } from "@/lib/upload-gate";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
 import { brochurePagesToSign, stillExists } from "@/lib/project-presence";
+import { projectSetupChanges } from "@/lib/project-setup-diff";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import {
   deleteWhere,
@@ -696,7 +697,10 @@ function ProjectsPage() {
     );
   }
 
-  async function uploadBrochure(fileList: FileList | null, mode: "replace" | "append" = "replace") {
+  async function uploadBrochure(
+    fileList: FileList | File[] | null,
+    mode: "replace" | "append" = "replace",
+  ) {
     // Three inputs feed this and `busy` only updates on the next render, so two
     // selections a moment apart both started: two uploads, two storage objects,
     // and two replaces racing each other. The ref is set synchronously.
@@ -1075,19 +1079,28 @@ function ProjectsPage() {
       const settings = getWorkspaceSettings();
       let documentText = options.text?.trim() ?? "";
       let imageDataUrls: string[] = [];
+      let pagesRead = 0;
+      let pageCount = 0;
 
       if (options.file) {
         const file = options.file;
         const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
         if (isPdf) {
           const { extractPdfContent } = await import("@/lib/pdf-pages");
+          // The whole document, not the first dozen pages: the master plan sits
+          // around page 6 and the floor plans much later, and a page that is
+          // never read is a spread that can never be filled. Bounded by a page
+          // count and by the server's own text ceiling, and the operator is told
+          // when either one stops it.
           const extracted = await extractPdfContent(file, {
-            maxTextPages: 12,
-            maxImagePages: 3,
-            scale: 1.25,
+            maxTextPages: 60,
+            maxImagePages: 8,
+            scale: 1.1,
           });
           documentText = extracted.text;
           imageDataUrls = extracted.imageDataUrls;
+          pagesRead = Math.min(extracted.pageCount, 60);
+          pageCount = extracted.pageCount;
         } else if (file.type.startsWith("image/")) {
           imageDataUrls = [await fileToBoundedDataUrl(file, 1600)];
         } else {
@@ -1113,7 +1126,27 @@ function ProjectsPage() {
         throw new Error("Unexpected response format from OpenRouter.");
       }
       setExtractedSetup(response.data);
-      setNotice("AI extracted project setup. Review and click Apply to update this development.");
+      // An import that leaves no brochure pages leaves no spreads either: the
+      // project would end up with a name and nothing to print, which is what
+      // "the import just renames the project" looked like. The same PDF becomes
+      // the brochure's pages when the project has none yet.
+      let importedPages = false;
+      if (options.file && projectPages.length === 0) {
+        const isPdfFile =
+          options.file.type === "application/pdf" ||
+          options.file.name.toLowerCase().endsWith(".pdf");
+        if (isPdfFile) {
+          await uploadBrochure([options.file], "append");
+          importedPages = true;
+        }
+      }
+      const skipped =
+        pageCount > 0 && pagesRead < pageCount
+          ? ` Read ${pagesRead} of ${pageCount} pages; the rest was skipped to stay inside the model's limits.`
+          : "";
+      setNotice(
+        `AI extracted project setup. Review and click Apply to update this development.${importedPages ? " Its brochure pages were added." : ""}${skipped}`,
+      );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "AI extraction failed.";
       setError(message);
@@ -1178,7 +1211,10 @@ function ProjectsPage() {
       setNotice(
         `Applied project details${addedBuildings ? `, +${addedBuildings} buildings` : ""}${addedTypes ? `, +${addedTypes} floor-plan types` : ""}.`,
       );
-      await router.invalidate();
+      // The refresh is a cache rebuild, not part of the write: the buttons must
+      // not sit disabled on it, which is what a "Saving…" that never clears was.
+      setBusy(false);
+      void router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not apply extracted setup.");
     } finally {
@@ -1913,21 +1949,34 @@ function ProjectsPage() {
                         </Button>
                       </div>
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-3 text-muted-foreground">
-                      <p>
-                        <strong className="text-foreground">Project:</strong>{" "}
-                        {extractedSetup.name || "—"}
-                      </p>
-                      <p>
-                        <strong className="text-foreground">Developer:</strong>{" "}
-                        {extractedSetup.developer_name || "—"}
-                      </p>
-                      <p>
-                        <strong className="text-foreground">Location / Currency:</strong>{" "}
-                        {[extractedSetup.location, extractedSetup.currency]
-                          .filter(Boolean)
-                          .join(" · ") || "—"}
-                      </p>
+                    <div className="space-y-1">
+                      {(() => {
+                        // Apply rewrites the project itself, so show the change
+                        // field by field before it happens: a mangled name or a
+                        // location that lost the development's own name has to be
+                        // visible here, not discovered afterwards.
+                        const changes = projectSetupChanges(activeProject, extractedSetup);
+                        if (!changes.length) {
+                          return (
+                            <p className="text-muted-foreground">
+                              Nothing here would change the project&rsquo;s own fields.
+                            </p>
+                          );
+                        }
+                        return (
+                          <>
+                            <p className="font-medium text-foreground">This will change:</p>
+                            {changes.map((change) => (
+                              <p className="text-muted-foreground" key={change.label}>
+                                <strong className="text-foreground">{change.label}:</strong>{" "}
+                                <span className="line-through">{change.before || "empty"}</span>
+                                {" → "}
+                                <span className="text-foreground">{change.after}</span>
+                              </p>
+                            ))}
+                          </>
+                        );
+                      })()}
                     </div>
                     {extractedSetup.buildings?.length ? (
                       <p className="text-muted-foreground">
