@@ -8,6 +8,7 @@ import { printableDossier } from "@/lib/dossier-sources";
 import {
   approveOfferOnServer,
   createOfferOnServer,
+  downloadOfferPdfFromServer,
   recordWhatsappDraftOnServer,
   updateOfferOnServer,
 } from "@/lib/offers-write";
@@ -867,12 +868,13 @@ function OffersPage() {
     setExportBlocked(false);
     setPdfBusy(true);
     try {
-      const filename = await downloadOfferPdf(
-        preview,
-        { ...previewSnapshot, fullProposal: true },
-        assetUrls,
-        { preparedBy: currentUser?.name },
-      );
+      // Built by the server, which signs the images and streams the file. The
+      // snapshot goes with it so the page he is looking at is the page he gets.
+      const filename = await downloadOfferPdfFromServer({
+        offerId: preview.id,
+        snapshot: { ...previewSnapshot, fullProposal: true },
+        preparedBy: currentUser?.name,
+      });
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Could not generate the PDF offer.";
@@ -889,19 +891,11 @@ function OffersPage() {
     setExportBlocked(false);
     setOfferPdfBusyId(offerRecord.id);
     try {
-      const paths = collectSnapshotAssetPaths(offerRecord.snapshot);
-      const resolvedEntries = await Promise.all(
-        paths.map(async (path) => [path, await signedAssetUrl(path)] as const),
-      );
-      const urls = Object.fromEntries(
-        resolvedEntries.flatMap(([path, url]) => (url ? [[path, url]] : [])),
-      );
-      const filename = await downloadOfferPdf(
-        offerRecord,
-        { ...recalculateSnapshot(offerRecord.snapshot), fullProposal: true },
-        urls,
-        { preparedBy: currentUser?.name },
-      );
+      const filename = await downloadOfferPdfFromServer({
+        offerId: offerRecord.id,
+        snapshot: { ...recalculateSnapshot(offerRecord.snapshot), fullProposal: true },
+        preparedBy: currentUser?.name,
+      });
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Could not generate the PDF offer.";
