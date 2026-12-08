@@ -44,7 +44,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { createUploadGate } from "@/lib/upload-gate";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
-import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
+import { DeleteProjectConfirm, deleteNameMatches } from "@/components/delete-project-confirm";
 import { copyProjectName, projectCopy } from "@/lib/project-copy";
 import { brochurePagesToSign, stillExists } from "@/lib/project-presence";
 import { createPinWriter } from "@/lib/building-pin";
@@ -211,6 +211,8 @@ function ProjectsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
+  const [confirmBuildingId, setConfirmBuildingId] = useState("");
+  const [buildingNameTyped, setBuildingNameTyped] = useState("");
   const [aiSourceText, setAiSourceText] = useState("");
   const [aiExtractBusy, setAiExtractBusy] = useState(false);
   const [extractedSetup, setExtractedSetup] = useState<AiExtractedProject | null>(null);
@@ -2341,15 +2343,53 @@ function ProjectsPage() {
                             {building.master_plan_x === null ? "Pin needed" : "Pinned"}
                           </span>
                           {isAdmin ? (
-                            <button
-                              aria-label={`Remove building ${building.code}`}
-                              className="text-muted-foreground hover:text-destructive"
-                              onClick={() => void handleDeleteBuilding(building.id)}
-                              title="Delete building"
-                              type="button"
-                            >
-                              <Trash2 className="size-3.5" />
-                            </button>
+                            confirmBuildingId === building.id ? (
+                              <span className="flex items-center gap-1.5">
+                                <input
+                                  aria-label={`Type ${building.code} to remove the building`}
+                                  className="h-7 w-24 rounded border border-border bg-background px-1.5 text-xs"
+                                  onChange={(event) => setBuildingNameTyped(event.target.value)}
+                                  placeholder={building.code}
+                                  value={buildingNameTyped}
+                                />
+                                <button
+                                  aria-label={`Remove building ${building.code} permanently`}
+                                  className="text-xs text-destructive disabled:opacity-50"
+                                  disabled={!deleteNameMatches(buildingNameTyped, building.code)}
+                                  onClick={() => {
+                                    setConfirmBuildingId("");
+                                    setBuildingNameTyped("");
+                                    void handleDeleteBuilding(building.id);
+                                  }}
+                                  type="button"
+                                >
+                                  Remove
+                                </button>
+                                <button
+                                  className="text-xs text-muted-foreground"
+                                  onClick={() => {
+                                    setConfirmBuildingId("");
+                                    setBuildingNameTyped("");
+                                  }}
+                                  type="button"
+                                >
+                                  Cancel
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                aria-label={`Remove building ${building.code}`}
+                                className="text-muted-foreground hover:text-destructive"
+                                onClick={() => {
+                                  setConfirmBuildingId(building.id);
+                                  setBuildingNameTyped("");
+                                }}
+                                title="Delete building: type its code to confirm"
+                                type="button"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            )
                           ) : null}
                         </div>
                       </div>
