@@ -54,6 +54,7 @@ import {
   CADENCE_LABEL,
   derivePlanTerms,
   derivedPlanName,
+  entryFromExtraction,
   roundingNote,
   type PlanCadence,
 } from "@/lib/payment-plan-terms";
@@ -470,6 +471,10 @@ function PlansPage() {
     garageInstallments?: number;
     startDate?: string;
     validityEnd?: string;
+    downPaymentPercent?: number;
+    years?: number;
+    handoverYear?: number;
+    extraTerm?: string;
     scheduleRows: PaymentScheduleRow[];
   }) {
     if (extracted.name) setPlanName(extracted.name);
@@ -484,9 +489,30 @@ function PlansPage() {
     }
     if (extracted.startDate) setStartDate(extracted.startDate);
     if (extracted.validityEnd) setValidityEnd(extracted.validityEnd);
-    if (extracted.scheduleRows.length) {
-      setRows(extracted.scheduleRows.map((row) => ({ ...row })));
+    // When the document states the terms plainly, the form is filled the way he
+    // would fill it and the schedule comes from the same derivation, so the builder
+    // and the rows below never disagree. A document that only gives staged rows is
+    // used as it states them, and the builder stays empty rather than guessing.
+    const entry = entryFromExtraction(extracted, sampleUnit?.list_price ?? null, startDate);
+    if (entry) {
+      setQuickDownPercent(entry.input.downPaymentPercent);
+      setQuickDownAmount("");
+      setQuickYears(entry.input.years);
+      setQuickCadence(entry.input.cadence);
+      setQuickHandoverYear(entry.input.handoverYear);
+      setMonthsBetween(String(entry.terms.monthsBetween));
+      setRows(entry.terms.rows.map((row) => ({ ...row })));
+    } else {
+      setQuickDownPercent("");
+      setQuickDownAmount("");
+      setQuickYears("");
+      setQuickCadence("");
+      setQuickHandoverYear("");
+      if (extracted.scheduleRows.length) {
+        setRows(extracted.scheduleRows.map((row) => ({ ...row })));
+      }
     }
+    setQuickExtra(extracted.extraTerm?.trim() ? extracted.extraTerm.trim() : "");
   }
 
   async function handleAiParsePlan(file?: File) {

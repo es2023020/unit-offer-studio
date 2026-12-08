@@ -7,7 +7,13 @@ import {
   type PaymentPlan,
   type PaymentScheduleRow,
 } from "@/lib/offer-engine";
-import { derivedPlanName, derivePlanTerms, type DerivedPlanTerms } from "@/lib/payment-plan-terms";
+import {
+  cadenceFromMonths,
+  derivedPlanName,
+  derivePlanTerms,
+  entryFromExtraction,
+  type DerivedPlanTerms,
+} from "@/lib/payment-plan-terms";
 
 // He states the down payment, the years and the cadence. The count, the dates, the
 // amounts and the rounding come from here, and the schedule the preview shows is the
@@ -242,5 +248,50 @@ describe("a plan derived from his terms", () => {
   it("names the plan from the terms when he writes no name", () => {
     const terms = termsFrom({ downPaymentPercent: "10", years: "6", cadence: "quarterly" });
     expect(derivedPlanName(terms)).toBe("10% down · 24 quarterly");
+  });
+});
+
+describe("what an imported document gives the form", () => {
+  it("fills the same inputs he types when the document states them", () => {
+    const entry = entryFromExtraction(
+      {
+        downPaymentPercent: 5,
+        years: 8,
+        monthsBetweenInstallments: 3,
+        handoverYear: 2030,
+        extraTerm: "Interest-free, 5% after three months",
+      },
+      4_000_000,
+      "2026-12-15",
+    );
+    expect(entry).not.toBeNull();
+    expect(entry!.input.downPaymentPercent).toBe("5");
+    expect(entry!.input.years).toBe("8");
+    expect(entry!.input.cadence).toBe("quarterly");
+    expect(entry!.input.handoverYear).toBe("2030");
+    expect(entry!.input.extra).toBe("Interest-free, 5% after three months");
+    // 8 years quarterly: 32 instalments from 2027-03. The last one that falls in 2030
+    // is 2030-12, the sixteenth.
+    expect(entry!.terms.installmentCount).toBe(32);
+    expect(entry!.terms.handoverInstalment).toBe(16);
+    const calculation = buildPaymentSchedule(unit, planFrom(entry!.terms));
+    expect(calculation.installments.find((row) => row.deliveryMilestone)?.date).toBe("2030-12-15");
+  });
+
+  it("leaves the builder empty for a document that only gives staged rows", () => {
+    expect(
+      entryFromExtraction({ monthsBetweenInstallments: 3 }, 4_000_000, "2026-12-15"),
+    ).toBeNull();
+    expect(
+      entryFromExtraction({ downPaymentPercent: 20, years: 3 }, 4_000_000, "2026-12-15"),
+    ).toBeNull();
+  });
+
+  it("reads a cadence only where the gap is one of the three", () => {
+    expect(cadenceFromMonths(1)).toBe("monthly");
+    expect(cadenceFromMonths(3)).toBe("quarterly");
+    expect(cadenceFromMonths(12)).toBe("yearly");
+    expect(cadenceFromMonths(6)).toBe("");
+    expect(cadenceFromMonths(undefined)).toBe("");
   });
 });

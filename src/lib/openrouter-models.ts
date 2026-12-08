@@ -107,6 +107,12 @@ export type AiExtractedPlan = {
   garageInstallments: number;
   startDate?: string;
   validityEnd?: string;
+  /** The terms as the document states them, when it states them plainly. */
+  downPaymentPercent?: number;
+  years?: number;
+  handoverYear?: number;
+  /** Any other term the document states, in its own words. */
+  extraTerm?: string;
   scheduleRows: PaymentScheduleRow[];
 };
 

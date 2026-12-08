@@ -91,6 +91,12 @@ const extractedPlanSchema = z.object({
   garageInstallments: z.coerce.number().int().min(1).max(120).default(1),
   startDate: z.string().trim().optional(),
   validityEnd: z.string().trim().optional(),
+  // The terms as the document states them. They let the form fill the same inputs
+  // the sales desk types into, instead of only handing back a finished schedule.
+  downPaymentPercent: z.coerce.number().min(0).max(100).optional(),
+  years: z.coerce.number().positive().max(60).optional(),
+  handoverYear: z.coerce.number().int().min(2000).max(2200).optional(),
+  extraTerm: z.string().trim().max(600).optional(),
   scheduleRows: z.array(extractedScheduleRowSchema).min(1).max(24),
 });
 
@@ -165,8 +171,10 @@ function systemPromptFor(task: OpenRouterTask, language: string): string {
       return [
         "You convert real-estate payment terms into exact installment rules.",
         "Return ONLY valid JSON (no markdown, no explanation):",
-        '{"name":"8-Year Standard Plan","discountPercent":0,"monthsBetweenInstallments":3,"garageInstallments":1,"scheduleRows":[{"label":"Down payment","percentage":15,"installments":1,"remainder":false,"deliveryMilestone":false,"timingMode":"immediate"},{"label":"Quarterly installment","percentage":null,"installments":12,"remainder":true,"deliveryMilestone":false,"timingMode":"sequence"},{"label":"Handover milestone","percentage":25,"installments":1,"remainder":false,"deliveryMilestone":true,"timingMode":"months_after_start","offsetMonths":36}]}',
+        '{"name":"8-Year Standard Plan","discountPercent":0,"monthsBetweenInstallments":3,"garageInstallments":1,"downPaymentPercent":15,"years":8,"handoverYear":2032,"extraTerm":"","scheduleRows":[{"label":"Down payment","percentage":15,"installments":1,"remainder":false,"deliveryMilestone":false,"timingMode":"immediate"},{"label":"Quarterly installment","percentage":null,"installments":12,"remainder":true,"deliveryMilestone":false,"timingMode":"sequence"},{"label":"Handover milestone","percentage":25,"installments":1,"remainder":false,"deliveryMilestone":true,"timingMode":"months_after_start","offsetMonths":36}]}',
         "Rules: (1) Exact percentages plus exactly one remainder row (or fixed percentages summing to 100%). (2) Exactly one row MUST have deliveryMilestone: true with installments: 1. (3) timingMode must be one of sequence, immediate, months_after_start, custom_date.",
+        "Also state the terms the document itself gives, and omit any you cannot read with confidence: downPaymentPercent (the down payment as a share of the price), years (how many years the instalments run), handoverYear (the calendar year of handover, never a percentage), and extraTerm (any other condition the document states, copied in its own words, such as a maintenance reserve or a delivery instalment).",
+        "Never compute a figure the document does not state, and never turn a handover percentage into a year or a year into a percentage.",
       ].join("\n");
     case "draft_offer_note":
       return [

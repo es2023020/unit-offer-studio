@@ -258,6 +258,56 @@ export function derivePlanTerms(
   };
 }
 
+/** The cadence a gap between instalments means, when it is one of the three. */
+export function cadenceFromMonths(months: number | undefined): PlanCadence | "" {
+  if (months === 1) return "monthly";
+  if (months === 3) return "quarterly";
+  if (months === 12) return "yearly";
+  return "";
+}
+
+/**
+ * The terms a document states, ready for the form.
+ *
+ * When an import reads a down payment, a term in years and a cadence, the form is
+ * filled the way he would fill it by hand and the schedule comes from the same
+ * derivation. A document that only gives staged rows (10% on signing, 10% after
+ * three months) has no such terms, and there the rows it states are used as they
+ * are. Nothing is invented in either case.
+ */
+export function entryFromExtraction(
+  extracted: {
+    downPaymentPercent?: number | undefined;
+    years?: number | undefined;
+    monthsBetweenInstallments?: number | undefined;
+    handoverYear?: number | undefined;
+    extraTerm?: string | undefined;
+  },
+  unitPrice: number | null,
+  startDate: string,
+): { input: PlanTermsInput; terms: DerivedPlanTerms } | null {
+  const cadence = cadenceFromMonths(extracted.monthsBetweenInstallments);
+  if (
+    typeof extracted.downPaymentPercent !== "number" ||
+    typeof extracted.years !== "number" ||
+    !cadence
+  ) {
+    return null;
+  }
+  const input: PlanTermsInput = {
+    downPaymentPercent: String(extracted.downPaymentPercent),
+    downPaymentAmount: "",
+    years: String(extracted.years),
+    cadence,
+    handoverYear:
+      typeof extracted.handoverYear === "number" ? String(extracted.handoverYear) : "",
+    startDate,
+    extra: extracted.extraTerm ?? "",
+  };
+  const result = derivePlanTerms(input, unitPrice);
+  return result.ok ? { input, terms: result.terms } : null;
+}
+
 /** The plan's name when he has not written one: what the terms say, in one line. */
 export function derivedPlanName(terms: DerivedPlanTerms): string {
   return `${terms.downPaymentPercent}% down · ${terms.installmentCount} ${terms.cadence}`;
