@@ -2244,6 +2244,20 @@ function drawUnitMasterPlanPage(
  * A floor-plan page that breaks carries the spread's own number and says it is continued,
  * so it does not read as a page with no spread at all.
  */
+/**
+ * What the floor-plan plate says when the unit type has no drawing to show.
+ *
+ * The page stays and the frame stays with it: the sequence is the product, so a
+ * missing drawing is answered in words the buyer can act on, not by dropping a page
+ * and renumbering the rest.
+ */
+export const FLOOR_PLAN_ON_REQUEST_CAPTION =
+  "Floor plans for this unit type are available on request.";
+
+export function floorPlanCaption(hasDrawing: boolean): string | undefined {
+  return hasDrawing ? undefined : FLOOR_PLAN_ON_REQUEST_CAPTION;
+}
+
 function floorPlanContinuationLabel(spreadLabel: string | undefined): string | undefined {
   if (!spreadLabel) return undefined;
   const spread = spreadLabel.replace(/\s*\/\s*\d+\s*$/, "");
@@ -2297,7 +2311,7 @@ function drawFloorPlanPage(
     theme,
     floorImg,
     { x: m, y: top, w: boxW, h: boxH },
-    { caption: "No floor plan drawing has been supplied for this unit type." },
+    { caption: floorPlanCaption(Boolean(floorImg)) },
   );
 
   const rawUnit = snapshot.unit as unknown as Record<string, unknown>;

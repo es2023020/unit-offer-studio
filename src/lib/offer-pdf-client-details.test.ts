@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { OfferRecord } from "@/lib/app-data";
 import type { OfferSnapshotInput } from "@/lib/offer-engine";
-import { buildOfferPdfDocument, generatedFooterFacts, loadDataUrlImage } from "@/lib/offer-pdf";
+import {
+  buildOfferPdfDocument,
+  floorPlanCaption,
+  generatedFooterFacts,
+  loadDataUrlImage,
+} from "@/lib/offer-pdf";
 
 /**
  * The client's own details on the document.
@@ -214,5 +219,19 @@ describe("the site plan note when no numbered plan is published", () => {
     ).toBe(true);
     expect(drawn.some((text) => text.includes("not pinned"))).toBe(false);
     expect(drawn.some((text) => text.includes("No numbered site plan published"))).toBe(false);
+  });
+});
+
+describe("the floor plan page when the unit type has no drawing", () => {
+  it("keeps the page and offers the plans instead of apologising", async () => {
+    // The page and its frame stay: only the words change, so nothing renumbers.
+    const named = await render();
+    const anonymous = await render({ client_name: "" });
+    expect(anonymous.getNumberOfPages()).toBe(named.getNumberOfPages());
+    expect(floorPlanCaption(false)).toBe(
+      "Floor plans for this unit type are available on request.",
+    );
+    expect(floorPlanCaption(true)).toBeUndefined();
+    expect(floorPlanCaption(false)).not.toContain("No floor plan drawing has been supplied");
   });
 });
