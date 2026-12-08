@@ -895,6 +895,20 @@ function drawCoverPage(
     });
   }
 
+  // The note the desk wrote for this client, in the band between the location and the
+  // rule above the facts. Two lines at most, cut with an ellipsis, and nothing at all
+  // when it is empty: a cover without a note is the cover it always was.
+  const coverNote = (offer.note ?? "").trim();
+  if (coverNote) {
+    paragraph(doc, theme, coverNote, m, y + 8, panelX - m - 10, {
+      size: theme.size.small,
+      role: "italic",
+      color: theme.color.muted,
+      leading: 4.4,
+      maxLines: 2,
+    });
+  }
+
   hairline(doc, m, 136, panelX - 10, 136, theme.color.ruleStrong, 0.4);
   const factW = (panelX - 10 - m) / 4;
   const facts: Array<[string, string]> = [
@@ -1970,6 +1984,13 @@ function drawStudioStaticSpread(
       const panelRows: Array<[string, string]> = [
         ...(offer.client_name?.trim()
           ? ([["Prepared for", offer.client_name.trim()]] as Array<[string, string]>)
+          : []),
+        // The client's own contact details, in the panel that already names them.
+        ...(offer.client_email?.trim()
+          ? ([["Email", offer.client_email.trim()]] as Array<[string, string]>)
+          : []),
+        ...(offer.client_phone?.trim()
+          ? ([["Phone", offer.client_phone.trim()]] as Array<[string, string]>)
           : []),
         ...(reference ? ([["Reference", reference]] as Array<[string, string]>) : []),
         ...(offer.valid_until
