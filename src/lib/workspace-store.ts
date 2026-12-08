@@ -72,6 +72,11 @@ export type ProposalDossier = {
    * an offer keeps its own copy from then on.
    */
   standard_extra_costs?: ExtraCost[];
+  /**
+   * The developer's fees and the company's discount rate for this project. Stored in
+   * the same jsonb row as the rest of the dossier; a rate left unset stays null.
+   */
+  financial_policy?: import("@/lib/offer-financial-policy").FinancialPolicyFields;
   // Page 1 (Cover)
   hotline: string;
   website: string;

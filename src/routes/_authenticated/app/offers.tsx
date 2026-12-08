@@ -42,6 +42,7 @@ import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
 import { planAvailability } from "@/lib/plan-availability";
+import { offerFinancials, readFinancialPolicy } from "@/lib/offer-financial-policy";
 import {
   clientChoicesAcrossProjects,
   matchedClientChoice,
@@ -2473,6 +2474,20 @@ function OfferDocument({
                     {formatCurrency(calculation.maintenanceAmount, currency)}
                   </strong>
                 </p>
+                {/* What the developer charges on top, and what the schedule is worth
+                    today. A rate the project never set has no line here at all. */}
+                <div className="mt-3 space-y-1 border-t border-border/70 pt-2 text-xs tabular-nums text-muted-foreground">
+                  {offerFinancials(calculation, readFinancialPolicy(snapshot.project)).lines.map(
+                    (line) => (
+                      <p className="flex items-center justify-between gap-3" key={line.key}>
+                        <span>{line.label}</span>
+                        <strong className="text-foreground">
+                          {formatCurrency(line.amount, currency)}
+                        </strong>
+                      </p>
+                    ),
+                  )}
+                </div>
               </div>
             </section>
           );

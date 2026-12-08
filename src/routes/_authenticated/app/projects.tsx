@@ -1,4 +1,9 @@
 import { StandardExtraCostsPanel } from "@/components/standard-extra-costs-panel";
+import { FinancialPolicyPanel } from "@/components/financial-policy-panel";
+import {
+  UNSET_FINANCIAL_POLICY,
+  readFinancialPolicy,
+} from "@/lib/offer-financial-policy";
 import { projectReadiness } from "@/lib/project-readiness";
 import {
   MAX_UPLOAD_LABEL,
@@ -2722,6 +2727,15 @@ function ProjectsPage() {
                     }
                     saving={busy}
                     value={dossierDraft.standard_extra_costs ?? []}
+                  />
+                  <FinancialPolicyPanel
+                    currency={activeProject.currency}
+                    onChange={(next) =>
+                      setDossierDraft((current) =>
+                        current ? { ...current, financial_policy: next } : current,
+                      )
+                    }
+                    value={readFinancialPolicy(dossierDraft) ?? UNSET_FINANCIAL_POLICY}
                   />
                 </form>
               ) : null}
