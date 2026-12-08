@@ -42,7 +42,7 @@ import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
 import { matchPlanIds } from "@/lib/offer-plan-match";
 import { planAvailability } from "@/lib/plan-availability";
-import { clientChoices, withClientRecord } from "@/lib/client-records";
+import { clientChoices, matchedClientChoice, withClientRecord } from "@/lib/client-records";
 import { saveProjectPatch } from "@/lib/workspace-actions";
 import { offerValidUntilDefault, offerValidityHint } from "@/lib/offer-validity";
 import { reviseSeed } from "@/lib/offer-revise";
@@ -1108,6 +1108,13 @@ function OffersPage() {
     project?.proposal_dossier,
     offers.filter((offer) => offer.project_id === project?.id),
   );
+  // The picker's control reads the client it filled in, and falls back to its
+  // placeholder as soon as the fields below stop being that person.
+  const pickedClient = matchedClientChoice(savedClients, {
+    name: clientName,
+    email: clientEmail,
+    phone: clientPhone,
+  });
 
   return (
     <div className="space-y-8">
@@ -1438,7 +1445,7 @@ function OffersPage() {
                     setClientEmail(record.email);
                     setClientPhone(record.phone);
                   }}
-                  value=""
+                  value={pickedClient?.id ?? ""}
                 >
                   <SelectTrigger aria-label="Saved client" className="w-full" id="client-record">
                     <SelectValue

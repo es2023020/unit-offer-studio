@@ -116,3 +116,26 @@ export function withClientRecord(
     : [...records, merged];
   return { client_records: next };
 }
+
+/**
+ * The saved client whose details are exactly what is in the form, if any.
+ *
+ * The picker's own control shows the person it filled in, and goes back to its
+ * placeholder the moment the fields stop matching a saved record, so it never
+ * names a client who is not the one about to be printed on the offer.
+ */
+export function matchedClientChoice(
+  choices: ClientRecord[],
+  fields: { name: string; email: string; phone: string },
+): ClientRecord | undefined {
+  const name = fields.name.trim();
+  const email = fields.email.trim();
+  const phone = fields.phone.trim();
+  if (!name && !email && !phone) return undefined;
+  return choices.find(
+    (record) =>
+      record.name.trim() === name &&
+      record.email.trim() === email &&
+      record.phone.trim() === phone,
+  );
+}

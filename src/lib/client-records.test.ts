@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { clientChoices, clientsFromOffers, withClientRecord } from "@/lib/client-records";
+import { clientChoices, clientsFromOffers, withClientRecord, matchedClientChoice, type ClientRecord } from "@/lib/client-records";
 
 // The shape the app stores: a project's proposal_dossier is jsonb, and an offer row
 // keeps the client's name, email and phone as columns.
@@ -86,5 +86,28 @@ describe("client records for a project", () => {
     expect(source).toContain('aria-label="Saved client"');
     expect(source).toContain("withClientRecord(project.proposal_dossier");
     expect(source).toContain("saveProjectPatch(project.id");
+  });
+});
+
+describe("the picker's own label", () => {
+  const choices: ClientRecord[] = [
+    { id: "email:a@x.com", name: "Ahmed Samy", email: "a@x.com", phone: "01000000001", notes: "" },
+    { id: "phone:01000000002", name: "Nour Hassan", email: "", phone: "01000000002", notes: "" },
+  ];
+
+  it("names the client whose details are in the fields", () => {
+    expect(matchedClientChoice(choices, { name: "Ahmed Samy", email: "a@x.com", phone: "01000000001" })?.name).toBe("Ahmed Samy");
+    expect(matchedClientChoice(choices, { name: "  Nour Hassan ", email: "", phone: "01000000002" })?.name).toBe("Nour Hassan");
+  });
+
+  it("goes back to the placeholder once the fields are someone new", () => {
+    expect(matchedClientChoice(choices, { name: "Ahmed Sami", email: "a@x.com", phone: "01000000001" })).toBeUndefined();
+    expect(matchedClientChoice(choices, { name: "Ahmed Samy", email: "other@x.com", phone: "01000000001" })).toBeUndefined();
+    expect(matchedClientChoice(choices, { name: "Nour Hassan", email: "n@x.com", phone: "01000000002" })).toBeUndefined();
+  });
+
+  it("goes back to the placeholder when the fields are cleared", () => {
+    expect(matchedClientChoice(choices, { name: "", email: "", phone: "" })).toBeUndefined();
+    expect(matchedClientChoice([], { name: "Ahmed Samy", email: "a@x.com", phone: "01000000001" })).toBeUndefined();
   });
 });
