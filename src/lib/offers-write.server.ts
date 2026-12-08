@@ -331,6 +331,14 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
         403,
       );
     }
+    // An edit that changes the document re-opens a manager's decision: an agent
+    // must not be able to move a price, a discount or a plan on an offer that was
+    // already approved and keep the approved badge. An administrator editing in
+    // place is the manager, so their edit stays approved.
+    if (company.role !== "admin" && fields["snapshot"] !== undefined) {
+      fields["approval_status"] = "pending_approval";
+      fields["approval_reason"] = "Edited after approval";
+    }
     const saved = await restWrite(
       cfg,
       caller,

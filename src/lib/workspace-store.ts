@@ -2650,6 +2650,41 @@ export function createOffer(input: Omit<OfferRecord, "id" | "created_at">): Offe
   return commitOffer(buildOffer(input));
 }
 
+/**
+ * Apply an edit to a saved offer, in place.
+ *
+ * The number, who created it, when it was made and where it stands belong to the
+ * offer, not to the edit: an edit changes what the offer says, not which offer it
+ * is. Anything locked is dropped here as well as on the server.
+ */
+export function updateOfferFields(
+  id: string,
+  fields: Partial<Omit<OfferRecord, "id" | "created_at" | "offer_number" | "created_by">>,
+): OfferRecord {
+  const data = readData();
+  const index = data.offers.findIndex((o) => o.id === id);
+  if (index < 0) throw new Error("Offer not found.");
+  const {
+    id: _id,
+    created_at: _created,
+    offer_number: _number,
+    created_by: _creator,
+    status: _status,
+    approval_status: _approval,
+    ...editable
+  } = fields as Partial<OfferRecord>;
+  const updated: OfferRecord = { ...data.offers[index]!, ...editable };
+  data.offers[index] = updated;
+  recordAudit(data, {
+    action: "offer.edited",
+    entity_type: "offer",
+    entity_id: updated.id,
+    summary: `Edited ${updated.offer_number ?? updated.id.slice(0, 8)} for ${updated.client_name}`,
+  });
+  writeData(data);
+  return updated;
+}
+
 export function updateOfferStatus(id: string, status: OfferStatus): OfferRecord {
   const data = readData();
   const index = data.offers.findIndex((o) => o.id === id);

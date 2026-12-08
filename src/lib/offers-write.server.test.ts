@@ -319,6 +319,26 @@ describe("an offer status change by an agent", () => {
     expect(patched[0]?.["status"]).toBeUndefined();
   });
 
+  it("re-opens a manager's decision when the document itself changes", async () => {
+    installFetch("agent");
+
+    const response = await handleOffersWrite(
+      patchOffer({ snapshot: { unit: { code: "D2A8-02-0213" } } }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(patched[0]?.["approval_status"]).toBe("pending_approval");
+    expect(String(patched[0]?.["approval_reason"])).toContain("Edited");
+  });
+
+  it("leaves an administrator's own edit approved", async () => {
+    installFetch("admin");
+
+    await handleOffersWrite(patchOffer({ snapshot: { unit: { code: "D2A8-02-0213" } } }));
+
+    expect(patched[0]?.["approval_status"]).toBeUndefined();
+  });
+
   it("is allowed for an administrator", async () => {
     installFetch("admin");
 

@@ -17,6 +17,7 @@ import {
   Copy,
   Download,
   FileText,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
 
 import { ExtraCostsEditor } from "@/components/extra-costs-editor";
 import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
+import { saveOfferEdit } from "@/lib/offer-edit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -95,6 +97,7 @@ import {
   listProjects,
   listUnits,
   reviewOfferApproval,
+  updateOfferFields,
   updateOfferStatus,
 } from "@/lib/workspace-store";
 
@@ -188,6 +191,9 @@ function OffersPage() {
   const [agentName, setAgentName] = useState("");
   const [agentContact, setAgentContact] = useState("");
   const [offerNote, setOfferNote] = useState("");
+  // The offer being edited in place, if any. Editing saves over that row: a
+  // correction must not become a second offer with a second number.
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [extraCosts, setExtraCosts] = useState<ExtraCost[]>([]);
   const [offerDate, setOfferDate] = useState(todayIsoDate());
   const [validUntil, setValidUntil] = useState(
@@ -506,6 +512,40 @@ function OffersPage() {
         extraCosts: normaliseExtraCosts(extraCosts),
       });
 
+      if (editingId) {
+        const existing = offers.find((item) => item.id === editingId);
+        if (!existing) {
+          setError("That offer is no longer in the list. Reload the page and try again.");
+          return;
+        }
+        const updated = await saveOfferEdit(
+          existing,
+          {
+            project_id: project.id,
+            unit_id: selectedUnit.id,
+            client_name: cleanClientName,
+            client_email: clientEmail,
+            client_phone: clientPhone,
+            agent_name: agentName,
+            agent_contact: agentContact,
+            offer_date: offerDate,
+            valid_until: validUntil,
+            note: offerNote,
+            snapshot,
+          },
+          {
+            patch: (id, fields) => updateOfferOnServer(id, fields),
+            apply: (id, fields) => updateOfferFields(id, fields as never),
+            refresh: () => refreshWorkspace(0),
+          },
+        );
+        setPreview(updated);
+        setEditingId(null);
+        setNotice(`Offer ${updated.offer_number ?? "this offer"} updated. Its number is unchanged.`);
+        await router.invalidate();
+        return;
+      }
+
       const draft = buildOffer({
         project_id: project.id,
         unit_id: selectedUnit.id,
@@ -602,6 +642,46 @@ function OffersPage() {
     setOfferNote(source.note);
     setPreview(null);
     setNotice(`Loaded ${source.client_name}’s proposal into the builder for revision.`);
+  }
+
+  /**
+   * Load a saved offer into the builder for editing in place.
+   *
+   * The difference from "revise" is only what happens on save: this keeps the
+   * offer's id and number and patches it, where revise creates the next offer.
+   */
+  function handleEditOffer(source: OfferRecord) {
+    setError("");
+    setProjectId(source.project_id);
+    if (source.unit_id) {
+      setUnitId(source.unit_id);
+    }
+    const matchingPlanNames = new Set(source.snapshot.plans.map((p) => p.plan.name));
+    setPlanIds(
+      plans
+        .filter((p) => p.project_id === source.project_id && matchingPlanNames.has(p.name))
+        .map((p) => p.id),
+    );
+    setClientName(source.client_name);
+    setClientEmail(source.client_email);
+    setClientPhone(source.client_phone);
+    setAgentName(source.agent_name || "");
+    setAgentContact(source.agent_contact || currentUser?.email || "");
+    setOfferDate(source.offer_date);
+    setValidUntil(source.valid_until);
+    setOfferNote(source.note);
+    setExtraCosts(normaliseExtraCosts(source.snapshot.extraCosts));
+    setEditingId(source.id);
+    setPreview(null);
+    setNotice(
+      `Editing ${source.offer_number ?? "this offer"} in place. Saving changes this offer; its number stays the same.`,
+    );
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setError("");
+    setNotice("Edit cancelled. The offer is unchanged.");
   }
 
   async function handleCopySummary(offerRecord: OfferRecord, snap: OfferSnapshotInput) {
@@ -973,6 +1053,7 @@ function OffersPage() {
           onDraftClientMessage={() => void handleAiClientMessage(preview, previewSnapshot)}
           onDownloadPdf={() => void handleDownloadPdf()}
           onRevise={() => handleReviseOffer(preview)}
+          onEdit={() => handleEditOffer(preview)}
           onStatusChange={(status) => void handleStatusChange(preview.id, status)}
           pdfBusy={pdfBusy}
           snapshot={previewSnapshot}
@@ -1326,13 +1407,24 @@ function OffersPage() {
               </div>
             ) : null}
 
-            <div className="flex justify-end border-t border-border/80 pt-5">
+            <div className="flex items-center justify-end gap-2 border-t border-border/80 pt-5">
+              {editingId ? (
+                <>
+                  <span className="mr-auto text-xs text-muted-foreground">
+                    Editing a saved offer. Saving overwrites it; its number stays the same.
+                  </span>
+                  <Button onClick={cancelEdit} type="button" variant="ghost">
+                    Cancel edit
+                  </Button>
+                </>
+              ) : null}
               <Button
                 className="h-10 rounded-lg whitespace-nowrap"
                 disabled={busy || !projectUnits.length || !projectPlans.length}
                 type="submit"
               >
-                <Plus aria-hidden="true" /> {busy ? "Preparing…" : "Create & preview offer"}
+                <Plus aria-hidden="true" />{" "}
+                {busy ? "Preparing…" : editingId ? "Save changes" : "Create & preview offer"}
               </Button>
             </div>
           </form>
@@ -1596,6 +1688,7 @@ function OfferDocument({
   onDownloadPdf,
   onDraftClientMessage,
   onRevise,
+  onEdit,
   onCopySummary,
   onStatusChange,
   pdfBusy,
@@ -1614,6 +1707,7 @@ function OfferDocument({
   onDownloadPdf: () => void;
   onDraftClientMessage: () => void;
   onRevise: () => void;
+  onEdit: () => void;
   onCopySummary: () => void;
   onStatusChange: (status: OfferStatus) => void;
   pdfBusy: boolean;
@@ -1728,10 +1822,20 @@ function OfferDocument({
           )}
           <Button
             className="whitespace-nowrap"
+            onClick={onEdit}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <Pencil aria-hidden="true" className="size-3.5" /> Edit
+          </Button>
+          <Button
+            className="whitespace-nowrap"
             onClick={onRevise}
             size="sm"
             type="button"
             variant="outline"
+            title="Start the next offer for this client, keeping this one as it was"
           >
             <RefreshCw aria-hidden="true" className="size-3.5" /> Revise
           </Button>
