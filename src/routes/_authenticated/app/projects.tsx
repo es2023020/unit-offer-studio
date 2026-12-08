@@ -2930,8 +2930,10 @@ function ReadinessStep({ label, detail, done }: { label: string; detail: string;
         <CircleDashed aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600" />
       )}
       <div className="min-w-0">
-        <p className="truncate text-xs font-semibold text-foreground">{label}</p>
-        <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">{detail}</p>
+        {/* These two lines used to truncate, so at 1280px a step read "Unnumbered p…" and
+            "Page 6 unnum…" and the one thing the card exists to tell you was cut off. */}
+        <p className="text-xs font-semibold leading-snug text-foreground">{label}</p>
+        <p className="mt-0.5 text-xs leading-snug text-muted-foreground tabular-nums">{detail}</p>
       </div>
     </div>
   );
