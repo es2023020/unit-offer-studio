@@ -24,6 +24,7 @@ import {
   Download,
   Eye,
   FileImage,
+  CopyPlus,
   FilePlus2,
   FileText,
   MapPin,
@@ -39,6 +40,7 @@ import { Button } from "@/components/ui/button";
 import { createUploadGate } from "@/lib/upload-gate";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { DeleteProjectConfirm } from "@/components/delete-project-confirm";
+import { copyProjectName, projectCopy } from "@/lib/project-copy";
 import { brochurePagesToSign, stillExists } from "@/lib/project-presence";
 import { createPinWriter } from "@/lib/building-pin";
 import { projectSetupChanges } from "@/lib/project-setup-diff";
@@ -59,6 +61,7 @@ import {
   saveNewBuilding,
   saveNewBuildingType,
   saveNewProjectDocument,
+  saveProjectCopy,
   saveProjectDelete,
   saveProjectDocumentDelete,
   saveProjectPatch,
@@ -124,6 +127,7 @@ import {
   listBuildings,
   listProjectDocuments,
   listProjects,
+  listUnits,
   subscribeWorkspace,
   reorderBrochurePage,
   replaceBrochurePages,
@@ -414,6 +418,41 @@ function ProjectsPage() {
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not update project.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Copy the open project: its settings, its buildings and its units, and nothing
+   * that belongs to the original's sales or its files. A copy starts available.
+   */
+  async function handleDuplicateProject() {
+    if (!activeProject) {
+      setError("Choose a project in the list before duplicating one.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const name = copyProjectName(
+        activeProject.name,
+        projects.map((project) => project.name),
+      );
+      const copy = projectCopy({ project: activeProject, buildings, units: listUnits() }, name);
+      const saved = await saveProjectCopy(copy);
+      const left = copy.unitsWithoutBuilding;
+      setNotice(
+        `Created ${saved.project.name} with ${saved.buildings} building${saved.buildings === 1 ? "" : "s"} and ${saved.units} unit${saved.units === 1 ? "" : "s"}. Offers, payment plans, brochure pages and uploaded files stay with ${activeProject.name}.${
+          left
+            ? ` ${left} unit${left === 1 ? "" : "s"} named a building this project no longer has, so ${left === 1 ? "it was" : "they were"} left out.`
+            : ""
+        }`,
+      );
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That project was not copied. Try again.");
     } finally {
       setBusy(false);
     }
@@ -1687,6 +1726,16 @@ function ProjectsPage() {
                   >
                     <Pencil aria-hidden="true" className="size-3.5" />{" "}
                     {editOpen ? "Cancel edit" : "Edit details"}
+                  </Button>
+                  <Button
+                    className="whitespace-nowrap"
+                    disabled={busy}
+                    onClick={() => void handleDuplicateProject()}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <CopyPlus aria-hidden="true" className="size-3.5" /> Duplicate project
                   </Button>
                   {!confirmDeleteProject ? (
                     <Button

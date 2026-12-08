@@ -27,6 +27,7 @@ import {
 import { refreshWorkspace } from "@/lib/workspace-store";
 import type { Unit, ProjectDocument } from "@/lib/workspace-store";
 import { formatHoldNote } from "@/lib/unit-hold";
+import type { ProjectCopy } from "@/lib/project-copy";
 
 type NewUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 type Plan = ReturnType<typeof duplicatePaymentPlan>;
@@ -248,6 +249,42 @@ export async function saveNewProjectDocument(
   await persist("project_documents", [doc as unknown as Record<string, unknown>]);
   await refreshWorkspace(0);
   return doc;
+}
+
+/**
+ * Write a copied project: the project row, then its buildings, then their units.
+ *
+ * Three writes rather than one, because the buildings and the units need the ids
+ * the database gives the rows above them. Each write goes through the same store
+ * call and the same server write as a hand-made project, so a copy is an ordinary
+ * project in every way.
+ */
+export async function saveProjectCopy(
+  copy: ProjectCopy,
+): Promise<{ project: { id: string; name: string }; buildings: number; units: number }> {
+  const project = createProject(copy.project);
+  await persist("projects", [project as unknown as Record<string, unknown>]);
+  if (Object.keys(copy.dossier).length > 0) {
+    updateProject(project.id, { proposal_dossier: copy.dossier as never });
+    await patch("projects", project.id, { proposal_dossier: copy.dossier });
+  }
+  let units = 0;
+  for (const building of copy.buildings) {
+    const created = createBuilding(project.id, building.code);
+    await persist("buildings", [created as unknown as Record<string, unknown>]);
+    const rows = building.units.map((unit) => ({
+      ...unit,
+      project_id: project.id,
+      building_id: created.id,
+      status: "available" as const,
+    }));
+    if (!rows.length) continue;
+    const createdUnits = createUnits(rows as never);
+    await persist("units", createdUnits as unknown as Array<Record<string, unknown>>);
+    units += createdUnits.length;
+  }
+  await refreshWorkspace(0);
+  return { project: { id: project.id, name: project.name }, buildings: copy.buildings.length, units };
 }
 
 export async function saveNewProject(values: Parameters<typeof createProject>[0]) {
