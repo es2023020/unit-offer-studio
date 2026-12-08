@@ -77,11 +77,6 @@ export const DEVELOPER_PARAGRAPHS = {
       "- 15 mins away from your monthly needs",
     source: `${BADYA}, p7 - Inside Connectivity`,
   },
-  moonHeightsAmenities: {
-    text:
-      "Moon Heights is adorned with a variety of amenities, ensuring an enriched lifestyle for its residents including; Clubhouse, Outdoor Gym, Padel Court, Community Park, Day Care, Kids Playground.",
-    source: `${BADYA}, p28 - Moon Heights’s Amenities`,
-  },
 } as const satisfies Record<string, DeveloperParagraph>;
 
 /**
@@ -105,10 +100,7 @@ const SLOT_COPY: Partial<
     { field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.connectivity },
   ],
   tagline: [{ field: "tagline", paragraph: DEVELOPER_PARAGRAPHS.cityOfNewWorlds }],
-  facilities: [
-    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
-    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.moonHeightsAmenities },
-  ],
+  facilities: [{ field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub }],
   // The Core is the entertainment spread's own subject. Printing it under business and
   // dining as well made that page point at itself, so it is printed once, here.
   business_dining: [{ field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark }],
@@ -164,15 +156,15 @@ export function applyDeveloperCopy(
 }
 
 /**
- * The Moon Heights amenities sentence belongs on the unit page for the developer who
- * wrote it. It is Palm Hills' own sentence about Badya, so it prints for their
- * projects and never under another developer's name.
+ * These are Palm Hills' own sentences about Badya, so they print for their projects
+ * and never under another developer's name.
+ *
+ * They are still hardcoded, which is the same problem the deleted Moon Heights line
+ * had: a sentence in this file cites a brochure page the app cannot check against the
+ * file it holds. That line went because Badya's stored brochure has no page 28 text to
+ * match it. The rest stay until the dossier can supply them from the stored file, and
+ * their pages still need checking against it.
  */
 function isPalmHills(project: Record<string, unknown>): boolean {
   return /palm\s*hills/i.test(String(project["developer_name"] ?? ""));
-}
-
-export function developerAmenityLine(project: Record<string, unknown>): DeveloperParagraph | null {
-  if (!isPalmHills(project)) return null;
-  return DEVELOPER_PARAGRAPHS.moonHeightsAmenities;
 }

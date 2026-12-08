@@ -1,16 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS, developerAmenityLine } from "@/lib/developer-copy";
+import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS } from "@/lib/developer-copy";
 import { brochurePageSurvivesClientCopy } from "@/lib/proposal-sourced";
 
 describe("amenity line and brochure pages", () => {
-  it("prints the Moon Heights sentence for Palm Hills, verbatim with 'including'", () => {
-    const line = developerAmenityLine({ developer_name: "Palm Hills Developments" });
-    expect(line?.text).toBe(
-      "Moon Heights is adorned with a variety of amenities, ensuring an enriched lifestyle for its residents including; Clubhouse, Outdoor Gym, Padel Court, Community Park, Day Care, Kids Playground.",
-    );
-    expect(line?.source).toBe("Badya brochure, p28 - Moon Heights’s Amenities");
-  });
-
   it("splits the Introduction between the overview and the developer spread", () => {
     const overview = applyDeveloperCopy({}, "overview", { developer_name: "Palm Hills Developments" });
     expect(String(overview.dossier["overview_text"])).toContain(
@@ -34,11 +26,6 @@ describe("amenity line and brochure pages", () => {
     const other = applyDeveloperCopy({}, "overview", { developer_name: "Mountain View" });
     expect(other.dossier["overview_text"]).toBeUndefined();
     expect(other.sources).toEqual([]);
-  });
-
-  it("never prints another developer's amenities under their name", () => {
-    expect(developerAmenityLine({ developer_name: "Mountain View" })).toBeNull();
-    expect(developerAmenityLine({})).toBeNull();
   });
 
   it("drops a brochure page whose image did not load, but keeps it in the draft", () => {

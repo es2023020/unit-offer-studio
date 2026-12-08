@@ -686,6 +686,7 @@ function OffersPage() {
         preview,
         { ...previewSnapshot, fullProposal: true },
         assetUrls,
+        { preparedBy: currentUser?.name },
       );
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {
@@ -714,6 +715,7 @@ function OffersPage() {
         offerRecord,
         { ...recalculateSnapshot(offerRecord.snapshot), fullProposal: true },
         urls,
+        { preparedBy: currentUser?.name },
       );
       setNotice(`Downloaded ${filename}.`);
     } catch (cause) {

@@ -6,7 +6,7 @@ import { brochurePageSurvivesClientCopy, slotHasSourcedContent } from "@/lib/pro
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { printableDossier } from "@/lib/dossier-sources";
 import { dossierAssetPaths } from "@/lib/asset-paths";
-import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS, developerAmenityLine } from "@/lib/developer-copy";
+import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import { renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
@@ -243,6 +243,11 @@ function stampRunningHeadersAndFooters(
 
 export type OfferPdfOptions = {
   /**
+   * The workspace profile's name, printed in the running foot as the preparer when
+   * the offer itself names no agent. The offer's own agent always wins.
+   */
+  preparedBy?: string | undefined;
+  /**
    * Optional image loader override. Defaults to the browser Image/canvas
    * pipeline in loadImageAsset; tests and server-side callers can inject a
    * loader that understands data: URLs directly.
@@ -371,6 +376,24 @@ function drawMasthead(doc: jsPDF, page: PageFormat) {
 }
 
 /**
+ * Who the running foot credits as having prepared the document.
+ *
+ * The agent who made the offer comes first: the field exists on the offer, it is what
+ * the offer list shows, and a document that credits someone else is wrong for a
+ * workspace of sales agents. The workspace profile is only a fallback for an offer
+ * with no agent on it, and with neither the credit is left off rather than invented.
+ */
+export function preparedByCredit(
+  agentName: string | null | undefined,
+  profileName: string | null | undefined,
+): string | null {
+  const agent = (agentName ?? "").trim();
+  if (agent) return agent;
+  const profile = (profileName ?? "").trim();
+  return profile.length > 0 ? profile : null;
+}
+
+/**
  * The running foot: who prepared it, what it is, and where the reader is.
  *
  * The prepared-by credit is the only place the studio's name appears. It is deliberately
@@ -395,11 +418,16 @@ function drawGeneratedFooter(
     offer.valid_until ? `Valid until ${formatDate(offer.valid_until)}` : "",
   ].filter(Boolean);
   chromeText(() => {
-    tracked(doc, theme, "Prepared by Sayed Shoeip", m, PAGE.footerBaseline, {
-      size: 6.2,
-      color: theme.color.muted,
-      charSpace: 0.45,
-    });
+    // Who prepared it: the offer's own agent, then the workspace profile. No name
+    // baked into the source: this document is sent by whoever is selling.
+    const preparedBy = preparedByCredit(offer.agent_name, preparedByRef.name);
+    if (preparedBy) {
+      tracked(doc, theme, `Prepared by ${preparedBy}`, m, PAGE.footerBaseline, {
+        size: 6.2,
+        color: theme.color.muted,
+        charSpace: 0.45,
+      });
+    }
     typeLine(doc, theme, facts.join("   ·   "), page.w / 2, PAGE.footerBaseline, {
       size: 6.6,
       color: theme.color.muted,
@@ -1999,28 +2027,6 @@ function drawUnitMasterPlanPage(
       { size: theme.size.small, color: theme.color.body, leading: 4.4 },
     );
   }
-
-  const amenity = developerAmenityLine(snapshot.project as unknown as Record<string, unknown>);
-  let ay = masterImg ? top : top + 56;
-  if (amenity) {
-    tracked(doc, theme, "From the developer's brochure", planX, ay + 6, {
-      size: theme.size.eyebrow,
-      color: theme.color.muted,
-    });
-    ay = paragraph(doc, theme, amenity.text, planX, ay + 14, planW, {
-      size: theme.size.small,
-      color: theme.color.body,
-      leading: 4.6,
-      maxLines: 8,
-    });
-    paragraph(doc, theme, amenity.source, planX, ay + 5, planW, {
-      size: theme.size.micro,
-      role: "italic",
-      color: theme.color.muted,
-      leading: 3.4,
-      maxLines: 2,
-    });
-  }
 }
 
 /**
@@ -2601,6 +2607,12 @@ function drawPaymentPlanSpread(
 // Mutable ref so the paginated table helper can stamp footers on overflow
 // pages without threading the offer through every call.
 const currentOfferRef: { offer: OfferRecord } = { offer: {} as OfferRecord };
+/**
+ * The workspace profile name, for the footer credit when the offer names no agent.
+ * Kept beside the current offer so the running foot can reach it without threading
+ * a parameter through every page it draws.
+ */
+const preparedByRef: { name?: string | undefined } = {};
 
 /**
  * How many spreads this document actually prints. The 23 is the sequence's fixed
@@ -2842,6 +2854,7 @@ export async function buildOfferPdfDocument(
   pageChrome.projectName = readText(snapshot.project, "name");
   pageChrome.section = "";
   currentOfferRef.offer = offer;
+  preparedByRef.name = options.preparedBy;
 
   // Every text call records its baseline, so the footer assertion covers every spread -
   // including the ones whose layout has not been rebuilt yet.
@@ -3076,8 +3089,9 @@ export async function downloadOfferPdf(
   offer: OfferRecord,
   snapshot: OfferSnapshotInput,
   assetUrls: Record<string, string>,
+  options: OfferPdfOptions = {},
 ): Promise<string> {
-  const doc = await buildOfferPdfDocument(offer, snapshot, assetUrls);
+  const doc = await buildOfferPdfDocument(offer, snapshot, assetUrls, options);
   const unitSlug = snapshot.unit.code.replace(/[^a-zA-Z0-9_-]+/g, "-");
   const clientSlug = offer.client_name.trim().replace(/[^a-zA-Z0-9_-]+/g, "-") || "Client";
   const filename = `Offer-${unitSlug}-${clientSlug}.pdf`;
