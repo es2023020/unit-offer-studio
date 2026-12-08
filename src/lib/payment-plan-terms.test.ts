@@ -92,6 +92,23 @@ describe("a plan derived from his terms", () => {
     expect(calculation.installments[1]!.date).toBe("2027-03-15");
   });
 
+  it("charges the same amount on every instalment, not one payment carrying the rest", () => {
+    // The rows state a share of the price each; a series row that stated one
+    // instalment's share left the remainder row holding every instalment after it.
+    for (const handoverYear of ["", "2029"]) {
+      const terms = termsFrom({
+        downPaymentPercent: "10",
+        years: "6",
+        cadence: "quarterly",
+        handoverYear,
+      });
+      const calculation = buildPaymentSchedule(unit, planFrom(terms));
+      const instalments = calculation.installments.slice(1).map((row) => row.totalAmount);
+      expect(Math.max(...instalments) - Math.min(...instalments)).toBeLessThanOrEqual(1);
+      expect(calculation.installments.reduce((sum, row) => sum + row.totalAmount, 0)).toBe(5_000_000);
+    }
+  });
+
   it("carries the rounding difference on the last instalment, not the first", () => {
     // A price that does not divide by 24 leaves a remainder to place.
     const awkward = { ...unit, listPrice: 5_000_001 };

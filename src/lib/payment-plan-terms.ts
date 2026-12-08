@@ -200,7 +200,10 @@ export function derivePlanTerms(
   if (beforeHandover > 0) {
     rows.push({
       label: seriesLabel,
-      percentage: perInstalment,
+      // A row states its own share of the price, not one instalment's share: the
+      // engine divides it by the row's count. Writing one instalment's share here
+      // left the remainder row holding eleven instalments' money in one payment.
+      percentage: roundPercent(perInstalment * beforeHandover),
       installments: beforeHandover,
       remainder: false,
       deliveryMilestone: false,
