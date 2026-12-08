@@ -284,3 +284,53 @@ describe("maintenance is a percentage, not a fee", () => {
     expect(plan.issues.join(" ")).toContain("holds a fee, not a percentage");
   });
 });
+
+describe("a split price and a club membership on the sheet", () => {
+  it("maps and reads the three columns", () => {
+    const sheetHeaders = [
+      "Unit code",
+      "Building",
+      "Area",
+      "List price",
+      "Base price",
+      "Finishing price",
+      "Club membership",
+    ];
+    const sheetMapping = suggestMapping(sheetHeaders);
+    expect(sheetMapping.base_price).toBe("Base price");
+    expect(sheetMapping.finishing_price).toBe("Finishing price");
+    expect(sheetMapping.club_fee).toBe("Club membership");
+
+    const plan = buildImportPlan({
+      rows: [["A-09", "A", "100", "16371217", "12489000", "3882217", "320000"]],
+      headers: sheetHeaders,
+      mapping: sheetMapping,
+      projectId: "p1",
+      buildings: [building],
+      buildingTypes: [type],
+      existingUnits: [],
+    });
+    expect(plan.issues).toEqual([]);
+    expect(plan.added[0]).toMatchObject({
+      list_price: 16_371_217,
+      base_price: 12_489_000,
+      finishing_price: 3_882_217,
+      club_fee: 320_000,
+    });
+  });
+
+  it("writes nothing when the sheet has no such columns", () => {
+    const plainHeaders = ["Unit code", "Building", "Area", "List price", "Status"];
+    const plan = buildImportPlan({
+      rows: [["A-11", "A", "100", "200000", "available"]],
+      headers: plainHeaders,
+      mapping: suggestMapping(plainHeaders),
+      projectId: "p1",
+      buildings: [building],
+      buildingTypes: [type],
+      existingUnits: [],
+    });
+    expect(plan.added[0]).not.toHaveProperty("base_price");
+    expect(plan.added[0]).not.toHaveProperty("club_fee");
+  });
+});

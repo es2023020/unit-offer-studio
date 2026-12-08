@@ -24,6 +24,9 @@ export const IMPORT_FIELDS = [
   { key: "list_price", label: "List price", required: true },
   { key: "garage_price", label: "Garage price", required: false },
   { key: "price_valid_until", label: "Price valid until", required: false },
+  { key: "base_price", label: "Base price", required: false },
+  { key: "finishing_price", label: "Finishing price", required: false },
+  { key: "club_fee", label: "Club membership fee", required: false },
   { key: "maintenance_percent", label: "Maintenance %", required: false },
   { key: "maintenance_base", label: "Maintenance base", required: false },
 ] as const;
@@ -31,6 +34,21 @@ export const IMPORT_FIELDS = [
 export type ImportField = (typeof IMPORT_FIELDS)[number]["key"];
 export type ImportMapping = Record<ImportField, string>;
 export type PreparedUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
+
+/**
+ * Fields that are money.
+ *
+ * A price-shaped header belongs to one of these rather than being refused: the
+ * mapping pass skips price-like columns for every other field, because a column
+ * called "Finishing Price" is not the finishing type.
+ */
+const PRICE_FIELDS = new Set<ImportField>([
+  "list_price",
+  "garage_price",
+  "base_price",
+  "finishing_price",
+  "club_fee",
+]);
 
 /**
  * Required fields with nothing mapped, by their labels.
@@ -147,6 +165,9 @@ const HEADER_ALIASES: Record<ImportField, string[]> = {
     "value",
   ],
   garage_price: ["garageprice", "parkingprice", "parking", "garage"],
+  base_price: ["baseprice", "baseunitprice", "basepriceegp", "constructionprice"],
+  finishing_price: ["finishingprice", "finishprice", "finishingcost", "finishingpriceegp"],
+  club_fee: ["clubfee", "clubmembership", "clubmembershipfee", "club"],
   price_valid_until: ["pricevaliduntil", "validuntil", "pricevalidity", "validto"],
   maintenance_percent: ["maintenancepercent", "maintenance", "hoa", "maintenancepct"],
   maintenance_base: ["maintenancebase", "maintbase", "maintenancebasis", "maintenanceon"],
@@ -307,7 +328,7 @@ export function suggestMapping(headers: string[]): ImportMapping {
         !taken.has(position) &&
         Boolean(header) &&
         HEADER_ALIASES[field.key].includes(header) &&
-        (field.key === "list_price" || field.key === "garage_price" || !isPriceLike(header)) &&
+        (PRICE_FIELDS.has(field.key) || !isPriceLike(header)) &&
         (field.key !== "maintenance_percent" || !isMoneyPerArea(header)),
     );
     if (index >= 0) {
@@ -328,7 +349,7 @@ export function suggestMapping(headers: string[]): ImportMapping {
     let best = { index: -1, length: 0 };
     normalized.forEach((header, position) => {
       if (taken.has(position) || !header) return;
-      if (field.key !== "list_price" && field.key !== "garage_price" && isPriceLike(header)) return;
+      if (isPriceLike(header) && !PRICE_FIELDS.has(field.key)) return;
       if (field.key === "maintenance_percent" && isMoneyPerArea(header)) return;
       for (const alias of aliases) {
         if (!header.includes(alias)) continue;
@@ -509,13 +530,24 @@ const COMPARE_FIELDS: Array<{ key: keyof Unit; label: string }> = [
   { key: "status", label: "Availability" },
   { key: "list_price", label: "List price" },
   { key: "garage_price", label: "Garage price" },
+  { key: "base_price", label: "Base price" },
+  { key: "finishing_price", label: "Finishing price" },
+  { key: "club_fee", label: "Club membership fee" },
   { key: "price_valid_until", label: "Price valid until" },
   { key: "maintenance_percent", label: "Maintenance %" },
   { key: "maintenance_base", label: "Maintenance base" },
 ];
 
 function sameValue(key: keyof Unit, before: unknown, after: unknown): boolean {
-  if (key === "area" || key === "list_price" || key === "garage_price" || key === "maintenance_percent") {
+  if (
+    key === "area" ||
+    key === "list_price" ||
+    key === "garage_price" ||
+    key === "base_price" ||
+    key === "finishing_price" ||
+    key === "club_fee" ||
+    key === "maintenance_percent"
+  ) {
     return Math.abs(Number(before ?? 0) - Number(after ?? 0)) < 0.005;
   }
   return (before ?? "") === (after ?? "");
@@ -818,6 +850,13 @@ export function buildImportPlan(input: {
       const garage = numberFrom(read(row, "garage_price"));
       if (Number.isFinite(garage)) fields.garage_price = Math.max(0, garage);
     }
+    // The split and the club membership: read only when the sheet carries the
+    // column, so an import without them leaves the unit exactly as it was.
+    for (const key of ["base_price", "finishing_price", "club_fee"] as const) {
+      if (!mapping[key]) continue;
+      const amount = numberFrom(read(row, key));
+      if (Number.isFinite(amount)) fields[key] = Math.max(0, amount);
+    }
     if (mapping.price_valid_until) fields.price_valid_until = dateFrom(read(row, "price_valid_until"));
     if (mapping.maintenance_percent) {
       const percent = numberFrom(read(row, "maintenance_percent"));
@@ -856,6 +895,9 @@ export function buildImportPlan(input: {
         // Only written when the sheet actually had one, so an import does not
         // depend on the column existing for every deployment.
         ...(fields.source_label ? { source_label: fields.source_label } : {}),
+        ...(fields.base_price !== undefined ? { base_price: fields.base_price } : {}),
+        ...(fields.finishing_price !== undefined ? { finishing_price: fields.finishing_price } : {}),
+        ...(fields.club_fee !== undefined ? { club_fee: fields.club_fee } : {}),
       } as PreparedUnit);
       return;
     }

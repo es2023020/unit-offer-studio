@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { UploadDropzone } from "@/components/upload-dropzone";
+import { UnitPriceFields } from "@/components/unit-price-fields";
 import { Textarea } from "@/components/ui/textarea";
 import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
@@ -65,6 +66,7 @@ import {
   type ImportMapping,
   type PreparedUnit,
 } from "@/lib/unit-import";
+import { parseUnitPriceFields } from "@/lib/unit-price-fields";
 import {
   formatCurrency,
   formatDate,
@@ -586,6 +588,7 @@ function UnitsPage() {
           maintenance_base: parseMaintenanceBase(
             String(form.get("maintenance_base") ?? "list_plus_garage"),
           ),
+          ...parseUnitPriceFields(form),
         },
       ]);
       setNewFloorPlanPath(null);
@@ -639,6 +642,7 @@ function UnitsPage() {
         maintenance_base: parseMaintenanceBase(
           String(form.get("maintenance_base") ?? editingUnit.maintenance_base),
         ),
+        ...parseUnitPriceFields(form),
       });
       setEditingUnit(null);
       setEditFloorPlanPath(null);
@@ -1221,6 +1225,7 @@ function UnitsPage() {
               </SelectContent>
             </Select>
           </Field>
+          <UnitPriceFields />
           <div className="space-y-2 sm:col-span-3 xl:col-span-4">
             <Label>Custom unit floor plan (optional)</Label>
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/80 bg-muted/20 p-3">
@@ -1417,6 +1422,7 @@ function UnitsPage() {
               </SelectContent>
             </Select>
           </Field>
+          <UnitPriceFields defaults={editingUnit} />
           <div className="space-y-2 sm:col-span-3 xl:col-span-4">
             <Label>Custom unit floor plan (optional)</Label>
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/80 bg-muted/20 p-3">
