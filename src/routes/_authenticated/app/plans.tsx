@@ -738,7 +738,7 @@ function PlansPage() {
                     setQuickDownPercent(e.target.value);
                     if (e.target.value.trim()) setQuickDownAmount("");
                   }}
-                  placeholder="10"
+                  placeholder="e.g. 10"
                   value={quickDownPercent}
                 />
               </Field>
@@ -749,7 +749,7 @@ function PlansPage() {
                     setQuickDownAmount(e.target.value);
                     if (e.target.value.trim()) setQuickDownPercent("");
                   }}
-                  placeholder="1,500,000"
+                  placeholder="e.g. 1,500,000"
                   value={quickDownAmount}
                 />
               </Field>
@@ -757,7 +757,7 @@ function PlansPage() {
                 <Input
                   inputMode="decimal"
                   onChange={(e) => setQuickYears(e.target.value)}
-                  placeholder="6"
+                  placeholder="e.g. 6"
                   value={quickYears}
                 />
               </Field>
@@ -781,14 +781,14 @@ function PlansPage() {
                 <Input
                   inputMode="numeric"
                   onChange={(e) => setQuickHandoverYear(e.target.value)}
-                  placeholder="2029"
+                  placeholder="e.g. 2029"
                   value={quickHandoverYear}
                 />
               </Field>
               <Field label="Any other term (prints as you type it)">
                 <Input
                   onChange={(e) => setQuickExtra(e.target.value)}
-                  placeholder="3% on delivery"
+                  placeholder="e.g. 3% on delivery"
                   value={quickExtra}
                 />
               </Field>
