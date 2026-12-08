@@ -31,6 +31,17 @@ const WRITABLE_TABLES = new Set([
 // trusted, so the company and the author of a row are never the client's answer.
 const SERVER_OWNED = ["company_id", "created_by", "offer_number"];
 
+// Collections the app loads as a whole, and the order it loads them in. A name
+// that is not here is not readable through the route.
+const READABLE_COLLECTIONS: Record<string, { table: string; order: string }> = {
+  buildings: { table: "buildings", order: "id.asc" },
+  "building-types": { table: "building_types", order: "id.asc" },
+  units: { table: "units", order: "id.asc" },
+  "brochure-pages": { table: "brochure_pages", order: "page_number.asc" },
+  plans: { table: "payment_plans", order: "id.asc" },
+  "project-documents": { table: "project_documents", order: "id.asc" },
+};
+
 const APPROVAL_COLUMNS = ["approval_status", "approval_reason", "approved_by"];
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -420,6 +431,45 @@ export async function handleWorkspaceWrite(request: Request): Promise<Response> 
     }
     const projects = (await res.json()) as Array<Record<string, unknown>>;
     return jsonResponse({ companyId: caller.companyId, projects });
+  }
+
+  // The rest of the workspace, read the same way the projects are: the company
+  // comes from the caller's membership, the read runs as the caller so row level
+  // security decides which rows come back, and a project filter is the only thing
+  // the request may add. Additive: nothing here writes, and the local path is
+  // untouched until the source mode says otherwise.
+  if (url.pathname.startsWith("/api/workspace/") && request.method === "GET") {
+    const name = url.pathname.slice("/api/workspace/".length);
+    const spec = READABLE_COLLECTIONS[name];
+    if (!spec) {
+      return jsonResponse(
+        { error: "not_found", message: "That is not a workspace collection." },
+        404,
+      );
+    }
+    const reader = await identify(request, cfg);
+    if (reader instanceof Response) return reader;
+    const projectId = (url.searchParams.get("projectId") ?? "").trim();
+    let target =
+      `${spec.table}?company_id=eq.${encodeURIComponent(reader.companyId)}` +
+      `&select=*&order=${spec.order}`;
+    if (projectId) target += `&project_id=eq.${encodeURIComponent(projectId)}`;
+    let rows: Response;
+    try {
+      rows = await fetch(`${cfg.url}/rest/v1/${target}`, {
+        headers: { apikey: cfg.anonKey, Authorization: `Bearer ${reader.token}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+    } catch {
+      return jsonResponse({ error: "read_failed", message: `Could not load ${name}.` }, 502);
+    }
+    if (!rows.ok) {
+      return jsonResponse({ error: "read_failed", message: `Could not load ${name}.` }, 502);
+    }
+    return jsonResponse({
+      companyId: reader.companyId,
+      rows: (await rows.json()) as Array<Record<string, unknown>>,
+    });
   }
 
   const caller = await identify(request, cfg);

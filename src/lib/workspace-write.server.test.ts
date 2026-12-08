@@ -471,3 +471,85 @@ describe("the server's own read of the projects", () => {
     expect(calls.some((url) => url.includes("/rest/v1/projects"))).toBe(false);
   });
 });
+
+/**
+ * Reading the rest of the workspace from the server.
+ *
+ * The app can load its rows from the database instead of the browser. These tests
+ * hold that read to the two things that make it safe: the company comes from the
+ * caller's membership, never from the request, and only a known collection can be
+ * asked for.
+ */
+describe("reading a workspace collection", () => {
+  function installRead(options: { fail?: boolean } = {}) {
+    const calls: Array<{ url: string; method: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        calls.push({ url, method });
+        if (url.endsWith("/auth/v1/user")) return json({ id: "user-1" });
+        if (url.includes("/rest/v1/memberships")) return json([{ company_id: COMPANY, role: "admin" }]);
+        if (options.fail) return json({ message: "nope" }, 500);
+        return json([{ id: "u1", project_id: "p-1", list_price: 4500000 }]);
+      }),
+    );
+    return calls;
+  }
+
+  const read = (path: string, token: string | null = "token") =>
+    new Request(`https://app.test/api/workspace/${path}`, {
+      method: "GET",
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+
+  it("reads a collection for the caller's own company, in a stable order", async () => {
+    const calls = installRead();
+    const response = await handleWorkspaceWrite(read("units"));
+    const body = (await response.json()) as {
+      companyId: string;
+      rows: Array<Record<string, unknown>>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.companyId).toBe(COMPANY);
+    expect(body.rows[0]).toMatchObject({ id: "u1" });
+    const readCall = calls.find((call) => call.url.includes("/rest/v1/units"))!;
+    expect(readCall.url).toContain(`company_id=eq.${COMPANY}`);
+    expect(readCall.url).toContain("order=id.asc");
+    expect(readCall.method).toBe("GET");
+  });
+
+  it("narrows to one project when the request names one", async () => {
+    const calls = installRead();
+    await handleWorkspaceWrite(read("units?projectId=p-1"));
+    const readCall = calls.find((call) => call.url.includes("/rest/v1/units"))!;
+    expect(readCall.url).toContain("project_id=eq.p-1");
+  });
+
+  it("ignores a company the request tries to name", async () => {
+    const calls = installRead();
+    await handleWorkspaceWrite(read("units?company_id=eq.someone-else"));
+    const readCall = calls.find((call) => call.url.includes("/rest/v1/units"))!;
+    expect(readCall.url).not.toContain("someone-else");
+  });
+
+  it("refuses a collection that is not on the list", async () => {
+    installRead();
+    const response = await handleWorkspaceWrite(read("secrets"));
+    expect(response.status).toBe(404);
+  });
+
+  it("refuses a caller with no session", async () => {
+    installRead();
+    const response = await handleWorkspaceWrite(read("units", null));
+    expect(response.status).toBe(401);
+  });
+
+  it("says so when the database will not answer, instead of pretending it is empty", async () => {
+    installRead({ fail: true });
+    const response = await handleWorkspaceWrite(read("units"));
+    expect(response.status).toBe(502);
+  });
+});
