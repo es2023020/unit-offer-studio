@@ -1,5 +1,6 @@
 import * as React from "react";
 import { recalculateSnapshot } from "@/lib/offer-engine";
+import { offerBuilderHoldLine } from "@/lib/unit-hold";
 import { collectSnapshotAssetPaths } from "@/lib/asset-paths";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
@@ -1385,6 +1386,12 @@ function OffersPage() {
               }}
               value={extraCosts}
             />
+
+            {selectedUnit && offerBuilderHoldLine(selectedUnit, formatDate) ? (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm text-amber-900">
+                {offerBuilderHoldLine(selectedUnit, formatDate)}
+              </p>
+            ) : null}
 
             {project && setupIssues.length ? (
               <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">

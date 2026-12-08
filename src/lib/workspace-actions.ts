@@ -26,6 +26,7 @@ import {
 } from "@/lib/workspace-store";
 import { refreshWorkspace } from "@/lib/workspace-store";
 import type { Unit, ProjectDocument } from "@/lib/workspace-store";
+import { formatHoldNote } from "@/lib/unit-hold";
 
 type NewUnit = Omit<Unit, "id" | "created_at" | "updated_at">;
 type Plan = ReturnType<typeof duplicatePaymentPlan>;
@@ -62,6 +63,29 @@ export async function saveNewUnits(rows: NewUnit[]): Promise<Unit[]> {
 export async function saveUnitPatch(id: string, values: Partial<Unit>): Promise<void> {
   updateUnit(id, values);
   await patch("units", id, values as Record<string, unknown>);
+}
+
+/**
+ * Set or clear a hold on a unit, by hand.
+ *
+ * The hold is the operator's decision, so it is written here and nowhere else:
+ * creating an offer never touches a unit row. Clearing writes nulls over the same
+ * three columns, so an unheld unit reads exactly as it did before.
+ */
+export async function saveUnitHold(
+  id: string,
+  hold: { heldFor: string; offerNumber: string; until: string; reservedBy: string | null } | null,
+): Promise<void> {
+  const fields: Record<string, unknown> = hold
+    ? {
+        reservation_note: formatHoldNote(hold),
+        reserved_until: hold.until || null,
+        reserved_by: hold.reservedBy,
+      }
+    : { reservation_note: null, reserved_until: null, reserved_by: null };
+  updateUnit(id, fields as never);
+  await patch("units", id, fields);
+  await refreshWorkspace(0);
 }
 
 export async function saveUnitDelete(id: string): Promise<void> {

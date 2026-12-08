@@ -258,6 +258,14 @@ export type Unit = {
   /** Who stated the maintenance percentage. Null means not recorded yet. */
   maintenance_source?: TermsSource | null;
   maintenance_document?: string | null;
+  /**
+   * A hold a person set by hand: the date it runs to, the note saying who it is
+   * held for (and the offer it came from), and who set it. Never written by the
+   * offer path.
+   */
+  reserved_until?: string | null;
+  reservation_note?: string | null;
+  reserved_by?: string | null;
   /** Club membership charged outside the unit price, as the price list states it. */
   club_fee?: number | null;
   club_fee_label?: string | null;

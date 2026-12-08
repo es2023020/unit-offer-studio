@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Toasts } from "@/components/ui/toasts";
 import { useCurrentRole } from "@/hooks/use-current-role";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
+import { holdSummary, readUnitHold } from "@/lib/unit-hold";
 import { ALL_PROJECTS, isAllProjects, unitsInScope } from "@/lib/unit-scope";
 import { objectsToCsvDocument, parseSpreadsheetFile, parseSpreadsheetWorkbook } from "@/lib/csv";
 import {
@@ -51,6 +52,7 @@ import {
   saveNewProject,
   saveNewUnits,
   saveUnitDelete,
+  saveUnitHold,
   saveUnitPatch,
 } from "@/lib/workspace-actions";
 import {
@@ -149,6 +151,14 @@ function UnitsPage() {
   const [bulkPricePercent, setBulkPricePercent] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingUnit, setEditingUnit] = useState<Unit | null>(null);
+  // A hold is set by hand and by hand only: the offer path never touches a unit row.
+  const [holdEdit, setHoldEdit] = useState<{
+    unitId: string;
+    heldFor: string;
+    offerNumber: string;
+    until: string;
+  } | null>(null);
+  const [holdBusy, setHoldBusy] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvName, setCsvName] = useState("");
@@ -599,6 +609,48 @@ function UnitsPage() {
       setError(cause instanceof Error ? cause.message : "Could not save unit.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveHold(unit: Unit) {
+    if (!holdEdit) return;
+    setError("");
+    setNotice("");
+    setHoldBusy(true);
+    try {
+      await saveUnitHold(unit.id, {
+        heldFor: holdEdit.heldFor.trim(),
+        offerNumber: holdEdit.offerNumber.trim(),
+        until: holdEdit.until,
+        reservedBy: null,
+      });
+      setHoldEdit(null);
+      setNotice(
+        `Unit ${unit.code} is held for ${holdEdit.heldFor.trim() || "a client"}${
+          holdEdit.until ? ` until ${formatDate(holdEdit.until)}` : ""
+        }.`,
+      );
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That hold was not saved.");
+    } finally {
+      setHoldBusy(false);
+    }
+  }
+
+  async function clearHold(unit: Unit) {
+    setError("");
+    setNotice("");
+    setHoldBusy(true);
+    try {
+      await saveUnitHold(unit.id, null);
+      setHoldEdit(null);
+      setNotice(`Hold cleared on unit ${unit.code}. The unit is not held by anyone.`);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That hold was not cleared.");
+    } finally {
+      setHoldBusy(false);
     }
   }
 
@@ -1874,10 +1926,11 @@ function UnitsPage() {
                 );
                 const confirming = confirmDeleteId === unit.id;
                 const selected = selectedIds.includes(unit.id);
+                const hold = readUnitHold(unit);
                 return (
+                  <React.Fragment key={unit.id}>
                   <tr
                     className={`transition-colors hover:bg-muted/30 ${selected ? "bg-primary/5" : ""}`}
-                    key={unit.id}
                   >
                     {isAdmin ? (
                       <td className="px-4 py-3.5">
@@ -1898,6 +1951,27 @@ function UnitsPage() {
                         <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
                           Sheet label: {unit.source_label}
                         </span>
+                      ) : null}
+                      {hold ? (
+                        <span className="mt-1 block text-[11px] font-medium text-amber-700">
+                          {holdSummary(unit, formatDate)}
+                        </span>
+                      ) : null}
+                      {isAdmin ? (
+                        <button
+                          className="mt-1 block text-[11px] font-medium text-primary underline-offset-2 hover:underline"
+                          onClick={() =>
+                            setHoldEdit({
+                              unitId: unit.id,
+                              heldFor: hold?.heldFor ?? "",
+                              offerNumber: hold?.offerNumber ?? "",
+                              until: (hold?.until ?? "").slice(0, 10),
+                            })
+                          }
+                          type="button"
+                        >
+                          {hold ? "Change hold" : "Hold this unit"}
+                        </button>
                       ) : null}
                     </td>
                     <td className="px-4 py-3.5">
@@ -2037,6 +2111,87 @@ function UnitsPage() {
                       </div>
                     </td>
                   </tr>
+                  {holdEdit?.unitId === unit.id ? (
+                    <tr className="bg-muted/20">
+                      <td className="px-4 py-3" colSpan={isAdmin ? 9 : 8}>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <label className="text-xs font-medium">
+                            Held for
+                            <Input
+                              className="mt-1 h-8 w-48"
+                              onChange={(event) =>
+                                setHoldEdit((current) =>
+                                  current ? { ...current, heldFor: event.target.value } : current,
+                                )
+                              }
+                              placeholder="Client name"
+                              value={holdEdit.heldFor}
+                            />
+                          </label>
+                          <label className="text-xs font-medium">
+                            Offer number (optional)
+                            <Input
+                              className="mt-1 h-8 w-44"
+                              onChange={(event) =>
+                                setHoldEdit((current) =>
+                                  current
+                                    ? { ...current, offerNumber: event.target.value }
+                                    : current,
+                                )
+                              }
+                              placeholder="BADY-2026-0012"
+                              value={holdEdit.offerNumber}
+                            />
+                          </label>
+                          <label className="text-xs font-medium">
+                            Held until
+                            <Input
+                              className="mt-1 h-8 w-40"
+                              onChange={(event) =>
+                                setHoldEdit((current) =>
+                                  current ? { ...current, until: event.target.value } : current,
+                                )
+                              }
+                              type="date"
+                              value={holdEdit.until}
+                            />
+                          </label>
+                          <Button
+                            className="h-8"
+                            disabled={holdBusy || !holdEdit.heldFor.trim()}
+                            onClick={() => void saveHold(unit)}
+                            size="sm"
+                            type="button"
+                          >
+                            Save hold
+                          </Button>
+                          <Button
+                            className="h-8"
+                            disabled={holdBusy}
+                            onClick={() => void clearHold(unit)}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            Clear hold
+                          </Button>
+                          <Button
+                            className="h-8"
+                            onClick={() => setHoldEdit(null)}
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            Cancel
+                          </Button>
+                          <p className="text-xs text-muted-foreground">
+                            A hold is your decision. Creating an offer never sets or clears one.
+                          </p>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                  </React.Fragment>
                 );
               })}
             </tbody>
