@@ -2924,6 +2924,8 @@ function fromPlanRecord(record: PlanRecord): PaymentPlan {
     // frequency without asking the database at export time.
     termsSource: record.terms_source ?? null,
     termsDocument: record.terms_document ?? null,
+    // His own wording travels with the plan into the snapshot and prints as typed.
+    termsNote: record.terms_note ?? null,
   } as PaymentPlan & { termsSource?: string | null; termsDocument?: string | null };
 }
 

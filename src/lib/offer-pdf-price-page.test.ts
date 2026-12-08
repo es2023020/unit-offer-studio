@@ -217,6 +217,24 @@ describe("the numbers the price and payment pages state", () => {
     expect(drawn.filter((text) => text === "Maintenance deposit")).toHaveLength(1);
   });
 
+  it("prints the term the sales desk typed, word for word, and names the handover payment", async () => {
+    const snapshot = makeSnapshot([]);
+    const note = "3% on delivery, maintenance paid with the first instalment";
+    const plans = snapshot.plans as Array<{ plan: Record<string, unknown> }>;
+    plans[0]!.plan["termsNote"] = note;
+    await render(snapshot);
+    expect(drawn.join(" ")).toContain(note);
+    // 50 payments: a down payment, then the handover, then 48 instalments. The note
+    // wraps, so the sentence is read across the lines it was drawn on.
+    expect(drawn.join(" ")).toContain("Payment 2 of 50 is the one due at handover.");
+  });
+
+  it("prints no note for a plan that carries none", async () => {
+    await render(makeSnapshot([]));
+    expect(drawn.some((text) => text.includes("word for word"))).toBe(false);
+    expect(drawn.filter((text) => text.includes("is the one due at handover"))).toHaveLength(1);
+  });
+
   it("prints nothing extra for an offer that has no typed costs", async () => {
     const withCosts = await render(makeSnapshot([{ label: "Parking", amount: 50_000 }]));
     const pagesWithCosts = withCosts.getNumberOfPages();

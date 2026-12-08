@@ -327,6 +327,8 @@ export type PlanRecord = {
   terms_source?: TermsSource | null;
   /** The developer document the terms came from, when there is one. */
   terms_document?: string | null;
+  /** A term the sales desk typed in their own words, printed on the offer as typed. */
+  terms_note?: string | null;
   created_at: string;
   updated_at: string;
 };

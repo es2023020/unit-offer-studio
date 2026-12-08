@@ -50,6 +50,14 @@ import {
   type PaymentScheduleRow,
   type PaymentTimingMode,
 } from "@/lib/offer-engine";
+import {
+  CADENCE_LABEL,
+  derivePlanTerms,
+  derivedPlanName,
+  roundingNote,
+  type PlanCadence,
+} from "@/lib/payment-plan-terms";
+import { handoverWords } from "@/lib/schedule-labels";
 import { downloadPaymentPlansPdf } from "@/lib/offer-pdf";
 import { fileToBoundedDataUrl, runOpenRouterTask } from "@/lib/openrouter-client";
 import { extractPdfContent } from "@/lib/pdf-pages";
@@ -135,6 +143,14 @@ function PlansPage() {
   const [validityStart, setValidityStart] = useState("");
   const [validityEnd, setValidityEnd] = useState("");
   const [rows, setRows] = useState<PaymentScheduleRow[]>(defaultScheduleRows);
+  // The terms as he states them, before anything is saved: down payment, years,
+  // cadence, the optional handover year and any other term in his own words.
+  const [quickDownPercent, setQuickDownPercent] = useState("");
+  const [quickDownAmount, setQuickDownAmount] = useState("");
+  const [quickYears, setQuickYears] = useState("");
+  const [quickCadence, setQuickCadence] = useState<PlanCadence | "">("");
+  const [quickHandoverYear, setQuickHandoverYear] = useState("");
+  const [quickExtra, setQuickExtra] = useState("");
   const [appliesTo, setAppliesTo] = useState<string[]>([]);
   const [previewUnitId, setPreviewUnitId] = useState("");
   const [aiPlanText, setAiPlanText] = useState("");
@@ -202,6 +218,58 @@ function PlansPage() {
     }
   }, [sampleUnit, draftPlan, draftValidationErrors.length]);
 
+  // What his terms come to. The preview below is built by the offer engine from the
+  // same rows the plan saves, so the schedule on screen is the schedule the offer prints.
+  const quickTerms = useMemo(
+    () =>
+      derivePlanTerms(
+        {
+          downPaymentPercent: quickDownPercent,
+          downPaymentAmount: quickDownAmount,
+          years: quickYears,
+          cadence: quickCadence,
+          handoverYear: quickHandoverYear,
+          startDate,
+          extra: quickExtra,
+        },
+        sampleUnit?.list_price ?? null,
+      ),
+    [
+      quickDownPercent,
+      quickDownAmount,
+      quickYears,
+      quickCadence,
+      quickHandoverYear,
+      startDate,
+      quickExtra,
+      sampleUnit?.list_price,
+    ],
+  );
+  const quickStarted = Boolean(
+    quickDownPercent.trim() ||
+      quickDownAmount.trim() ||
+      quickYears.trim() ||
+      quickCadence ||
+      quickHandoverYear.trim(),
+  );
+  const quickPreview = useMemo(() => {
+    if (!quickTerms.ok || !sampleUnit) return null;
+    try {
+      return buildPaymentSchedule(toOfferUnit(sampleUnit), {
+        name: derivedPlanName(quickTerms.terms),
+        discountPercent: Number(discountPercent || 0),
+        startDate,
+        monthsBetweenInstallments: quickTerms.terms.monthsBetween,
+        scheduleRows: quickTerms.terms.rows,
+        garageInstallments: Number(garageInstallments || 1),
+        validityStart: null,
+        validityEnd: null,
+      });
+    } catch {
+      return null;
+    }
+  }, [quickTerms, sampleUnit, discountPercent, startDate, garageInstallments]);
+
   function openNewForm() {
     setEditingPlanId(null);
     setPlanName("");
@@ -212,6 +280,12 @@ function PlansPage() {
     setValidityStart("");
     setValidityEnd("");
     setRows(defaultScheduleRows.map((row) => ({ ...row })));
+    setQuickDownPercent("");
+    setQuickDownAmount("");
+    setQuickYears("");
+    setQuickCadence("");
+    setQuickHandoverYear("");
+    setQuickExtra("");
     setAppliesTo([]);
     setError("");
     setNotice("");
@@ -232,6 +306,12 @@ function PlansPage() {
         ? plan.schedule_rows.map((row) => ({ ...row }))
         : defaultScheduleRows.map((row) => ({ ...row })),
     );
+    setQuickDownPercent("");
+    setQuickDownAmount("");
+    setQuickYears("");
+    setQuickCadence("");
+    setQuickHandoverYear("");
+    setQuickExtra(plan.terms_note ?? "");
     setAppliesTo([...plan.applies_to_unit_ids]);
     setError("");
     setNotice("");
@@ -256,6 +336,19 @@ function PlansPage() {
       copy[targetIndex] = moved;
       return copy;
     });
+  }
+
+  function applyQuickTerms() {
+    if (!quickTerms.ok) {
+      setError(quickTerms.problem);
+      return;
+    }
+    const terms = quickTerms.terms;
+    setRows(terms.rows.map((row) => ({ ...row })));
+    setMonthsBetween(String(terms.monthsBetween));
+    if (!planName.trim()) setPlanName(derivedPlanName(terms));
+    setError("");
+    setNotice("Schedule filled from your terms. Check the rows below, then save the plan.");
   }
 
   async function savePlan(event: FormEvent<HTMLFormElement>) {
@@ -295,6 +388,8 @@ function PlansPage() {
         })),
         delivery_milestone: rows.find((row) => row.deliveryMilestone)?.label.trim() ?? "Handover",
         garage_installments: draftPlan.garageInstallments,
+        // His own wording for any other term, word for word, or nothing at all.
+        terms_note: quickExtra.trim() ? quickExtra.trim() : null,
         validity_start: draftPlan.validityStart,
         validity_end: draftPlan.validityEnd,
         applies_to_unit_ids: appliesTo,
@@ -586,6 +681,183 @@ function PlansPage() {
             <Button onClick={() => setFormOpen(false)} size="icon" type="button" variant="ghost">
               <X aria-hidden="true" />
             </Button>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-border/80 bg-muted/20 p-4">
+            <div>
+              <h3 className="text-sm font-semibold">Build the schedule from your terms</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Give the down payment, the years and how often the instalments fall. The number of
+                instalments, their dates and the split are worked out here. Nothing is saved until
+                you save the plan.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <Field label="Down payment (%)">
+                <Input
+                  inputMode="decimal"
+                  onChange={(e) => {
+                    setQuickDownPercent(e.target.value);
+                    if (e.target.value.trim()) setQuickDownAmount("");
+                  }}
+                  placeholder="10"
+                  value={quickDownPercent}
+                />
+              </Field>
+              <Field label="Down payment amount">
+                <Input
+                  inputMode="decimal"
+                  onChange={(e) => {
+                    setQuickDownAmount(e.target.value);
+                    if (e.target.value.trim()) setQuickDownPercent("");
+                  }}
+                  placeholder="1,500,000"
+                  value={quickDownAmount}
+                />
+              </Field>
+              <Field label="Years">
+                <Input
+                  inputMode="decimal"
+                  onChange={(e) => setQuickYears(e.target.value)}
+                  placeholder="6"
+                  value={quickYears}
+                />
+              </Field>
+              <div className="space-y-2">
+                <Label htmlFor="plan-quick-cadence">Instalments fall</Label>
+                <Select
+                  onValueChange={(value) => setQuickCadence(value as PlanCadence)}
+                  value={quickCadence || ""}
+                >
+                  <SelectTrigger id="plan-quick-cadence">
+                    <SelectValue placeholder="Monthly, quarterly or yearly" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="monthly">{CADENCE_LABEL.monthly}</SelectItem>
+                    <SelectItem value="quarterly">{CADENCE_LABEL.quarterly}</SelectItem>
+                    <SelectItem value="yearly">{CADENCE_LABEL.yearly}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Field label="Handover year (optional)">
+                <Input
+                  inputMode="numeric"
+                  onChange={(e) => setQuickHandoverYear(e.target.value)}
+                  placeholder="2029"
+                  value={quickHandoverYear}
+                />
+              </Field>
+              <Field label="Any other term (prints as you type it)">
+                <Input
+                  onChange={(e) => setQuickExtra(e.target.value)}
+                  placeholder="3% on delivery"
+                  value={quickExtra}
+                />
+              </Field>
+            </div>
+            {quickStarted && !quickTerms.ok ? (
+              <p className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs">
+                <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-600" />
+                <span>{quickTerms.problem}</span>
+              </p>
+            ) : null}
+            {quickTerms.ok ? (
+              <div className="space-y-3 rounded-lg border border-border/70 bg-card p-3">
+                <div>
+                  <p className="text-xs font-medium">{quickTerms.terms.summary}</p>
+                  {quickPreview ? (
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {handoverWords(quickPreview.installments)}
+                      {quickPreview.installments.find((row) => row.deliveryMilestone)
+                        ? ` Handover date ${formatDate(
+                            quickPreview.installments.find((row) => row.deliveryMilestone)!.date,
+                          )}.`
+                        : ""}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Dates and amounts need a unit to price the plan against, and this project has
+                      no unit yet. The count above is what can be checked here.
+                    </p>
+                  )}
+                  {quickExtra.trim() ? (
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Other term, word for word: "{quickExtra.trim()}"
+                    </p>
+                  ) : null}
+                </div>
+                {quickPreview ? (
+                  <p className="text-xs text-muted-foreground">
+                    On {sampleUnit?.code}: price{" "}
+                    {formatCurrency(quickPreview.planPrice, project?.currency ?? "USD")}
+                    {quickPreview.garagePrice > 0
+                      ? ` · garage ${formatCurrency(
+                          quickPreview.garagePrice,
+                          project?.currency ?? "USD",
+                        )} paid with the down payment`
+                      : ""}
+                  </p>
+                ) : null}
+                {quickPreview ? (
+                  <div className="max-h-56 overflow-auto rounded-md border border-border/60">
+                    <table className="w-full text-xs tabular-nums">
+                      <thead className="sticky top-0 bg-muted/60">
+                        <tr>
+                          <th className="px-2 py-1.5 text-left font-medium">#</th>
+                          <th className="px-2 py-1.5 text-left font-medium">Date</th>
+                          <th className="px-2 py-1.5 text-left font-medium">Payment</th>
+                          <th className="px-2 py-1.5 text-right font-medium">Share</th>
+                          <th className="px-2 py-1.5 text-right font-medium">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {quickPreview.installments.map((row) => (
+                          <tr className="border-t border-border/50" key={`${row.number}-${row.date}`}>
+                            <td className="px-2 py-1.5">{row.number}</td>
+                            <td className="px-2 py-1.5">{formatDate(row.date)}</td>
+                            <td className="px-2 py-1.5">
+                              {row.label}
+                              {row.deliveryMilestone ? " · handover" : ""}
+                            </td>
+                            <td className="px-2 py-1.5 text-right">{row.percentage.toFixed(2)}%</td>
+                            <td className="px-2 py-1.5 text-right">
+                              {formatCurrency(row.totalAmount, project?.currency ?? "USD")}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="border-t border-border/70 font-medium">
+                          <td className="px-2 py-1.5" colSpan={4}>
+                            Scheduled total
+                          </td>
+                          <td className="px-2 py-1.5 text-right">
+                            {formatCurrency(
+                              quickPreview.installments.reduce(
+                                (sum, row) => sum + row.totalAmount,
+                                0,
+                              ),
+                              project?.currency ?? "USD",
+                            )}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+                {quickPreview ? (
+                  <p className="text-xs text-muted-foreground">
+                    {roundingNote(project?.currency ?? "USD")}
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button onClick={applyQuickTerms} size="sm" type="button">
+                    Use this schedule
+                  </Button>
+                  <span className="text-xs text-muted-foreground">
+                    Fills the rows below. You can still edit them before saving.
+                  </span>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">

@@ -56,6 +56,21 @@ export function scheduleSummary(
 }
 
 /**
+ * Which payment is the one due at handover, in plain words.
+ *
+ * The handover date is on the page already; this says which line of the schedule it
+ * is, so nobody has to count. When it is the last payment the sentence says that
+ * instead of naming a number that stops being true the moment the term changes.
+ */
+export function handoverWords(rows: Array<{ deliveryMilestone?: boolean }>): string {
+  const total = rows.length;
+  const index = rows.findIndex((row) => row.deliveryMilestone);
+  if (total === 0 || index < 0) return "";
+  if (index === total - 1) return "The last payment is the one due at handover.";
+  return `Payment ${index + 1} of ${total} is the one due at handover.`;
+}
+
+/**
  * The same count, short enough for a two-column cell. "50 scheduled payments ·
  * 1 down payment · 48 instalments · 1 handover payment" wraps to four lines and
  * runs past the box on the summary page, so the cell uses this.

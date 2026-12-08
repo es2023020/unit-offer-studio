@@ -19,6 +19,8 @@ export type PaymentPlan = {
   /** Who stated the frequency and terms. Null means not recorded yet. */
   termsSource?: "developer_document" | "sales_desk" | null;
   termsDocument?: string | null;
+  /** A term the sales desk typed in their own words, printed as typed. */
+  termsNote?: string | null;
   name: string;
   discountPercent: number;
   startDate: string;
@@ -235,7 +237,7 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
 
   let sequenceStep = 0;
   let hasImmediateAtStart = false;
-  const rawInstallments = plan.scheduleRows.flatMap((row) => {
+  const rawInstallments = plan.scheduleRows.flatMap((row, rowIndex) => {
     const percentage = row.remainder ? 100 - fixedPercent : (row.percentage ?? 0);
     const mode: PaymentTimingMode = row.timingMode ?? "sequence";
     return Array.from({ length: row.installments }, (_, index) => {
@@ -266,6 +268,7 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
         percentage: percentage / row.installments,
         rawAmount: (planPrice * percentage) / row.installments / 100,
         deliveryMilestone: row.deliveryMilestone,
+        rowIndex,
       };
     });
   });
@@ -274,11 +277,29 @@ export function buildPaymentSchedule(unit: OfferUnit, plan: PaymentPlan): Paymen
   // last row on the page. A handover row sits last by date but is a share of its own,
   // and giving it the remainder broke the arithmetic whenever the plan put handover
   // at the bottom of the table.
+  // When the plan names a row that takes the rest of the price, the difference goes to
+  // the last instalment of that row. Putting it on the last instalment before handover
+  // instead handed the same money out twice: the handover row already took the rest,
+  // and the series then took it again.
+  const lastRemainderRow = plan.scheduleRows.reduce(
+    (found, row, index) => (row.remainder ? index : found),
+    -1,
+  );
   let remainderTarget = -1;
-  for (let index = rawInstallments.length - 1; index >= 0; index -= 1) {
-    if (!rawInstallments[index]!.deliveryMilestone) {
-      remainderTarget = index;
-      break;
+  if (lastRemainderRow >= 0) {
+    for (let index = rawInstallments.length - 1; index >= 0; index -= 1) {
+      if (rawInstallments[index]!.rowIndex === lastRemainderRow) {
+        remainderTarget = index;
+        break;
+      }
+    }
+  }
+  if (remainderTarget < 0) {
+    for (let index = rawInstallments.length - 1; index >= 0; index -= 1) {
+      if (!rawInstallments[index]!.deliveryMilestone) {
+        remainderTarget = index;
+        break;
+      }
     }
   }
   if (remainderTarget < 0) remainderTarget = rawInstallments.length - 1;

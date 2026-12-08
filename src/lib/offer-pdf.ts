@@ -8,7 +8,13 @@ import { printableDossier } from "@/lib/dossier-sources";
 import { dossierAssetPaths } from "@/lib/asset-paths";
 import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
-import { instalmentHeadline, renderRowLabel, scheduleCounts, scheduleSummary } from "@/lib/schedule-labels";
+import {
+  handoverWords,
+  instalmentHeadline,
+  renderRowLabel,
+  scheduleCounts,
+  scheduleSummary,
+} from "@/lib/schedule-labels";
 import { describeFeature, specificationRows } from "@/lib/offer-specs";
 import { jsPDF } from "jspdf";
 
@@ -2762,23 +2768,43 @@ function drawPaymentPlanSpread(
   hairline(doc, m, top + 16, page.w - m, top + 16, theme.color.ruleStrong, 0.4);
 
   const noteY = top + 22;
-  paragraph(
+  const noteWidth = page.w - m * 2;
+  const noteOptions = {
+    size: theme.size.micro,
+    color: theme.color.muted,
+    leading: 3.4,
+    maxLines: 3,
+  };
+  // Which payment falls at handover, in words, so nobody counts the column. The line
+  // below follows whatever height the note actually takes instead of assuming one
+  // line, so a longer note cannot run into the table underneath it.
+  const noteBottom = paragraph(
     doc,
     theme,
     [
       `${plan.discountPercent}% discount`,
       scheduleSummary(calculation.installments) + frequencyNote(plan),
       `Maintenance reserve ${formatCurrency(calculation.maintenanceAmount, currency)} (separate lump sum)${maintenanceMarker(snapshot)}`,
-    ].join("   ·   "),
+      handoverWords(calculation.installments),
+    ]
+      .filter(Boolean)
+      .join("   ·   "),
     m,
     noteY,
-    page.w - m * 2,
-    { size: theme.size.micro, color: theme.color.muted, leading: 3.4, maxLines: 2 },
+    noteWidth,
+    noteOptions,
   );
+
+  // His own words, when he typed any, on their own line and word for word. A plan with
+  // no note prints exactly where it printed before.
+  const termsNote = (plan.termsNote ?? "").trim();
+  const noteEndsAt = termsNote
+    ? paragraph(doc, theme, termsNote, m, noteBottom + 3.4, noteWidth, noteOptions)
+    : noteBottom;
 
   // The same table, read left to right and then down. Three columns hold a fifty-payment
   // plan; a longer one gets a fourth or fifth column rather than a continuation page.
-  const tableTop = noteY + 7;
+  const tableTop = noteEndsAt + 7;
   const tableBottom = PAGE.contentBottom - 7;
   const headerH = 6;
   const rowHeight = 5.2;

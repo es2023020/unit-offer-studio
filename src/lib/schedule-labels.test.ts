@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   cleanRowLabel,
+  handoverWords,
   instalmentHeadline,
   installmentLabel,
   renderRowLabel,
@@ -108,5 +109,23 @@ describe("the instalment figure in a plan head", () => {
 
   it("has nothing to multiply when there are no instalments", () => {
     expect(instalmentHeadline([], format)).toBe("—");
+  });
+});
+
+describe("which payment falls at handover", () => {
+  it("names the payment, counting from the top of the schedule", () => {
+    const rows = [{}, {}, {}, { deliveryMilestone: true }, {}];
+    expect(handoverWords(rows)).toBe("Payment 4 of 5 is the one due at handover.");
+  });
+
+  it("says the last payment when handover is the last one", () => {
+    expect(handoverWords([{}, {}, { deliveryMilestone: true }])).toBe(
+      "The last payment is the one due at handover.",
+    );
+  });
+
+  it("says nothing when the schedule marks no handover at all", () => {
+    expect(handoverWords([{}, {}])).toBe("");
+    expect(handoverWords([])).toBe("");
   });
 });
