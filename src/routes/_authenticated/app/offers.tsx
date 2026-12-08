@@ -642,10 +642,17 @@ function OffersPage() {
 
   async function handleDeleteOffer(offerId: string) {
     setError("");
-    deleteOffer(offerId);
     setConfirmDeleteId(null);
-    if (preview?.id === offerId) setPreview(null);
-    await router.invalidate();
+    try {
+      // The store sends the delete to the database before it drops the local copy,
+      // so a refusal leaves the offer where it was instead of hiding it until reload.
+      await deleteOffer(offerId);
+      if (preview?.id === offerId) setPreview(null);
+      await router.invalidate();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The offer could not be deleted.");
+      await router.invalidate();
+    }
   }
 
   async function decideApproval(
