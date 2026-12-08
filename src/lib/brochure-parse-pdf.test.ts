@@ -63,6 +63,16 @@ describe("parsing a brochure with pdf.js", () => {
     expect(parse.pages[0]!.text).toBe("page");
   });
 
+  it("skips an object that exists but holds no pixels", async () => {
+    // pdf.js can hand back a placeholder for an image it has not decoded. It has
+    // no size and no data, so there is nothing to show or upload.
+    const parse = await parseBrochurePdf(new ArrayBuffer(8), {
+      pdfjs: fakePdf([{ text: ["page"], images: {}, ops: [85] }]),
+      encodeImage: encode,
+    });
+    expect(parse.images).toEqual([]);
+  });
+
   it("asks the file for every page, in order", async () => {
     const getPage = vi.fn(async (pageNumber: number) => ({
       getTextContent: async () => ({ items: [{ str: `page ${pageNumber}` }] }),
