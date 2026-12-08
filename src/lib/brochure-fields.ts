@@ -1,0 +1,127 @@
+/**
+ * What a brochure says about the project, and which page it said it on.
+ *
+ * Every proposal carries the page index the parse gave it. A field the brochure
+ * does not state is not proposed at all: no placeholder, no plausible guess. The
+ * rules look for the brochure's own headings, so they either find a page that
+ * says the thing or find nothing.
+ *
+ * Payment terms are the case that matters most: a brochure that prints no
+ * percentages and no installment schedule must produce no payment plan, because a
+ * payment plan a buyer reads has to be the developer's, not ours.
+ */
+import type { BrochureParse, ParsedImage } from "@/lib/brochure-parse";
+import type { AssetKind } from "@/lib/project-assets";
+
+export type ExtractableField = "tagline" | "description" | "amenities" | "payment_plan";
+
+export type FieldProposal = {
+  field: ExtractableField;
+  value: string;
+  pageIndex: number;
+};
+
+export type AssetProposal = {
+  kind: AssetKind;
+  pageIndex: number;
+  index: number;
+  width: number;
+  height: number;
+};
+
+export type ExtractionResult = {
+  fields: FieldProposal[];
+  assets: AssetProposal[];
+};
+
+const TAGLINE_LINE = /^[A-ZĀÃ0-9 ,.&'’-]{4,60}$/;
+const PAYMENT_HINT = /(\d+\s*%|installment|down ?payment|years?\b|quarterly|monthly)/i;
+
+function bullets(text: string): string[] {
+  return text
+    .split(/\s*•\s*/)
+    .map((item) => item.replace(/\s+/g, " ").trim())
+    .filter((item) => item.length > 2);
+}
+
+function pageStartingWith(parse: BrochureParse, heading: string) {
+  const wanted = heading.toUpperCase();
+  return parse.pages.find((page) => page.text.toUpperCase().startsWith(wanted));
+}
+
+/** The largest image on a page, which is where the page's own illustration sits. */
+function largestImage(parse: BrochureParse, pageIndex: number): ParsedImage | null {
+  const onPage = parse.images.filter((image) => image.pageIndex === pageIndex);
+  if (!onPage.length) return null;
+  return onPage.reduce((best, image) =>
+    image.width * image.height > best.width * best.height ? image : best,
+  );
+}
+
+export function extractProjectFields(parse: BrochureParse): ExtractionResult {
+  const fields: FieldProposal[] = [];
+  const assets: AssetProposal[] = [];
+
+  // The cover's second line is the developer's own tagline: the first line is the
+  // project's name, which the project already has.
+  const cover = parse.pages[0];
+  if (cover) {
+    const lines = cover.text
+      .split(/\s{2,}|\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const candidate = lines[1] ?? "";
+    if (candidate && TAGLINE_LINE.test(candidate) && !/\d{2,}/.test(candidate)) {
+      fields.push({ field: "tagline", value: candidate, pageIndex: cover.pageIndex });
+    }
+  }
+
+  const intro = pageStartingWith(parse, "INTRODUCTION");
+  if (intro) {
+    const items = bullets(intro.text);
+    const copy = items.filter((item) => item.length > 30);
+    if (copy.length) {
+      fields.push({ field: "description", value: copy.join(" "), pageIndex: intro.pageIndex });
+    }
+  }
+
+  const amenitiesPage = pageStartingWith(parse, "BADYÃ IS SELF-SUFFICIENT");
+  if (amenitiesPage) {
+    // The page's own heading is not an amenity, so it comes off before the list.
+    const body = amenitiesPage.text.replace(/^BADYÃ IS SELF-SUFFICIENT\s*/i, "");
+    const items = bullets(body).filter((item) => item.length > 6);
+    if (items.length) {
+      fields.push({
+        field: "amenities",
+        value: items.join("\n"),
+        pageIndex: amenitiesPage.pageIndex,
+      });
+    }
+    // The aerial master plan with its pins is the page's largest image.
+    const master = largestImage(parse, amenitiesPage.pageIndex);
+    if (master) {
+      assets.push({
+        kind: "master_plan",
+        pageIndex: master.pageIndex,
+        index: master.index,
+        width: master.width,
+        height: master.height,
+      });
+    }
+  }
+
+  // Payment terms only when a page states them. No page, no plan.
+  const paymentPage = parse.pages.find(
+    (page) =>
+      /payment plan|installments?|down ?payment/i.test(page.text) && PAYMENT_HINT.test(page.text),
+  );
+  if (paymentPage) {
+    fields.push({
+      field: "payment_plan",
+      value: paymentPage.text,
+      pageIndex: paymentPage.pageIndex,
+    });
+  }
+
+  return { fields, assets };
+}
