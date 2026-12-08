@@ -30,6 +30,8 @@ import {
 import { ExtraCostsEditor } from "@/components/extra-costs-editor";
 import { normaliseExtraCosts, type ExtraCost } from "@/lib/offer-extra-costs";
 import { saveOfferEdit } from "@/lib/offer-edit";
+import { matchPlanIds } from "@/lib/offer-plan-match";
+import { reviseSeed } from "@/lib/offer-revise";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -510,6 +512,7 @@ function OffersPage() {
           (page) => page.project_id === project.id && page.include_in_offer,
         ),
         plans: schedules,
+        planIds: [...planIds],
         extraCosts: normaliseExtraCosts(extraCosts),
       });
 
@@ -625,11 +628,12 @@ function OffersPage() {
     if (source.unit_id) {
       setUnitId(source.unit_id);
     }
-    const matchingPlanNames = new Set(source.snapshot.plans.map((p) => p.plan.name));
-    const matchedPlanIds = plans
-      .filter((p) => p.project_id === source.project_id && matchingPlanNames.has(p.name))
-      .map((p) => p.id);
-    setPlanIds(matchedPlanIds);
+    // The plans and the costs are part of the offer: a revised offer that came
+    // back without them was cheaper than the one it replaced, and a renamed plan
+    // arrived unselected.
+    const seed = reviseSeed(source, plans);
+    setPlanIds(seed.planIds);
+    setExtraCosts(seed.extraCosts);
     setClientName(source.client_name);
     setClientEmail(source.client_email);
     setClientPhone(source.client_phone);
@@ -657,12 +661,7 @@ function OffersPage() {
     if (source.unit_id) {
       setUnitId(source.unit_id);
     }
-    const matchingPlanNames = new Set(source.snapshot.plans.map((p) => p.plan.name));
-    setPlanIds(
-      plans
-        .filter((p) => p.project_id === source.project_id && matchingPlanNames.has(p.name))
-        .map((p) => p.id),
-    );
+    setPlanIds(matchPlanIds(source.snapshot, plans, source.project_id));
     setClientName(source.client_name);
     setClientEmail(source.client_email);
     setClientPhone(source.client_phone);

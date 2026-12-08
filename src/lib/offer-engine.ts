@@ -96,6 +96,8 @@ export type OfferSnapshotInput = {
   buildingType: Record<string, unknown> | null;
   includedBrochurePages: Array<Record<string, unknown>>;
   plans: Array<{ plan: PaymentPlan; calculation: PaymentCalculation }>;
+  /** The plans chosen, by id. A revised offer re-selects these even if a plan was renamed. */
+  planIds?: string[];
   /** Costs the developer charges outside the unit price: club, parking, deposit. */
   extraCosts?: ExtraCost[];
   fullProposal?: boolean;
