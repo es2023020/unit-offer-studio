@@ -885,7 +885,7 @@ function OffersPage() {
       {exportBlocked && project ? (
         <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
           <p className="text-xs text-muted-foreground">
-            The brochure pages and the 23-page spread images for {project.name} live in Projects.
+            The brochure pages and the {PROPOSAL_SLOTS.length}-page spread images for {project.name} live in Projects.
           </p>
           <Button asChild className="h-8 text-xs whitespace-nowrap" size="sm" variant="outline">
             <Link search={{ projectId: project.id }} to="/app/projects">
@@ -1477,6 +1477,57 @@ function OffersPage() {
   );
 }
 
+/**
+ * The spread groups a reader can jump between.
+ *
+ * The pages of each group are named by key and their numbers are read from the
+ * sequence, so a spread that moves or is dropped cannot leave a chip pointing at
+ * a page that is not in the document.
+ */
+const SPREAD_GROUPS = {
+  cover: ["cover", "about_developer", "tagline"],
+  project: ["overview", "location"],
+  surroundings: [
+    "facilities",
+    "access",
+    "business_dining",
+    "entertainment",
+    "clubhouse",
+    "pools_gym",
+    "lounges_coworking",
+    "restaurants_cafes",
+  ],
+  homes: ["apartments_render", "building_render", "interior_intro", "interior_features"],
+  personalized: ["unit_master_plan", "floor_plan", "payment_plan_a", "payment_plan_b"],
+  closing: ["branded_apartments"],
+} as const;
+
+const SPREAD_GROUP_LABELS = {
+  cover: "Cover, Developer & Tagline",
+  project: "Overview & Location",
+  surroundings: "Surroundings & Clubhouse",
+  homes: "The Homes",
+  personalized: "Unit & Payments",
+  closing: "Closing",
+} as const;
+
+function sequenceSlot(key: string): number {
+  return PROPOSAL_SLOTS.find((slot) => slot.key === key)?.slot ?? 0;
+}
+
+function spreadGroupRange(group: keyof typeof SPREAD_GROUPS): [number, number] {
+  const numbers = SPREAD_GROUPS[group].map(sequenceSlot).filter((n) => n > 0);
+  if (!numbers.length) return [1, 0];
+  return [Math.min(...numbers), Math.max(...numbers)];
+}
+
+function spreadGroupLabel(group: keyof typeof SPREAD_GROUPS): string {
+  const [min, max] = spreadGroupRange(group);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const range = min === max ? pad(min) : `${pad(min)}–${pad(max)}`;
+  return `${range} ${SPREAD_GROUP_LABELS[group]}`;
+}
+
 function OfferDocument({
   offer,
   snapshot,
@@ -1541,15 +1592,7 @@ function OfferDocument({
 
   const visibleEntries = useMemo(() => {
     if (spreadGroup === "all") return pagePlan;
-    const ranges: Record<Exclude<typeof spreadGroup, "all">, [number, number]> = {
-      cover: [1, 2],
-      project: [3, 4],
-      surroundings: [5, 13],
-      homes: [14, 17],
-      personalized: [18, 21],
-      closing: [22, 23],
-    };
-    const [min, max] = ranges[spreadGroup];
+    const [min, max] = spreadGroupRange(spreadGroup);
     return pagePlan.filter((e) => e.slot >= min && e.slot <= max);
   }, [pagePlan, spreadGroup]);
 
@@ -1743,12 +1786,12 @@ function OfferDocument({
         {(
           [
             ["all", `All ${pagePlan.length} spreads`],
-            ["cover", "01–02 Cover & Tagline"],
-            ["project", "03–04 Overview & Location"],
-            ["surroundings", "05–13 Surroundings & Clubhouse"],
-            ["homes", "14–17 The Homes"],
-            ["personalized", "18–21 Unit & Payments"],
-            ["closing", "22–23 Closing"],
+            ["cover", spreadGroupLabel("cover")],
+            ["project", spreadGroupLabel("project")],
+            ["surroundings", spreadGroupLabel("surroundings")],
+            ["homes", spreadGroupLabel("homes")],
+            ["personalized", spreadGroupLabel("personalized")],
+            ["closing", spreadGroupLabel("closing")],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -1779,7 +1822,7 @@ function OfferDocument({
               className="print-sheet print-page-break overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm"
               key={`brochure-${entry.slot}-${idx}`}
             >
-              <SpreadBar badge={`Spread ${spreadNum} / 23`} title={slotMeta?.title ?? "Brochure"} />
+              <SpreadBar badge={`Spread ${spreadNum} / ${PROPOSAL_SLOTS.length}`} title={slotMeta?.title ?? "Brochure"} />
               <div className="grid min-h-[420px] place-items-center bg-muted/20 p-4">
                 {source ? (
                   <img
@@ -1804,7 +1847,7 @@ function OfferDocument({
               key={`unit-master-${idx}`}
             >
               <SpreadBar
-                badge={`Spread ${spreadNum} / 23 · Per unit`}
+                badge={`Spread ${spreadNum} / ${PROPOSAL_SLOTS.length} · Per unit`}
                 title="Unit on the numbered master plan"
               />
               <div className="grid divide-y divide-border/70 md:grid-cols-2 md:divide-x md:divide-y-0">
@@ -1899,7 +1942,7 @@ function OfferDocument({
               key={`floor-plan-${idx}`}
             >
               <SpreadBar
-                badge={`Spread ${spreadNum} / 23 · Per unit`}
+                badge={`Spread ${spreadNum} / ${PROPOSAL_SLOTS.length} · Per unit`}
                 title={`Floor plan · ${readText(snapshot.buildingType, "name") || snapshot.unit.code}`}
               />
               <div className="grid divide-y divide-border/70 md:grid-cols-2 md:divide-x md:divide-y-0">
@@ -1991,7 +2034,7 @@ function OfferDocument({
               key={`plan-${entry.label}-${idx}`}
             >
               <SpreadBar
-                badge={`Spread ${spreadNum} / 23 · Per offer`}
+                badge={`Spread ${spreadNum} / ${PROPOSAL_SLOTS.length} · Per offer`}
                 title={`Payment Plan ${entry.label} · ${plan.name}`}
               />
               <div className="p-6">
@@ -2074,7 +2117,7 @@ function OfferDocument({
               key={`plan-comp-${idx}`}
             >
               <SpreadBar
-                badge={`Spread ${spreadNum} / 23 · Per offer`}
+                badge={`Spread ${spreadNum} / ${PROPOSAL_SLOTS.length} · Per offer`}
                 title="Payment Plan B · Standard List Reference"
               />
               <div className="grid divide-y divide-border/70 p-6 md:grid-cols-2 md:divide-x md:divide-y-0 md:gap-6">
@@ -2191,7 +2234,7 @@ export function StudioSpreadPreviewCard({
   snapshot: OfferSnapshotInput;
   resolveSlotSrc: (path: string | null | undefined) => string | undefined;
 }) {
-  const badge = `Spread ${String(slotNumber).padStart(2, "0")} / 23 · Static`;
+  const badge = `Spread ${String(slotNumber).padStart(2, "0")} / ${PROPOSAL_SLOTS.length} · Static`;
 
   if (slotKey === "cover") {
     return (

@@ -84,6 +84,16 @@ import {
   STATIC_SLOT_ORDER,
   type StaticSlotKey,
 } from "@/lib/proposal-sequence";
+
+// The printed page numbers of the spreads the readiness steps point at. They are
+// read from the sequence, never written here: a spread that moves or disappears
+// must move or disappear in this checklist too.
+function sequencePage(key: string): number {
+  return PROPOSAL_SLOTS.find((slot) => slot.key === key)?.slot ?? 0;
+}
+const accessPage = sequencePage("access");
+const unitPlanPage = sequencePage("unit_master_plan");
+const floorPlanPage = sequencePage("floor_plan");
 import {
   addBrochurePage,
   appendBrochurePages,
@@ -1483,11 +1493,11 @@ function ProjectsPage() {
               <ReadinessStep
                 detail={
                   activeProject.unnumbered_master_plan_path
-                    ? "Page 6 unnumbered plan ready"
+                    ? `Page ${accessPage} unnumbered plan ready`
                     : "Upload unnumbered site plan"
                 }
                 done={Boolean(activeProject.unnumbered_master_plan_path)}
-                label="Unnumbered plan (Page 6)"
+                label={`Unnumbered plan (Page ${accessPage})`}
               />
               <ReadinessStep
                 detail={
@@ -1499,20 +1509,7 @@ function ProjectsPage() {
                   Boolean(activeProject.master_plan_path) &&
                   projectBuildings.some((b) => b.master_plan_x !== null)
                 }
-                label="Numbered pins (Page 18)"
-              />
-              <ReadinessStep
-                detail={
-                  activeProject.proposal_dossier?.hotel_brand &&
-                  !/world[- ]?famous/i.test(activeProject.proposal_dossier.hotel_brand)
-                    ? activeProject.proposal_dossier.hotel_brand
-                    : "Name the hotel brand (Page 7)"
-                }
-                done={
-                  Boolean(activeProject.proposal_dossier?.hotel_brand?.trim()) &&
-                  !/world[- ]?famous/i.test(activeProject.proposal_dossier?.hotel_brand ?? "")
-                }
-                label="Named hotel brand"
+                label={`Numbered pins (Page ${unitPlanPage})`}
               />
               <ReadinessStep
                 detail={
@@ -1521,7 +1518,7 @@ function ProjectsPage() {
                     : "Add floor-plan type"
                 }
                 done={projectTypes.some((t) => Boolean(t.floor_plan_path))}
-                label="Floor plans (Page 19)"
+                label={`Floor plans (Page ${floorPlanPage})`}
               />
             </div>
 
@@ -1663,7 +1660,7 @@ function ProjectsPage() {
                     <p className="text-xs text-muted-foreground tabular-nums">
                       {projectPages.length
                         ? `${projectPages.length} custom spreads`
-                        : "Studio 23-spread layout active"}
+                        : `Studio ${PROPOSAL_SLOTS.length}-spread layout active`}
                     </p>
                   </div>
                 </div>
