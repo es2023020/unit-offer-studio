@@ -36,6 +36,18 @@ export function effectiveOfferStatus(offer: StatusInput, today = todayIso()): Of
   return stored;
 }
 
+/**
+ * Whether a sales agent may hand this offer to the client.
+ *
+ * A draft becomes sent: that is the salesperson's own step, and the server allows
+ * exactly that one move. An offer already sent, accepted, expired or held for a
+ * discount decision is not theirs to move.
+ */
+export function offerAgentMaySend(offer: StatusInput, today = todayIso()): boolean {
+  if (offerIsHeldForApproval(offer)) return false;
+  return effectiveOfferStatus(offer, today) === "draft";
+}
+
 export function offerStatusLabel(offer: StatusInput, today = todayIso()): string {
   if (offerIsHeldForApproval(offer)) return "Pending approval";
   return effectiveOfferStatus(offer, today);

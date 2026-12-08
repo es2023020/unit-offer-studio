@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { OfferStatusControl } from "@/components/offer-status-control";
@@ -56,5 +56,54 @@ describe("the open offer's status badge", () => {
     const onStatusChange = vi.fn();
     render(<OfferStatusControl isAdmin offer={row} onStatusChange={onStatusChange} />);
     expect(screen.getByText(/pending approval/i)).toBeInTheDocument();
+  });
+});
+
+/**
+ * A sales agent handing his own draft to the client.
+ *
+ * Sending was an administrator's move, so the person who actually talks to the
+ * client had to ask someone else to press the button. A draft going out is his
+ * step; accepting, expiring or pulling an offer back is not.
+ */
+describe("a sales agent's own draft", () => {
+  it("can be marked sent from the badge", () => {
+    const onStatusChange = vi.fn();
+    render(
+      <OfferStatusControl
+        isAdmin={false}
+        offer={storedRow({ valid_until: "2099-01-01" })}
+        onStatusChange={onStatusChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /mark as sent/i }));
+
+    expect(onStatusChange).toHaveBeenCalledWith("sent");
+  });
+
+  it("offers nothing once the offer has left draft", () => {
+    render(
+      <OfferStatusControl
+        isAdmin={false}
+        offer={storedRow({ status: "sent", valid_until: "2099-01-01" })}
+        onStatusChange={() => {}}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("offer-status-label")).toHaveTextContent(/^sent$/);
+  });
+
+  it("offers nothing while a manager is deciding on a discount", () => {
+    render(
+      <OfferStatusControl
+        isAdmin={false}
+        offer={storedRow({ approval_status: "pending_approval", valid_until: "2099-01-01" })}
+        onStatusChange={() => {}}
+      />,
+    );
+
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

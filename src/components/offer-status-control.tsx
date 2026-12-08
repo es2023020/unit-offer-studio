@@ -4,8 +4,10 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
 import {
   effectiveOfferStatus,
+  offerAgentMaySend,
   offerIsHeldForApproval,
   offerStatusDotClassFor,
   offerStatusLabel,
@@ -40,13 +42,30 @@ export function OfferStatusControl({ offer, isAdmin, onStatusChange }: Props) {
   }
 
   if (!isAdmin) {
-    // Changing an offer's status is an administrator's decision. A sales agent
-    // sees where the offer stands and who to ask, not a control the server refuses.
+    // A sales agent hands the draft to the client; the server allows exactly that
+    // move and nothing else. Once it is out, he sees where it stands and who to
+    // ask, not a control the server would refuse.
+    if (offerAgentMaySend(offer)) {
+      return (
+        <Button
+          aria-label="Mark as sent"
+          className="h-8 text-xs"
+          onClick={() => onStatusChange("sent")}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          <span className={`size-2 rounded-full ${offerStatusDotClassFor(offer)}`} />
+          <span data-testid="offer-status-label">{offerStatusLabel(offer)}</span>
+          <span className="text-muted-foreground">- mark as sent</span>
+        </Button>
+      );
+    }
     return (
       <span
         aria-label="Offer status"
         className="inline-flex h-8 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium capitalize text-muted-foreground"
-        title="Only an administrator can change an offer's status."
+        title="This offer has left draft. Only an administrator can change its status now."
       >
         <span className={`size-2 rounded-full ${offerStatusDotClassFor(offer)}`} />
         <span data-testid="offer-status-label">{offerStatusLabel(offer)}</span>
