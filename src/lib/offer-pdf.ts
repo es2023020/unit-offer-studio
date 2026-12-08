@@ -2901,15 +2901,23 @@ export async function buildOfferPdfDocument(
       .filter(([, img]) => Boolean(img))
       .map(([path]) => path),
   );
+  // "The picture is missing" and "I could not fetch the picture" are different facts.
+  // A stored path with no URL at all is the second: the caller has no way to reach the
+  // asset, so the spread is not judged on it. A path that had a URL and still failed is
+  // a broken asset in the operator's project, and the spread keeps its frame rather than
+  // vanishing from a proposal that is about to be sent.
+  const unreachable = (path: string): boolean =>
+    !assetUrls[path] && !path.startsWith("data:") && !path.startsWith("/");
   const filterDossier: Record<string, unknown> = { ...(dossier as unknown as Record<string, unknown>) };
-  // A caption captions the picture above it, so without that picture it is not content.
-  if (!loadedAssetPaths.has(String(filterDossier["apartments_render_image_path"] ?? ""))) {
-    filterDossier["apartments_render_caption"] = "";
-  }
+  const apartmentsPath = String(filterDossier["apartments_render_image_path"] ?? "");
   for (const [key, value] of Object.entries(filterDossier)) {
-    if (key.endsWith("_path") && typeof value === "string" && !loadedAssetPaths.has(value)) {
+    if (key.endsWith("_path") && typeof value === "string" && unreachable(value)) {
       filterDossier[key] = "";
     }
+  }
+  // A caption captions the picture above it, so with no picture it is not content.
+  if (apartmentsPath && unreachable(apartmentsPath)) {
+    filterDossier["apartments_render_caption"] = "";
   }
   const printedPlan = pagePlan.filter((entry) => {
     if (mode !== "client") return true;
