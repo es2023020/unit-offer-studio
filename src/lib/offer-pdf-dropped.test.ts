@@ -17,9 +17,11 @@ describe("naming the spreads a client copy leaves out", () => {
     // exporting was never told which five were gone.
     const dropped = clientCopyDroppedSpreads(snapshot({}));
     expect(dropped.length).toBeGreaterThan(0);
-    const lounges = dropped.find((spread) => /lounges and coworking/i.test(spread.title));
-    expect(lounges).toBeDefined();
-    expect(lounges?.slot).toBeGreaterThan(0);
+    // Interior is a spread the client copy still leaves empty: it has no paragraph of
+    // its own until the operator writes one or the brochure supplies it.
+    const interior = dropped.find((spread) => spread.title === "Interior");
+    expect(interior).toBeDefined();
+    expect(interior?.slot).toBeGreaterThan(0);
   });
 
   it("names them by the sequence's own title and number, not by an internal key", () => {
@@ -32,10 +34,10 @@ describe("naming the spreads a client copy leaves out", () => {
   it("stops naming a spread once the project has content for it", () => {
     const before = clientCopyDroppedSpreads(snapshot({}));
     const after = clientCopyDroppedSpreads(
-      snapshot({ lounges_coworking_text: "A residents' lounge and shared desks." }),
+      snapshot({ interior_intro_text: "Warm oak floors and full-height glazing." }),
     );
-    expect(before.some((spread) => /lounges and coworking/i.test(spread.title))).toBe(true);
-    expect(after.some((spread) => /lounges and coworking/i.test(spread.title))).toBe(false);
+    expect(before.some((spread) => spread.title === "Interior")).toBe(true);
+    expect(after.some((spread) => spread.title === "Interior")).toBe(false);
     expect(after.length).toBe(before.length - 1);
   });
 

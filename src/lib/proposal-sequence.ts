@@ -100,8 +100,9 @@ const SEQUENCE: SlotSeed[] = [
   },
   {
     key: "business_dining",
-    title: "Business and dining",
-    description: "Business park and food and beverage outlets",
+    title: "The walkable city",
+    description:
+      "The developer's own diagram of the 5-10-15 principle: daily, weekly and monthly needs within walking distance",
     kind: "brochure",
   },
   {

@@ -64,17 +64,58 @@ export const DEVELOPER_PARAGRAPHS = {
     text: "BADYA is accessible from 4 different routes.",
     source: `${BADYA}, p5 - BADYA Is Central`,
   },
+  selfSufficiency: {
+    text: [
+      "Internationally accredited universities, schools and nurseries",
+      "Luxury sports club and championship venues (Biggest sport club in the west)",
+      "Green office spaces and cutting edge administration buildings",
+      "Urban residential units and inspired landscaping, all interconnected",
+      "Open air venues for retail, art, theatre, cinema and performance",
+      "Galleries, cafes, roof top restaurants and nightlife",
+      "Different types of parks",
+      "Living Streets",
+    ].join("\n\n"),
+    source: `${BADYA}, p8 - Badya is self-sufficient`,
+  },
+  galleriesNightlife: {
+    text: "Galleries, cafes, roof top restaurants and nightlife",
+    source: `${BADYA}, p8 - Badya is self-sufficient`,
+  },
+  openAirVenues: {
+    text: "Open air venues for retail, art, theatre, cinema and performance",
+    source: `${BADYA}, p8 - Badya is self-sufficient`,
+  },
+  greenOffices: {
+    text: "Green office spaces and cutting edge administration buildings",
+    source: `${BADYA}, p8 - Badya is self-sufficient`,
+  },
+  sportParks: {
+    text:
+      "The Sport Parks will feature in every district and offer a gym, swimming pool, multi-purpose courts and a clubhouse for residents to enjoy.",
+    source: `${BADYA}, p23 - The Parks`,
+  },
+  sportsClubCore: {
+    text:
+      "Palm Hills Sports Club in Badya, founded in 2006, is now the largest of its kind in West Cairo. Built on 100 acres in the heart of Badya is your health and wellbeing. So, whether you are a seasoned athlete or a weekend warrior aiming to shed some stones, we have the facilities and the professional trainers to put you on the right path.",
+    source: `${BADYA}, p18 - The West’s Biggest Club`,
+  },
+  sportsClubHorses: {
+    text:
+      "Another new world to delve into comes from the world-renowned 'Rob Ehrens' who will bring his expertise to run and manage the horse-riding facilities and provide impeccable care to the horses housed there.",
+    source: `${BADYA}, p18 - The West’s Biggest Club`,
+  },
   cityOfNewWorlds: {
     text: "A CITY OF NEW WORLDS",
     source: `${BADYA}, p1 - Cover`,
   },
   connectivity: {
-    text:
-      "• BADYA is interconnected by a green spine and main pathway\n" +
-      "• The Boulevard will be accessible via each district and zones, following the 5-10-15 principle where you are always:\n" +
-      "- 5 mins away from your daily needs\n" +
-      "- 10 mins away from your weekly needs\n" +
-      "- 15 mins away from your monthly needs",
+    text: [
+      "BADYA is interconnected by a green spine and main pathway.",
+      "The Boulevard will be accessible via each district and zones, following the 5-10-15 principle where you are always:",
+      "5 mins away from your daily needs",
+      "10 mins away from your weekly needs",
+      "15 mins away from your monthly needs",
+    ].join("\n\n"),
     source: `${BADYA}, p7 - Inside Connectivity`,
   },
 } as const satisfies Record<string, DeveloperParagraph>;
@@ -88,19 +129,32 @@ const SLOT_COPY: Partial<
 > = {
   // The introduction's second line is where the city sits; the overview keeps it so the
   // opening pages do not print the same sentence twice.
-  overview: [{ field: "overview_text", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 1 }],
-  // The introduction's first line is about the developer - the first city they built with
-  // the government - so it opens the developer spread rather than sitting on the overview.
-  about_developer: [
-    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 0 },
-    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
+  overview: [
+    { field: "overview_text", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 1 },
   ],
+  // The developer spread carries the company, sourced to its own disclosures. The brochure
+  // says almost nothing about Palm Hills, and its "first city" line is their framing, so no
+  // brochure paragraph is wired to that page.
+  about_developer: [],
   access: [
     { field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.accessRoutes },
     { field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.connectivity },
   ],
   tagline: [{ field: "tagline", paragraph: DEVELOPER_PARAGRAPHS.cityOfNewWorlds }],
-  facilities: [{ field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub }],
+  // The sports club belongs on the pools and gym spread, where it prints; the facilities
+  // spread carries the amenities paragraph.
+  // The facilities position prints the developer's own "BADYA is self-sufficient" page as
+  // a plate, and that page already carries the whole inventory. A paragraph here would
+  // print the same eight items twice on one page, so the spread has no copy of its own.
+  facilities: [],
+  pools_gym: [
+    { field: "pools_gym_text", paragraph: DEVELOPER_PARAGRAPHS.sportsClubCore },
+    { field: "pools_gym_text", paragraph: DEVELOPER_PARAGRAPHS.sportParks },
+    { field: "pools_gym_text", paragraph: DEVELOPER_PARAGRAPHS.sportsClubHorses },
+  ],
+  // The green offices line is one item of the p8 list that prints in full on the overview,
+  // so repeating it here would only earn a cross-reference. The Business Park is the spread.
+  lounges_coworking: [{ field: "lounges_coworking_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark }],
   // The Core is the entertainment spread's own subject. Printing it under business and
   // dining as well made that page point at itself, so it is printed once, here.
   business_dining: [{ field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark }],
@@ -152,7 +206,7 @@ export function applyDeveloperCopy(
     next[field] = paragraphs.map((p) => paragraphText(p)).join("\n\n");
     sources.push(...paragraphs.map((p) => p.source));
   }
-  return { dossier: next, sources };
+  return { dossier: next, sources: [...new Set(sources)] };
 }
 
 /**

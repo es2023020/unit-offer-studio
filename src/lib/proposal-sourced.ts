@@ -58,6 +58,10 @@ export function slotHasSourcedContent(
   // The cover is structural, not content: it names the buyer, carries the reference and
   // states the validity. It never drops, whatever the dossier holds.
   if (key === "cover") return true;
+  // The developer spread prints the company's own record - established, listed, its
+  // partnership on this city - which the page supplies from the developer's disclosures.
+  // It never depends on brochure copy, so it never drops for want of it.
+  if (key === "about_developer") return true;
   // The developer's brochure backs these spreads, so their own paragraph is sourced copy.
   if (slotHasDeveloperCopy(key)) return true;
   if (key === "overview" && extra.masterPlanPath) return true;

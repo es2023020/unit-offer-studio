@@ -406,10 +406,21 @@ function drawGeneratedFooter(
   offer: OfferRecord,
   brandColor: RgbTuple,
   spreadLabel?: string,
+  onBrand = false,
 ) {
   const theme = offerTheme;
   const m = PAGE.margin;
-  hairline(doc, m, PAGE.footerRule, page.w - m, PAGE.footerRule, theme.color.rule, 0.3);
+  const ink = onBrand ? theme.color.white : theme.color.ink;
+  const quiet = onBrand ? themeMutedOnBrand() : theme.color.muted;
+  hairline(
+    doc,
+    m,
+    PAGE.footerRule,
+    page.w - m,
+    PAGE.footerRule,
+    onBrand ? themeRuleOnBrand() : theme.color.rule,
+    0.3,
+  );
   const client = (offer.client_name ?? "").trim();
   const ref = offer.id ? offer.id.slice(0, 8).toUpperCase() : "";
   const facts = [
@@ -424,13 +435,13 @@ function drawGeneratedFooter(
     if (preparedBy) {
       tracked(doc, theme, `Prepared by ${preparedBy}`, m, PAGE.footerBaseline, {
         size: 6.2,
-        color: theme.color.muted,
+        color: quiet,
         charSpace: 0.45,
       });
     }
     typeLine(doc, theme, facts.join("   ·   "), page.w / 2, PAGE.footerBaseline, {
       size: 6.6,
-      color: theme.color.muted,
+      color: quiet,
       align: "center",
     });
     if (spreadLabel) {
@@ -438,7 +449,7 @@ function drawGeneratedFooter(
       const label = match ? `${match[1]!.padStart(2, "0")} / ${match[2]}` : spreadLabel;
       tracked(doc, theme, label, page.w - m, PAGE.footerBaseline, {
         size: 6.4,
-        color: theme.color.ink,
+        color: ink,
         charSpace: 0.5,
         align: "right",
       });
@@ -584,6 +595,15 @@ let drawPlaceholderFrames = true;
  * layout comes from whether the image exists, never from which spread it is.
  */
 /** A subtitle that names where the project is without saying its name twice. */
+/** The location with the project's own name stripped off its front, for under a title. */
+export function locationWithoutName(location: string, projectName: string): string {
+  const name = projectName.trim();
+  if (!name) return location;
+  const pattern = new RegExp(`^\\s*${name.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&")}\\s*[,·-]?\\s*`, "i");
+  const stripped = location.replace(pattern, "").trim();
+  return stripped.length > 0 ? stripped : location;
+}
+
 function subtitleLine(location: string, projectName: string): string {
   if (!location) return projectName;
   return location.toLowerCase().includes(projectName.toLowerCase()) ? location : `${location} · ${projectName}`;
@@ -868,7 +888,7 @@ function drawCoverPage(
     }) + 6.4;
   }
   if (location) {
-    typeLine(doc, theme, location, m, y, {
+    typeLine(doc, theme, locationWithoutName(location, projectName), m, y, {
       size: theme.size.small,
       color: theme.color.muted,
       maxWidth: panelX - m - 10,
@@ -1037,6 +1057,12 @@ export type SpreadSpec = {
   secondBody?: string | undefined;
   bullets?: string[] | undefined;
   facts?: Array<[string, string]> | undefined;
+  /** A note set at the foot of the copy column, under the facts. */
+  note?: string | undefined;
+  /** A hero spread: the picture takes the page and the copy sits under it. */
+  hero?: boolean | undefined;
+  /** A picture page: the image runs the full content height with the copy beside it. */
+  fullHeight?: boolean | undefined;
   image: LoadedImage | null;
   /** A short line under a full-width image. */
   caption?: string | undefined;
@@ -1072,6 +1098,8 @@ type CopyParts = {
   secondBody?: string | undefined;
   bullets?: string[] | undefined;
   facts?: Array<[string, string]> | undefined;
+  /** A note that belongs at the foot of the column, under whatever the page lists. */
+  note?: string | undefined;
   source?: string | undefined;
 };
 
@@ -1093,7 +1121,19 @@ function drawCopyColumn(
   let y = box.y;
   const bodySize = options.size ?? theme.size.body + 0.2;
   const leading = bodySize * 0.3528 * 1.62;
-  const room = () => Math.max(1, Math.floor((limit - y) / leading) + 1);
+  // The source line is set under the column, so the column has to leave room for it -
+  // as many lines as the citation actually needs, so it never stops mid-phrase.
+  const sourceText = options.showSource && parts.source ? `Source: ${parts.source}` : "";
+  let sourceLines = 0;
+  if (sourceText) {
+    doc.setFont("helvetica", "italic");
+    doc.setFontSize(theme.size.micro);
+    sourceLines = (doc.splitTextToSize(sourceText, w) as string[]).length;
+  }
+  const sourceReserve = sourceLines > 0 ? sourceLines * 3.4 + 2.6 : 0;
+  let pointerReserve = 0;
+  const bodyLimit = () => limit - sourceReserve - pointerReserve;
+  const room = () => Math.max(1, Math.floor((bodyLimit() - y) / leading) + 1);
 
   if (options.showLabel !== false && parts.label) {
     tracked(doc, theme, parts.label, x, y, {
@@ -1118,12 +1158,14 @@ function drawCopyColumn(
       return true;
     }
     if (prior.title && prior.title !== currentSpreadTitle) {
-      refs.push(`Set out in full under ${prior.title}, page ${prior.page}.`);
+      const pointer = `Set out in full under ${prior.title}, page ${prior.page}.`;
+      if (!refs.includes(pointer)) refs.push(pointer);
     }
     return false;
   };
   blocks.splice(0, blocks.length, ...blocks.filter(accept));
   extra.splice(0, extra.length, ...extra.filter(accept));
+  if (refs.length > 0) pointerReserve = 7;
   if (blocks.length <= 1) {
     const single = blocks[0] ?? "";
     if (single) {
@@ -1135,7 +1177,7 @@ function drawCopyColumn(
       }) + leading * 0.8;
     }
     for (const text of extra) {
-      if (y + leading * 2 > limit) break;
+      if (y + leading * 2 > bodyLimit()) break;
       y = paragraph(doc, theme, text, x, y, w, {
         size: bodySize,
         leading,
@@ -1145,7 +1187,7 @@ function drawCopyColumn(
     }
   } else {
     for (const item of [...blocks, ...extra]) {
-      if (y + leading * 2 > limit) break;
+      if (y + leading * 2 > bodyLimit()) break;
       if (!options.size) hairline(doc, x, y - 3.6, x + w, y - 3.6, theme.color.rule, 0.2);
       y = paragraph(doc, theme, item, x, y + 1.4, w, {
         size: bodySize,
@@ -1160,7 +1202,7 @@ function drawCopyColumn(
     y += 2.4;
     for (const raw of parts.bullets.slice(0, 5)) {
       const item = raw.replace(BULLET_LEAD, "").trim();
-      if (!item || y + 9 > limit) break;
+      if (!item || y + 9 > bodyLimit()) break;
       hairline(doc, x, y - 3.4, x + w, y - 3.4, theme.color.rule, 0.2);
       y = paragraph(doc, theme, item, x, y + 1.6, w, {
         size: theme.size.body - 0.2,
@@ -1173,7 +1215,7 @@ function drawCopyColumn(
   if (parts.facts?.length) {
     y += 3;
     for (const [label, value] of parts.facts.slice(0, 6)) {
-      if (y + 10 > limit) break;
+      if (y + 10 > bodyLimit()) break;
       hairline(doc, x, y, x + w, y, theme.color.rule, 0.2);
       tracked(doc, theme, label, x, y + 5.2, {
         size: theme.size.micro,
@@ -1191,11 +1233,21 @@ function drawCopyColumn(
     }
   }
 
+  if (parts.note) {
+    y = paragraph(doc, theme, parts.note, x, Math.min(y + 3, bodyLimit()), w, {
+      size: theme.size.micro,
+      role: "italic",
+      color: theme.color.muted,
+      leading: 3.6,
+      maxLines: 3,
+    });
+  }
+
   if (refs.length > 0) {
     // When the pointer is the only thing on the page it is set as a statement, not a
     // footnote: the section still opens, it just sends the reader to where the copy is.
     const onlyRefs = blocks.length === 0 && extra.length === 0;
-    paragraph(doc, theme, refs.join(" "), x, Math.min(y + (onlyRefs ? 7 : 3.5), limit), w, {
+    paragraph(doc, theme, refs.join(" "), x, Math.min(y + (onlyRefs ? 7 : 3.5), limit - sourceReserve), w, {
       size: onlyRefs ? theme.size.lead : theme.size.micro,
       role: onlyRefs ? "light" : "italic",
       color: onlyRefs ? theme.color.body : theme.color.muted,
@@ -1205,12 +1257,12 @@ function drawCopyColumn(
   }
 
   if (options.showSource && parts.source && (blocks.length > 0 || extra.length > 0)) {
-    paragraph(doc, theme, `Source: ${parts.source}`, x, Math.min(y + 4.5, limit), w, {
+    paragraph(doc, theme, sourceText, x, Math.min(y + (refs.length > 0 ? 9.5 : 4.5), limit), w, {
       size: theme.size.micro,
       role: "italic",
       color: theme.color.muted,
       leading: 3.4,
-      maxLines: 2,
+      maxLines: Math.max(2, sourceLines),
     });
   }
 }
@@ -1283,20 +1335,20 @@ function drawEditorialSpread(
     secondBody: spec.secondBody,
     bullets: spec.bullets,
     facts: spec.facts,
+    note: spec.note,
     source: spec.source,
   };
   currentSpreadTitle = spec.title;
 
   if (spec.image) {
     const aspect = spec.image.width / spec.image.height;
-    const imageH = Math.min(fullW / aspect, 96);
     const columnW = (fullW - 16) / 2;
-    const wideCopyTop = top + imageH + 11;
     // The left column of the wide layout carries the narrative, the right one the facts.
     const narrative: CopyParts = {
       label: parts.label,
       body: parts.body,
       secondBody: parts.secondBody,
+      note: parts.note,
       source: parts.source,
     };
     const rail: CopyParts = {
@@ -1305,30 +1357,52 @@ function drawEditorialSpread(
       bullets: parts.bullets,
       facts: parts.facts,
     };
-    const fitsBelow =
-      Math.max(measureCopy(doc, theme, narrative, columnW), measureCopy(doc, theme, rail, columnW)) <=
-      lastBaseline - wideCopyTop;
-
-    if (fitsBelow) {
-      plate(doc, theme, spec.image, { x: m, y: top, w: fullW, h: imageH }, { caption: spec.caption });
-      drawCopyColumn(doc, theme, { x: m, y: wideCopyTop, w: columnW, limit: lastBaseline }, narrative, {
-        showSource: false,
-      });
+    // With no facts beside the copy there is no second column, so the narrative gets the
+    // measure it needs instead of leaving half the width empty.
+    const railEmpty = !parts.bullets?.length && !parts.facts?.length;
+    const narrativeW = railEmpty ? fullW * 0.62 : columnW;
+    const copyBelow =
+      Math.max(measureCopy(doc, theme, narrative, narrativeW), measureCopy(doc, theme, rail, columnW)) +
+      (parts.source ? 6 : 0);
+    const imageH = spec.hero
+      ? Math.min(fullW / aspect, Math.max(60, lastBaseline - top - copyBelow - 16))
+      : Math.min(fullW / aspect, 96);
+    const wideCopyTop = top + imageH + 11;
+    if (spec.fullHeight) {
+      // The best image in the file takes the page: full content height, the copy in the
+      // measure that is left beside it, so the spread ends at the foot rather than at
+      // two thirds of it.
+      const boxH = lastBaseline - top;
+      const imageW = Math.min(fullW * 0.76, boxH * aspect);
+      plate(doc, theme, spec.image, { x: m, y: top, w: imageW, h: boxH }, { caption: spec.caption });
       drawCopyColumn(
         doc,
         theme,
-        { x: m + columnW + 16, y: wideCopyTop, w: columnW, limit: lastBaseline },
-        rail,
-        { showSource: false },
+        { x: m + imageW + 14, y: top + 2, w: fullW - imageW - 14, limit: lastBaseline },
+        narrative,
+        { showSource: true },
       );
-      if (parts.source) {
-        paragraph(doc, theme, `Source: ${parts.source}`, m + columnW + 16, lastBaseline, columnW, {
-          size: theme.size.micro,
-          role: "italic",
-          color: theme.color.muted,
-          leading: 3.4,
-          maxLines: 2,
-        });
+      return;
+    }
+    const fitsBelow = spec.hero || copyBelow <= lastBaseline - wideCopyTop;
+
+    if (fitsBelow) {
+      plate(doc, theme, spec.image, { x: m, y: top, w: fullW, h: imageH }, { caption: spec.caption });
+      drawCopyColumn(
+        doc,
+        theme,
+        { x: m, y: wideCopyTop, w: narrativeW, limit: lastBaseline },
+        narrative,
+        { showSource: true },
+      );
+      if (!railEmpty) {
+        drawCopyColumn(
+          doc,
+          theme,
+          { x: m + columnW + 16, y: wideCopyTop, w: columnW, limit: lastBaseline },
+          rail,
+          { showSource: false },
+        );
       }
       return;
     }
@@ -1370,12 +1444,32 @@ function drawEditorialSpread(
   // and the chapter number set large and pale in the space beside it, so the spread
   // reads as composed rather than half-built. A long one runs in two columns.
   if (measureCopy(doc, theme, parts, fullW * 0.54) < 100) {
+    // A short section is a statement, not a page that ran out of words: one paragraph,
+    // set large on a tinted field and centred in it, with the source under it.
+    const fieldTop = top + 4;
+    const fieldH = lastBaseline - fieldTop - 4;
+    const padX = 30;
+    const padY = 15;
+    const innerW = fullW * 0.58;
+    const statementSize = theme.size.lead + 2.6;
+    const statementLeading = statementSize * 0.3528 * 1.62;
+    // The field hugs the text: padding above and below, the paragraph anchored at the top
+    // of it and the source at its bottom edge. A panel the height of its own words reads
+    // as deliberate; a box twice their height reads as a box someone forgot to fill.
+    const blockH =
+      measureParagraph(doc, theme, parts.body, innerW, {
+        size: statementSize,
+        leading: statementLeading,
+      }) + (parts.source ? 7 : 0);
+    const panelH = blockH + padY * 2;
+    const panelTop = fieldTop + Math.max(0, (fieldH - panelH) / 2);
+    fill(doc, m, panelTop, fullW, panelH, theme.color.tint);
     drawCopyColumn(
       doc,
       theme,
-      { x: m, y: top + 16, w: fullW * 0.54, limit: lastBaseline },
+      { x: m + padX, y: panelTop + padY, w: innerW, limit: panelTop + panelH - 8 },
       parts,
-      { showSource: true, size: theme.size.lead },
+      { showLabel: false, showSource: true, size: statementSize },
     );
     return;
   }
@@ -1384,7 +1478,7 @@ function drawEditorialSpread(
     doc,
     theme,
     { x: m, y: top + 2, w: columnW, limit: lastBaseline },
-    { label: parts.label, body: parts.body, secondBody: parts.secondBody },
+    { label: parts.label, body: parts.body, secondBody: parts.secondBody, note: parts.note },
     { showSource: false },
   );
   drawCopyColumn(
@@ -1464,7 +1558,7 @@ function drawStudioStaticSpread(
     // project, so it is the largest thing in the document after the cover's project name.
     fill(doc, 0, 0, page.w, page.h, theme.color.brandDeep);
     const tagline = (dossier.tagline || projectName).trim();
-    const sub = (dossier.tagline_subtitle || `${projectName} · ${location}`).trim();
+    const sub = (dossier.tagline_subtitle || locationWithoutName(location, projectName)).trim();
     tracked(doc, theme, projectName, page.w / 2, 58, {
       size: 8,
       color: themeMutedOnBrand(),
@@ -1549,8 +1643,9 @@ function drawStudioStaticSpread(
         {
           ...base,
           title: dossier.overview_title || `Welcome to ${projectName}`,
-          subtitle: `${location} · A master-planned community by ${developerName}`,
-          label: "The project",
+          hero: true,
+          subtitle: `${locationWithoutName(location, projectName)} · A master-planned community by ${developerName}`,
+          label: "",
           body: dossier.overview_text || "",
           bullets: readStringArray(dossier.overview_highlights),
           image:
@@ -1570,7 +1665,7 @@ function drawStudioStaticSpread(
         {
           ...base,
           title: "Location & Connectivity",
-          subtitle: `${projectName} · ${location}`,
+          subtitle: subtitleLine(location, projectName),
           label: "Where it is",
           body: dossier.location_text || "",
           image: slotImg(dossier.location_map_path),
@@ -1598,6 +1693,8 @@ function drawStudioStaticSpread(
 
     case "access": {
       const routes = readStringArray(dossier.access_roads);
+      // The 5-10-15 principle prints as the developer's own diagram on the walkable-city
+      // page, so this spread does not restate it as rows of our own.
       const gates = Number(dossier.entry_points_count ?? 0);
       drawEditorialSpread(
         doc,
@@ -1605,17 +1702,34 @@ function drawStudioStaticSpread(
         {
           ...base,
           title: "Site Access & Entry Points",
+          fullHeight: true,
           label: "Getting in",
-          body: routes.length
-            ? routes.join(" ")
-            : ((dossier as unknown as Record<string, string | undefined>)["access_routes_note"] ??
-              ""),
-          secondBody: dossier.access_disclaimer || "",
+          // The brochure counts four routes and never names one, so the page does not
+          // repeat a number it cannot back. What it can print is the brochure's own line
+          // about how the site connects, with its page cited.
+          body: [
+            "BADYA is well connected, the focal point between the existing and extensions West of Cairo.",
+            (routes.length
+              ? routes.join("\n")
+              : ((dossier as unknown as Record<string, string | undefined>)["access_routes_note"] ?? "")
+            )
+              .split(/\n+/)
+              .filter((line) => !/^\s*\d+\s*mins?\b/i.test(line))
+              .filter((line) => !/accessible from \d+ different routes/i.test(line))
+              .join("\n")
+              .replace(
+                /,\s*following the 5-10-15 principle where you are always:\s*$/i,
+                " and follows the 5-10-15 principle.",
+              ),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+          note: dossier.access_disclaimer || "",
           image:
             slotImg(
               (dossier as unknown as Record<string, string | undefined>)["unnumbered_master_plan_path"],
             ) ?? assets.unnumberedMasterImg,
-          facts: gates > 0 ? [["Dedicated gates", String(gates)]] : undefined,
+          facts: gates > 0 ? ([["Dedicated gates", String(gates)]] as Array<[string, string]>) : [],
         },
         theme,
       );
@@ -1628,8 +1742,8 @@ function drawStudioStaticSpread(
         page,
         {
           ...base,
-          title: "Business Park & Dining",
-          label: "Work and dining",
+          title: "The Walkable City",
+          label: "The city on foot",
           body: dossier.business_park_text || "",
           secondBody: dossier.fb_outlets || "",
           image: slotImg(dossier.business_dining_image_path),
@@ -1705,7 +1819,7 @@ function drawStudioStaticSpread(
         {
           ...base,
           title: "Lounges & Coworking Spaces",
-          label: "Work and gather in calm",
+          label: "The workspace",
           body: dossier.lounges_coworking_text || "",
           bullets: readStringArray(
             (dossier as unknown as Record<string, unknown>)["lounges_coworking_highlights"],
@@ -1815,7 +1929,7 @@ function drawStudioStaticSpread(
         doc,
         page,
         developerName,
-        subtitleLine(location, projectName),
+        "Listed Egyptian developer, established 1997",
         eyebrowFor("about_developer"),
       );
       const m = PAGE.margin;
@@ -1882,11 +1996,24 @@ function drawStudioStaticSpread(
         theme,
         { x: m, y: top + 2, w: colW, limit: bottom - 12 },
         {
-          label: "On record",
-          body: dossier.developer_history?.trim() || "",
-          source,
+          // The company, not the amenity: the sports club has its own spread on the pools
+          // and gym page, so nothing about it is counted twice here.
+          label: "The company",
+          body: [
+            "Palm Hills Developments is a joint stock company established in 1997 and listed on the Egyptian Exchange under the ticker PHDC: admitted to the exchange in 2006 and floated in 2008.",
+            "Badya is a revenue-sharing co-development with the New Urban Communities Authority. NUCA contributes the land, 12.6 million sqm in West Cairo, and the external infrastructure; Palm Hills carries the financing, construction, development, internal infrastructure, marketing and sales. NUCA takes a 26% revenue share plus built area in kind, and around 40,000 residential units are planned at an investment cost of about EGP 150bn.",
+          ].join("\n\n"),
+          note: "Sources: Palm Hills Developments investor relations and 1Q2026 earnings release, 20 May 2026; EGX disclosures; Forbes Middle East, June 2025.",
+          facts: [
+            ["Land bank, 1Q2026", "46m sqm"],
+            ["Backlog", "EGP 263bn"],
+            ["FY2025 new sales", "EGP 215bn, up 42%"],
+            ["FY2025 revenue", "EGP 36.2bn"],
+            ["Units delivered", "About 20,000"],
+            ["Forbes Middle East, 2025", "Ranked 20th in Egypt"],
+          ],
         },
-        { showSource: true, size: theme.size.lead },
+        { showSource: false },
       );
       return;
     }
@@ -2013,16 +2140,6 @@ function drawUnitMasterPlanPage(
 
   drawFactGrid(doc, theme, cells, { x: m, y: top + 36, w: leftW, cols: 3, rowHeight: 16 });
 
-  const priceY = PAGE.contentBottom - 30;
-  hairline(doc, m, priceY, m + leftW, priceY, theme.color.rule, 0.3);
-  tracked(doc, theme, "Standard list price", m, priceY + 7, {
-    size: theme.size.eyebrow,
-    color: theme.color.muted,
-  });
-  useFont(doc, theme, "bold", 16);
-  doc.setTextColor(...theme.color.ink);
-  doc.text(formatCurrency(snapshot.unit.listPrice, currency), m, priceY + 17);
-
   // The plan, or an honest statement that there is no numbered one to show.
   const planX = m + leftW + 18;
   const planW = page.w - m - planX;
@@ -2066,6 +2183,19 @@ function drawUnitMasterPlanPage(
       { size: theme.size.small, color: theme.color.body, leading: 4.4 },
     );
   }
+
+  // The price sits under the panel rather than pinned to the foot of the other column:
+  // the two columns then end together and the page reads as one composition, not as a
+  // column that lost its content.
+  const priceY = masterImg ? PAGE.contentBottom - 26 : top + 46 + 15;
+  hairline(doc, planX, priceY, planX + planW, priceY, theme.color.rule, 0.3);
+  tracked(doc, theme, "Standard list price", planX, priceY + 7, {
+    size: theme.size.eyebrow,
+    color: theme.color.muted,
+  });
+  useFont(doc, theme, "bold", 16);
+  doc.setTextColor(...theme.color.ink);
+  doc.text(formatCurrency(snapshot.unit.listPrice, currency), planX, priceY + 17);
 }
 
 /**
@@ -3025,11 +3155,27 @@ export async function buildOfferPdfDocument(
             x: PAGE.margin,
             y: PAGE.contentTop - 2,
             w: CONTENT_W,
-            h: PAGE.contentBottom - PAGE.contentTop + 2,
+            h: PAGE.contentBottom - PAGE.contentTop - 10,
           },
           {
             matte: offerTheme.color.tint,
             caption: "This brochure page could not be loaded.",
+          },
+        );
+        // A plate is the developer's own page, and it says so the same way on all four.
+        paragraph(
+          doc,
+          offerTheme,
+          "The developer's brochure, reproduced here in full.",
+          PAGE.margin,
+          PAGE.contentBottom - 4,
+          CONTENT_W * 0.7,
+          {
+            size: offerTheme.size.micro,
+            role: "italic",
+            color: offerTheme.color.muted,
+            leading: 3.4,
+            maxLines: 1,
           },
         );
         // A plate is a page of the same document, so it carries the same foot: without
@@ -3052,8 +3198,8 @@ export async function buildOfferPdfDocument(
         // The cover is its own composition and the tagline is a full-bleed brand field;
         // every other spread carries the document's running foot, so the reader always
         // knows which page they hold and who prepared it.
-        if (entry.slotKey !== "cover" && entry.slotKey !== "tagline") {
-          drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
+        if (entry.slotKey !== "cover") {
+          drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel, entry.slotKey === "tagline");
         }
         break;
       case "summary_cover":
