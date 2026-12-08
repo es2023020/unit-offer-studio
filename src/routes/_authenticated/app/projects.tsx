@@ -6,6 +6,7 @@ import {
 } from "@/lib/offer-financial-policy";
 import { projectReadiness } from "@/lib/project-readiness";
 import {
+  MAX_UPLOAD_BYTES,
   MAX_UPLOAD_LABEL,
   refusedByVaultType,
   tooLarge,
@@ -42,7 +43,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { createUploadGate } from "@/lib/upload-gate";
+import { beginBrochureUpload, createUploadGate } from "@/lib/upload-gate";
 import { loadWorkspaceSlice } from "@/lib/workspace-loader";
 import { DeleteProjectConfirm, deleteNameMatches } from "@/components/delete-project-confirm";
 import { copyProjectName, projectCopy } from "@/lib/project-copy";
@@ -824,41 +825,20 @@ function ProjectsPage() {
     if (!projectId || !fileList?.length) {
       return { saved: false, pageCount: 0, persisted: false, reason: "No brochure was chosen." };
     }
-    if (!uploadGate.current.enter()) {
-      return {
-        saved: false,
-        pageCount: 0,
-        persisted: false,
-        reason: "Another brochure upload is already running.",
-      };
-    }
     const files = Array.from(fileList);
+    // Check the selection before claiming the gate. A refusal is not an upload in
+    // flight, and claiming the gate first is what left it closed after a wrong file
+    // type: every later upload then said another one was already running.
+    const begin = beginBrochureUpload(uploadGate.current, files, {
+      maxBytes: MAX_UPLOAD_BYTES,
+      maxLabel: MAX_UPLOAD_LABEL,
+    });
+    if (!begin.ok) {
+      setError(begin.reason);
+      return { saved: false, pageCount: 0, persisted: false, reason: begin.reason };
+    }
     const firstFile = files[0]!;
-    const isPdf =
-      firstFile.type === "application/pdf" || firstFile.name.toLowerCase().endsWith(".pdf");
     const allImages = files.every((item) => item.type.startsWith("image/"));
-
-    if (!isPdf && !allImages) {
-      setError("Choose a PDF brochure or one or more image files.");
-      return {
-        saved: false,
-        pageCount: 0,
-        persisted: false,
-        reason: "Choose a PDF brochure or one or more image files.",
-      };
-    }
-    // A PDF is never refused for its size: it is rendered here and only the
-    // pieces are uploaded. Images are uploaded as they are, so they do have to
-    // fit under the ceiling.
-    if (allImages && tooLarge(files)) {
-      setError(`Each image must be ${MAX_UPLOAD_LABEL} or smaller.`);
-      return {
-        saved: false,
-        pageCount: 0,
-        persisted: false,
-        reason: `Each image must be ${MAX_UPLOAD_LABEL} or smaller.`,
-      };
-    }
     setBusy(true);
     setError("");
     setNotice(brochureProgressNotice(0, 0));
