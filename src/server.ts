@@ -5,6 +5,7 @@ import { renderErrorPage } from "./lib/error-page";
 import { readBackendStatus } from "./lib/backend-status.server";
 import { handleOpenRouterRequest } from "./lib/openrouter.server";
 import { handleOffersWrite } from "./lib/offers-write.server";
+import { handleOfferPdf } from "./lib/offer-pdf.server";
 import { handleProjectDelete } from "@/lib/project-delete.server";
 import { handleUnitsImport } from "@/lib/units-import.server";
 import { handleStorageOrphans } from "@/lib/storage-orphans.server";
@@ -86,6 +87,9 @@ export default {
       }
       if (url.pathname === "/api/projects/delete") {
         return await handleProjectDelete(request);
+      }
+      if (url.pathname === "/api/offers/pdf") {
+        return await handleOfferPdf(request);
       }
       if (url.pathname === "/api/offers" || url.pathname === "/api/offers/approve") {
         return await handleOffersWrite(request);

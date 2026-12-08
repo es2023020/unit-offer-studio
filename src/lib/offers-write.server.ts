@@ -12,7 +12,7 @@
  * did.
  */
 
-type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
+export type SupabaseConfig = { url: string; anonKey: string; serviceKey: string };
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -21,7 +21,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function config(): SupabaseConfig | null {
+export function config(): SupabaseConfig | null {
   const url = (process.env["SUPABASE_URL"] ?? "").trim().replace(/\/+$/, "");
   const anonKey = (
     process.env["SUPABASE_ANON_KEY"] ??
@@ -36,9 +36,9 @@ function config(): SupabaseConfig | null {
   return { url, anonKey, serviceKey };
 }
 
-type Caller = { id: string; token: string; email: string };
+export type Caller = { id: string; token: string; email: string };
 
-async function verifyCaller(request: Request, cfg: SupabaseConfig): Promise<Caller | Response> {
+export async function verifyCaller(request: Request, cfg: SupabaseConfig): Promise<Caller | Response> {
   const header = request.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
   if (!token) {
@@ -72,7 +72,7 @@ async function verifyCaller(request: Request, cfg: SupabaseConfig): Promise<Call
 }
 
 /** The caller's company, read from their own membership. Never from the request. */
-async function callerCompany(
+export async function callerCompany(
   cfg: SupabaseConfig,
   caller: Caller,
 ): Promise<{ companyId: string; role: string } | Response> {

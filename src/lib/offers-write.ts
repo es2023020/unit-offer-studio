@@ -105,3 +105,54 @@ export async function approveOfferOnServer<T extends Record<string, unknown>>(
   const row = await call<T>("/api/offers/approve", "POST", { offerId, decision, reason });
   return row;
 }
+
+/**
+ * The offer PDF, built by the server and handed back as a file.
+ *
+ * It used to be drawn in the browser, image by image, and one image that failed to
+ * load could leave the client with a blank page. The snapshot is sent with the
+ * request so the file prints exactly what is on screen, unsaved edits included;
+ * the server still checks that the offer belongs to the caller's company.
+ */
+export async function downloadOfferPdfFromServer(input: {
+  offerId: string;
+  snapshot?: unknown;
+  preparedBy?: string | undefined;
+}): Promise<string> {
+  const token = await accessToken();
+  let response: Response;
+  try {
+    response = await fetch("/api/offers/pdf", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(input),
+    });
+  } catch {
+    throw new ServerWriteError("Could not reach the server. The offer was not downloaded.", 0);
+  }
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as
+      | { error?: string; message?: string }
+      | null;
+    if (response.status === 401 || payload?.error === "session_expired") {
+      throw new SessionExpiredError(payload?.message ?? undefined);
+    }
+    throw new ServerWriteError(
+      payload?.message ?? "The offer PDF could not be built.",
+      response.status,
+    );
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "offer.pdf";
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  return filename;
+}
