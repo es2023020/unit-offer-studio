@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { reviseSeed } from "@/lib/offer-revise";
 import { matchPlanIds } from "@/lib/offer-plan-match";
+import { createOfferSnapshot, type OfferSnapshotInput } from "@/lib/offer-engine";
 
 const projectId = "project-1";
 
@@ -84,6 +85,44 @@ describe("revising an offer", () => {
     const snapshot = { plans: [{ plan: { id: "plan-x", name: "5 years" } }], planIds: ["plan-x"] };
 
     expect(matchPlanIds(snapshot, [plan("plan-x", "5 years", "project-2")], projectId)).toEqual([]);
+  });
+
+  it("re-selects a renamed plan from the snapshot the app actually stores", () => {
+    // What the walk hit: the stored entries carry the plan by name, and the ids
+    // live in the snapshot's own list. Nothing in the entry names the id.
+    const snapshot = {
+      plans: [{ plan: { name: "5 years" } }],
+      planIds: ["plan-a"],
+      extraCosts: costs,
+    };
+
+    expect(matchPlanIds(snapshot, [plan("plan-a", "5 years (renamed)")], projectId)).toEqual([
+      "plan-a",
+    ]);
+  });
+
+  it("keeps the plan id through the snapshot that gets stored", () => {
+    const built = createOfferSnapshot({
+      project: { name: "Badya" },
+      unit: { code: "A-101" } as never,
+      building: { id: "b1", code: "B1", master_plan_x: null, master_plan_y: null },
+      buildingType: null,
+      includedBrochurePages: [],
+      plans: [
+        {
+          plan: { id: "plan-a", name: "5 years" } as never,
+          calculation: { installments: [] } as never,
+        },
+      ],
+      planIds: ["plan-a"],
+    } as OfferSnapshotInput);
+    const stored = JSON.parse(JSON.stringify(built)) as {
+      plans: Array<{ plan: { id?: string; name: string } }>;
+      planIds?: string[];
+    };
+
+    expect(stored.plans[0]?.plan.id).toBe("plan-a");
+    expect(stored.planIds).toEqual(["plan-a"]);
   });
 
   it("does not repeat a plan that appears twice", () => {

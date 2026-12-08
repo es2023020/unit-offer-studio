@@ -482,7 +482,9 @@ function OffersPage() {
       }
       try {
         schedules.push({
-          plan,
+          // The id travels with the plan, so a revised offer can find the same
+          // plan after someone renames it.
+          plan: { ...plan, id: record.id } as typeof plan,
           calculation: buildPaymentSchedule(toOfferUnit(selectedUnit), plan),
         });
       } catch (cause) {

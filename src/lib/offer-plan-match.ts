@@ -26,6 +26,13 @@ export function matchPlanIds(
     if (!chosen.includes(id)) chosen.push(id);
   };
 
+  // The snapshot's own list of chosen plan ids is the first answer. The entries
+  // below carry a plan name and, in newer snapshots, an id too; older ones only
+  // have the name, which is why the id list is what makes a renamed plan survive.
+  for (const id of snapshot?.planIds ?? []) {
+    if (byId.has(id)) add(id);
+  }
+
   for (const entry of entries) {
     const recordedId = entry.plan.id ?? undefined;
     if (recordedId && byId.has(recordedId)) {
