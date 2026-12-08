@@ -854,6 +854,54 @@ function ProjectsPage() {
           ...fillPlan.sources,
         };
       }
+      // Lift the images the brochure prints. The master plan goes to its slot only
+      // when the project has none: anything he uploaded wins. Each lifted image
+      // keeps the page it came from, and a PDF whose images cannot be read keeps
+      // the rest of the import rather than failing it.
+      const [{ extractPdfEmbeddedImages }, { planAssetUploads }] = await Promise.all([
+        import("@/lib/pdf-pages"),
+        import("@/lib/brochure-asset-plan"),
+      ]);
+      const lifted: string[] = [];
+      try {
+        const embedded = await extractPdfEmbeddedImages(firstFile);
+        const withImages = {
+          ...parseForFields,
+          images: embedded.map((item) => ({
+            pageIndex: item.pageIndex,
+            index: item.index,
+            width: item.width,
+            height: item.height,
+            dataUrl: "",
+          })),
+        };
+        const decisions = planAssetUploads(extractProjectFields(withImages).assets, {
+          master_plan_path: activeProject?.master_plan_path ?? null,
+          unnumbered_master_plan_path: activeProject?.unnumbered_master_plan_path ?? null,
+        });
+        for (const decision of decisions) {
+          const source = embedded.find(
+            (item) => item.pageIndex === decision.pageIndex && item.index === decision.index,
+          );
+          if (!source) continue;
+          const path = await uploadProjectAsset(
+            projectId,
+            "master-plan",
+            new File([source.blob], `master-plan-page-${decision.pageIndex}.png`, {
+              type: "image/png",
+            }),
+          );
+          fillPatch[decision.slot] = path;
+          fillPatch["field_sources"] = {
+            ...((fillPatch["field_sources"] as Record<string, number> | undefined) ?? {}),
+            [decision.slot]: decision.pageIndex,
+          };
+          lifted.push(`master plan (page ${decision.pageIndex})`);
+        }
+      } catch {
+        // The brochure's images are a bonus; the pages and the copy are the job.
+      }
+
       const written =
         mode === "append"
           ? appendBrochurePages(projectId, rows)
@@ -882,9 +930,12 @@ function ProjectsPage() {
         provenanceStored = false;
       }
       updateProject(projectId, projectFields as never);
-      const filledNote = filled.length ? ` Filled from the brochure: ${filled.join(", ")}.` : "";
+      const filledNote = filled.length
+        ? ` Filled from the brochure: ${filled.join(", ")}.${provenanceStored ? "" : " The page for each value could not be recorded until the database is updated."}`
+        : "";
+      const liftedNote = lifted.length ? ` Lifted from the brochure: ${lifted.join(", ")}.` : "";
       setNotice(
-        `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.${stored.note ? ` ${stored.note}` : ""}${filledNote}`,
+        `${rows.length} brochure ${rows.length === 1 ? "page is" : "pages are"} ready to tag.${stored.note ? ` ${stored.note}` : ""}${filledNote}${liftedNote}`,
       );
       await router.invalidate();
     } catch (cause) {
