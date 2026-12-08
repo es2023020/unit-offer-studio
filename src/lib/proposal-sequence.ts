@@ -440,7 +440,7 @@ export type OfferPagePlanEntry =
 
 export type BuildOfferPagePlanOptions = {
   /**
-   * When true, always emits all 23 two-page spread slots (1-23), generating
+   * When true, always emits every spread in the sequence, generating
    * studio spreads for any static slot without an included brochure spread
    * (or flagged `use_studio_layout`).
    */
@@ -475,7 +475,7 @@ function resolveSlotKey(page: BrochurePageLike): StaticSlotKey | null {
 
 /**
  * Build the ordered page plan for an offer document: brochure pages (or studio
- * spreads when `fullProposal` is true) at their assigned static slots (1-17, 22, 23),
+ * spreads when `fullProposal` is true) at their assigned static slots,
  * generated unit/floor-plan/payment pages at slots 18-21, plus a generated summary
  * cover when `fullProposal` is false and the brochure has no cover page.
  * Payment plans are ordered longest first (A) then shorter (B); any extra

@@ -75,36 +75,66 @@ export const DEVELOPER_PARAGRAPHS = {
  * Which brochure paragraphs back each spread, and which dossier field they fill when
  * the operator has not written that field. Order is print order.
  */
+type ParagraphKey = keyof typeof DEVELOPER_PARAGRAPHS;
+
 const SLOT_COPY: Partial<
-  Record<StaticSlotKey, { field: string; paragraph: DeveloperParagraph; block?: number }[]>
+  Record<
+    StaticSlotKey,
+    { field: string; paragraph: DeveloperParagraph; block?: number; key: ParagraphKey }[]
+  >
 > = {
   // The introduction's second line is where the city sits; the overview keeps it so the
   // opening pages do not print the same sentence twice.
-  overview: [{ field: "overview_text", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 1 }],
+  overview: [{ field: "overview_text", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 1, key: "introduction" }],
   // The introduction's first line is about the developer - the first city they built with
   // the government - so it opens the developer spread rather than sitting on the overview.
   about_developer: [
-    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 0 },
-    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
+    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.introduction, block: 0, key: "introduction" },
+    { field: "developer_history", paragraph: DEVELOPER_PARAGRAPHS.sportsClub, key: "sportsClub" },
   ],
-  access: [{ field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.accessRoutes }],
+  access: [{ field: "access_routes_note", paragraph: DEVELOPER_PARAGRAPHS.accessRoutes, key: "accessRoutes" }],
   facilities: [
-    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub },
-    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.moonHeightsAmenities },
+    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.sportsClub, key: "sportsClub" },
+    { field: "facilities_intro", paragraph: DEVELOPER_PARAGRAPHS.moonHeightsAmenities, key: "moonHeightsAmenities" },
   ],
   // The Core is the entertainment spread's own subject. Printing it under business and
   // dining as well made that page point at itself, so it is printed once, here.
-  business_dining: [{ field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark }],
-  entertainment: [{ field: "entertainment_area_text", paragraph: DEVELOPER_PARAGRAPHS.core }],
+  business_dining: [{ field: "business_park_text", paragraph: DEVELOPER_PARAGRAPHS.businessPark, key: "businessPark" }],
+  entertainment: [{ field: "entertainment_area_text", paragraph: DEVELOPER_PARAGRAPHS.core, key: "core" }],
   location: [
-    { field: "location_text", paragraph: DEVELOPER_PARAGRAPHS.parks },
-    { field: "location_text", paragraph: DEVELOPER_PARAGRAPHS.medical },
+    { field: "location_text", paragraph: DEVELOPER_PARAGRAPHS.parks, key: "parks" },
+    { field: "location_text", paragraph: DEVELOPER_PARAGRAPHS.medical, key: "medical" },
   ],
 };
 
 /** True when the brochure itself backs this spread. */
 export function slotHasDeveloperCopy(key: StaticSlotKey): boolean {
   return Boolean(SLOT_COPY[key]?.length);
+}
+
+/**
+ * Pages in this brochure pack that belong to a different development.
+ *
+ * The pack the operator imports is not always one project's: the Badya brochure
+ * carries a "Moon Heights's Amenities" page, and Moon Heights is another development.
+ * Its sentences are not Badya's, so they never print under Badya's name - not on the
+ * facilities spread, not on the unit page. The rule is a list rather than a guess
+ * because the label alone cannot tell a section title ("The Core") from a project
+ * name, and a wrong guess here either leaks another project's copy or drops the
+ * developer's own.
+ */
+const FOREIGN_PAGE_PROJECTS: Record<string, string> = {
+  moonHeightsAmenities: "moon heights",
+};
+
+/** True when this paragraph's brochure page belongs to another development. */
+function paragraphIsForeign(
+  key: keyof typeof DEVELOPER_PARAGRAPHS,
+  projectName: string,
+): boolean {
+  const owner = FOREIGN_PAGE_PROJECTS[key];
+  if (!owner) return false;
+  return !projectName.trim().toLowerCase().startsWith(owner);
 }
 
 export type DeveloperCopyResult = {
@@ -129,10 +159,13 @@ export function applyDeveloperCopy(
   if (project && !isPalmHills(project)) return { dossier, sources: [] };
   const next = { ...dossier };
   const sources: string[] = [];
+  const projectName = String(project?.["name"] ?? "");
   const byField = new Map<string, DeveloperParagraph[]>();
   for (const entry of plan) {
     const existing = typeof next[entry.field] === "string" ? String(next[entry.field]).trim() : "";
     if (existing.length > 0) continue;
+    // A page from another development's brochure is not this project's content.
+    if (paragraphIsForeign(entry.key, projectName)) continue;
     const list = byField.get(entry.field) ?? [];
     // One paragraph of a longer passage: the brochure's bullets are separate claims and
     // a spread may only want the one that belongs to it.
@@ -157,5 +190,8 @@ function isPalmHills(project: Record<string, unknown>): boolean {
 
 export function developerAmenityLine(project: Record<string, unknown>): DeveloperParagraph | null {
   if (!isPalmHills(project)) return null;
+  // Moon Heights is another development in the same brochure pack. Its amenities
+  // sentence belongs to Moon Heights' own offer and must not print on Badya's page.
+  if (paragraphIsForeign("moonHeightsAmenities", String(project["name"] ?? ""))) return null;
   return DEVELOPER_PARAGRAPHS.moonHeightsAmenities;
 }

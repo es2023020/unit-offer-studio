@@ -658,9 +658,9 @@ function readDossier(project: Record<string, unknown>): Partial<ProposalDossier>
 }
 
 /**
- * Explains why a full 23-spread proposal export would come out with nothing in
+ * Explains why a full proposal export would come out with nothing in
  * it, or returns null when the document has real content. A tagged brochure
- * image or any filled-in 23-page content (the dossier the studio spreads print,
+ * image or any filled-in proposal content (the dossier the studio spreads print,
  * images or text) is enough, so an imperfect project still exports; the export
  * is only refused when the document would have nothing at all to show.
  */
@@ -723,7 +723,7 @@ export function describeEmptyProposalExport(snapshot: OfferSnapshotInput): strin
   }
 
   gaps.push(
-    `no spread images are uploaded for ${projectName} (open Projects → 23-page proposal dossier studio, then "Edit 23-page content")`,
+    `no spread images are uploaded for ${projectName} (open Projects → proposal dossier studio, then "Edit the proposal content")`,
   );
 
   return gaps;
@@ -1429,7 +1429,9 @@ function drawStudioStaticSpread(
   if (slotKey === "apartments_render") {
     // A full-width render: the picture is the page, with its own caption beneath it.
     const img = slotImg(dossier.apartments_render_image_path) ?? assets.masterImg;
-    const caption = (dossier.apartments_render_caption ?? "").trim();
+    // A caption names the picture above it. With no picture it is a sentence about
+    // nothing, and it may name another development's brochure.
+    const caption = img ? (dossier.apartments_render_caption ?? "").trim() : "";
     const top = PAGE.contentTop + 4;
     if (img) {
       const boxH = PAGE.contentBottom - top - (caption ? 16 : 0);
@@ -2604,7 +2606,7 @@ const currentOfferRef: { offer: OfferRecord } = { offer: {} as OfferRecord };
  * How many spreads this document actually prints. The 23 is the sequence's fixed
  * length, so a client copy with pages dropped must not claim to have 23 spreads.
  */
-let printedSpreadTotal = 23;
+let printedSpreadTotal: number = PROPOSAL_SLOTS.length;
 
 /**
  * True when the client copy dropped spreads, so the sequence's own numbers no longer
@@ -2752,7 +2754,7 @@ export async function buildOfferPdfDocument(
   const emptyExportGaps = describeEmptyProposalExport(snapshot);
   if (emptyExportGaps) {
     throw new Error(
-      `Cannot export this offer yet: the 23-page document would have no project content. ${emptyExportGaps
+      `Cannot export this offer yet: the document would have no project content. ${emptyExportGaps
         .map((gap, index) => `${index + 1}) ${gap.charAt(0).toUpperCase()}${gap.slice(1)}.`)
         .join(" ")} Add what is missing in Projects, then export again.`,
     );
@@ -2892,10 +2894,27 @@ export async function buildOfferPdfDocument(
 
   // What prints is decided once, up front, so the footer's denominator is the number
   // of spreads a reader actually holds - not the sequence's fixed length.
+  // A path is not a picture: a spread whose only content is an image that did not load
+  // would print as a blank page, so the filter below sees those paths as empty.
+  const loadedAssetPaths = new Set(
+    Object.entries(slotImgs)
+      .filter(([, img]) => Boolean(img))
+      .map(([path]) => path),
+  );
+  const filterDossier: Record<string, unknown> = { ...(dossier as unknown as Record<string, unknown>) };
+  // A caption captions the picture above it, so without that picture it is not content.
+  if (!loadedAssetPaths.has(String(filterDossier["apartments_render_image_path"] ?? ""))) {
+    filterDossier["apartments_render_caption"] = "";
+  }
+  for (const [key, value] of Object.entries(filterDossier)) {
+    if (key.endsWith("_path") && typeof value === "string" && !loadedAssetPaths.has(value)) {
+      filterDossier[key] = "";
+    }
+  }
   const printedPlan = pagePlan.filter((entry) => {
     if (mode !== "client") return true;
     if (entry.kind === "studio_spread") {
-      return slotHasSourcedContent(entry.slotKey, dossier as unknown as Record<string, unknown>, {
+      return slotHasSourcedContent(entry.slotKey, filterDossier, {
         projectLogoPath: readText(projectRecord, "project_logo_path") || null,
         masterPlanPath:
           readText(projectRecord, "master_plan_path") ||
@@ -2924,7 +2943,11 @@ export async function buildOfferPdfDocument(
       drawMasthead(doc, page);
     }
     if (entry.kind === "studio_spread") {
-      printedPageNumbers.set(entry.slotKey, doc.getNumberOfPages());
+      // The unit page points at the master plan on the access spread; only record that
+      // page when the spread really carries the plan.
+      if (entry.slotKey !== "access" || spreadAssets.unnumberedMasterImg) {
+        printedPageNumbers.set(entry.slotKey, doc.getNumberOfPages());
+      }
     }
     const spreadLabel = fullProposal
       ? `Spread ${printedPlan.indexOf(entry) + 1} / ${printedSpreadTotal}`
