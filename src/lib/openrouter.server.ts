@@ -24,10 +24,10 @@ const requestSchema = z.object({
     "draft_client_message",
   ]),
   model: z.string().trim().regex(MODEL_SLUG_RE, "Invalid OpenRouter model identifier.").optional(),
-  documentText: z.string().max(48_000).optional(),
+  documentText: z.string().max(200_000).optional(),
   imageDataUrls: z
     .array(z.string().regex(SAFE_IMAGE_DATA_URL_RE, "Only PNG, JPEG, or WebP images are supported."))
-    .max(3)
+    .max(8)
     .optional(),
   language: z.string().trim().max(40).optional(),
   context: z.record(z.unknown()).optional(),
@@ -151,6 +151,8 @@ function systemPromptFor(task: OpenRouterTask, language: string): string {
         "Return ONLY valid JSON (no markdown, no explanation) matching this shape:",
         '{"name":"","developer_name":"","location":"","currency":"USD","developer_email":"","developer_phone":"","disclaimer":"","buildings":["A","B"],"buildingTypes":[{"name":"2-Bedroom Suite","area":96,"bedrooms":2,"floor":"Typical"}]}',
         "Omit fields you cannot determine with confidence. Use 3-letter ISO currency codes (e.g. USD, EUR, EGP, AED, SAR).",
+        "Copy the location exactly as the source writes it. Never shorten it and never drop the development name out of it: if the source says Badya, 6th of October City, West Cairo, Egypt, return all of it.",
+        "Repair obvious character-encoding damage in a name or a place, for example a stray mojibake character at the end of a word, and return the clean word the source means.",
       ].join("\n");
     case "extract_units":
       return [
