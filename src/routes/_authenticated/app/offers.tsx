@@ -11,6 +11,8 @@ import {
   recordWhatsappDraftOnServer,
   updateOfferOnServer,
 } from "@/lib/offers-write";
+import { UndoDeleteNotice } from "@/components/undo-delete-notice";
+import { rememberDelete } from "@/lib/undoable-delete";
 import { resolveSupabaseSignedUrlFor, uploadOfferPdfAsset } from "@/lib/supabase";
 import {
   normaliseWhatsappNumber,
@@ -796,16 +798,34 @@ function OffersPage() {
     setError("");
     setNotice("");
     setConfirmDeleteId(null);
+    const deleted = listOffers().find((offer) => offer.id === offerId);
     try {
       // The store sends the delete to the database before it drops the local copy,
       // so a refusal leaves the offer where it was instead of hiding it until reload.
-      await deleteOffer(offerId);
+      const { prune } = await deleteOffer(offerId, { deferPrune: true });
       if (preview?.id === offerId) setPreview(null);
       // The list is drawn from the database's rows, so a local delete is not what
       // the screen shows: without this read the row stayed put until a reload, and
       // the button looked like it had done nothing.
       await refreshWorkspace(0);
-      setNotice("Offer deleted.");
+      // Deleted, and undoable for fifteen seconds. The write back goes through the
+      // same route that created the offer, with its own id, so the approval rule
+      // applies to an undo exactly as it applies to a new offer.
+      if (deleted) {
+        rememberDelete({
+          key: offerId,
+          label: `the offer for ${deleted.client_name.trim() || "this client"}`,
+          restore: async () => {
+            await createOfferOnServer({ ...deleted, restored: true } as unknown as Record<
+              string,
+              unknown
+            >);
+            await refreshWorkspace(0);
+            await router.invalidate();
+          },
+          prune,
+        });
+      }
       await router.invalidate();
     } catch (cause) {
       // A delete that removed nothing now answers 404. In a salesperson's words
@@ -1168,6 +1188,8 @@ function OffersPage() {
         onClearError={() => setError("")}
         onClearNotice={() => setNotice("")}
       />
+
+      <UndoDeleteNotice />
 
       {exportBlocked && project ? (
         <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">

@@ -18,6 +18,9 @@ import {
   deleteUnit,
   duplicatePaymentPlan,
   listBrochurePages,
+  listUnits,
+  restoreBrochurePages,
+  restoreUnit,
   updateBuilding,
   updateBuildingType,
   updatePaymentPlan,
@@ -25,7 +28,7 @@ import {
   updateUnit,
 } from "@/lib/workspace-store";
 import { refreshWorkspace } from "@/lib/workspace-store";
-import type { Unit, ProjectDocument } from "@/lib/workspace-store";
+import type { BrochurePage, Unit, ProjectDocument } from "@/lib/workspace-store";
 import { formatHoldNote } from "@/lib/unit-hold";
 import type { ProjectCopy } from "@/lib/project-copy";
 
@@ -91,9 +94,34 @@ export async function saveUnitHold(
   await refreshWorkspace(0);
 }
 
-export async function saveUnitDelete(id: string): Promise<void> {
-  deleteUnit(id);
+/**
+ * Delete a unit now, and hand back what an undo needs.
+ *
+ * The row leaves the database and the screen in this call. The copy kept for the
+ * undo window is the caller's to hold, and its floor-plan file is left in place
+ * until `prune` runs at the window's end.
+ */
+export async function saveUnitDelete(
+  id: string,
+): Promise<{ row: Unit | undefined; prune: () => void }> {
+  const handle = deleteUnit(id, { deferPrune: true });
   await remove("units", id);
+  return handle;
+}
+
+/** Put a deleted unit back with its own id, if the window is still open. */
+export async function saveUnitRestore(unit: Unit): Promise<void> {
+  const clash = listUnits().some(
+    (candidate) =>
+      candidate.project_id === unit.project_id &&
+      candidate.code.toLowerCase() === unit.code.toLowerCase(),
+  );
+  if (clash) {
+    throw new Error(`Unit ${unit.code} is back in this project under a new row; nothing was undone.`);
+  }
+  await persist("units", [unit as unknown as Record<string, unknown>]);
+  restoreUnit(unit);
+  await refreshWorkspace(0);
 }
 
 export async function saveProjectPatch(id: string, values: Record<string, unknown>): Promise<void> {
@@ -201,7 +229,12 @@ export async function saveBuildingTypeDelete(id: string): Promise<void> {
  * replace wrote it straight in again, and the row survived with the same id and
  * created_at while its image had already been pruned.
  */
-export async function saveBrochurePageDelete(id: string): Promise<void> {
+export async function saveBrochurePageDelete(id: string): Promise<{
+  page: BrochurePage;
+  /** The project's pages as they were before the delete, for the undo. */
+  pages: BrochurePage[];
+  prune: () => void;
+}> {
   const pages = listBrochurePages();
   const page = pages.find((candidate) => candidate.id === id);
   if (!page) throw new Error("That brochure page is no longer in this project.");
@@ -209,8 +242,8 @@ export async function saveBrochurePageDelete(id: string): Promise<void> {
     .filter((candidate) => candidate.project_id === page.project_id && candidate.id !== id)
     .map((candidate, index) => ({ ...candidate, page_number: index + 1 }));
   if (!(await hasServerSession())) {
-    deleteBrochurePage(id);
-    return;
+    const handle = deleteBrochurePage(id, { deferPrune: true });
+    return { page, pages, prune: handle.prune };
   }
   if (!remaining.length) {
     await deleteRow("brochure_pages", id);
@@ -221,11 +254,28 @@ export async function saveBrochurePageDelete(id: string): Promise<void> {
       remaining as unknown as Array<Record<string, unknown>>,
     );
   }
-  // Only once the database accepted it: this also prunes the page image, and an
-  // image removed ahead of a refused write leaves a page with a broken picture.
-  deleteBrochurePage(id);
+  // Only once the database accepted it. The image is left alone here: it is pruned
+  // when the undo window closes, so an undo brings the page back with its picture.
+  const handle = deleteBrochurePage(id, { deferPrune: true });
   // The cards are drawn from the database's rows, so they keep showing the old
   // set until they are read again.
+  await refreshWorkspace(0);
+  return { page, pages, prune: handle.prune };
+}
+
+/** Put a project's brochure pages back exactly as they were, images included. */
+export async function saveBrochurePageRestore(
+  projectId: string,
+  pages: BrochurePage[],
+): Promise<void> {
+  if (await hasServerSession()) {
+    await replaceRowsForProject(
+      "brochure_pages",
+      projectId,
+      pages as unknown as Array<Record<string, unknown>>,
+    );
+  }
+  restoreBrochurePages(projectId, pages);
   await refreshWorkspace(0);
 }
 

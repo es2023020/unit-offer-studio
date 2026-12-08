@@ -54,7 +54,10 @@ import {
   saveUnitDelete,
   saveUnitHold,
   saveUnitPatch,
+  saveUnitRestore,
 } from "@/lib/workspace-actions";
+import { UndoDeleteNotice } from "@/components/undo-delete-notice";
+import { rememberDelete } from "@/lib/undoable-delete";
 import {
   IMPORT_FIELDS as importFields,
   unmappedRequiredFields,
@@ -884,11 +887,21 @@ function UnitsPage() {
     setError("");
     setNotice("");
     try {
-      await saveUnitDelete(unit.id);
+      const { prune } = await saveUnitDelete(unit.id);
       setConfirmDeleteId(null);
       setSelectedIds((curr) => curr.filter((id) => id !== unit.id));
       if (editingUnit?.id === unit.id) setEditingUnit(null);
-      setNotice(`Removed unit ${unit.code}.`);
+      // The delete is done. Undo writes the same row back, id and all, for the next
+      // fifteen seconds; the floor-plan file waits for the window to close.
+      rememberDelete({
+        key: unit.id,
+        label: `unit ${unit.code}`,
+        restore: async () => {
+          await saveUnitRestore(unit);
+          await router.invalidate();
+        },
+        prune,
+      });
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not delete unit.");
@@ -1029,6 +1042,8 @@ function UnitsPage() {
         onClearError={() => setError("")}
         onClearNotice={() => setNotice("")}
       />
+
+      <UndoDeleteNotice />
 
       {project || showingAllProjects ? (
         <section

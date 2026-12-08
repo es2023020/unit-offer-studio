@@ -51,6 +51,8 @@ import { createPinWriter } from "@/lib/building-pin";
 import { projectSetupChanges } from "@/lib/project-setup-diff";
 import { saveBrochurePages } from "@/lib/brochure-save";
 import { brochurePagesClaim, brochureProgressNotice } from "@/lib/brochure-import-notice";
+import { UndoDeleteNotice } from "@/components/undo-delete-notice";
+import { rememberDelete } from "@/lib/undoable-delete";
 import {
   persistIfSignedIn,
   persistRows,
@@ -58,6 +60,7 @@ import {
 } from "@/lib/workspace-write";
 import {
   saveBrochurePageDelete,
+  saveBrochurePageRestore,
   saveBuildingDelete,
   saveBuildingPatch,
   saveBuildingPin,
@@ -1502,8 +1505,19 @@ function ProjectsPage() {
   async function handleDeleteBrochurePage(pageId: string) {
     setError("");
     try {
-      await saveBrochurePageDelete(pageId);
-      setNotice("Brochure page removed.");
+      const { page, pages, prune } = await saveBrochurePageDelete(pageId);
+      // The page is gone from the project and the numbering has closed up. Undo
+      // writes the whole set back as it was, so page numbers do not double up, and
+      // the image is still there because nothing pruned it yet.
+      rememberDelete({
+        key: pageId,
+        label: `brochure page ${page.page_number}`,
+        restore: async () => {
+          await saveBrochurePageRestore(page.project_id, pages);
+          await router.invalidate();
+        },
+        prune,
+      });
       await router.invalidate();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not remove that brochure page.");
@@ -1660,6 +1674,7 @@ function ProjectsPage() {
       ) : null}
       {error ? <Feedback kind="error">{error}</Feedback> : null}
       {notice ? <Feedback kind="success">{notice}</Feedback> : null}
+      <UndoDeleteNotice />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(230px,0.7fr)_minmax(0,1.8fr)]">
         <section

@@ -280,6 +280,11 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
       company_id: company.companyId,
       created_by: caller.id,
     };
+    // An undo writes the row back through this same path, so the row keeps its own
+    // id. The flag is not a column: it only tells the trail which of the two things
+    // happened, so a restored offer never reads as a brand new one.
+    const restored = row["restored"] === true;
+    delete row["restored"];
     // An agent's offer is held for approval, and the server says so. The database
     // rule requires this state and used to refuse the insert instead, which turned
     // a filled-in form into "Offers created from a client must start pending
@@ -295,9 +300,11 @@ export async function handleOffersWrite(request: Request): Promise<Response> {
     }
     const saved = await restWrite(cfg, caller, company.companyId, "offers", "POST", row);
     return await afterWrite(saved, cfg, caller, company.companyId, {
-      action: "offer.created",
+      action: restored ? "offer.restored" : "offer.created",
       entityId: String(body["id"]),
-      summary: `Created an offer for ${String(body["client_name"] ?? "a client")}`,
+      summary: restored
+        ? `Put back the offer for ${String(body["client_name"] ?? "a client")} after an undo`
+        : `Created an offer for ${String(body["client_name"] ?? "a client")}`,
     });
   }
 

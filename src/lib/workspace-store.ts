@@ -2383,7 +2383,16 @@ export function updateBrochurePage(
   // insert raced it and produced a duplicate-key error at the user.
 }
 
-export function deleteBrochurePage(id: string): void {
+/**
+ * Delete a brochure page and close the gap it leaves in the numbering.
+ *
+ * `deferPrune` keeps the page image for the undo window; the returned `prune`
+ * removes it once the window closes, and only if nothing else points at it.
+ */
+export function deleteBrochurePage(
+  id: string,
+  options: { deferPrune?: boolean } = {},
+): { row: BrochurePage | undefined; prune: () => void } {
   const data = readData();
   const target = data.brochurePages.find((p) => p.id === id);
   data.brochurePages = data.brochurePages.filter((p) => p.id !== id);
@@ -2397,7 +2406,25 @@ export function deleteBrochurePage(id: string): void {
     }
   }
   writeData(data);
-  pruneUnreferencedAssets(data, [target?.image_path]);
+  const prune = () => pruneUnreferencedAssets(readData(), [target?.image_path]);
+  if (!options.deferPrune) prune();
+  return { row: target, prune };
+}
+
+/**
+ * Put a project's brochure pages back exactly as they were before a delete.
+ *
+ * The whole set comes back, not one row: the delete renumbered the pages after it,
+ * and a restored page with its old number would sit beside a page that now holds
+ * that number.
+ */
+export function restoreBrochurePages(projectId: string, pages: BrochurePage[]): void {
+  const data = readData();
+  data.brochurePages = [
+    ...data.brochurePages.filter((page) => page.project_id !== projectId),
+    ...pages,
+  ];
+  writeData(data);
 }
 
 export function reorderBrochurePage(id: string, direction: "up" | "down"): void {
@@ -2478,12 +2505,43 @@ export function updateUnit(
   return updated;
 }
 
-export function deleteUnit(id: string): void {
+/**
+ * Delete a unit row.
+ *
+ * `deferPrune` leaves the unit's floor-plan file alone so a 15-second undo can put
+ * the row back with its picture intact; the returned `prune` runs at the window's
+ * end. Without it the file is pruned here, as it always was.
+ */
+export function deleteUnit(
+  id: string,
+  options: { deferPrune?: boolean } = {},
+): { row: Unit | undefined; prune: () => void } {
   const data = readData();
   const target = data.units.find((u) => u.id === id);
   data.units = data.units.filter((u) => u.id !== id);
   writeData(data);
-  pruneUnreferencedAssets(data, [target?.floor_plan_path]);
+  const prune = () => pruneUnreferencedAssets(readData(), [target?.floor_plan_path]);
+  if (!options.deferPrune) prune();
+  return { row: target, prune };
+}
+
+/**
+ * Put a deleted unit back, with the id and fields it had.
+ *
+ * The code is the one thing that cannot come back twice: a unit added under the
+ * same code in the meantime is a real row, and the undo must not overwrite it.
+ */
+export function restoreUnit(unit: Unit): void {
+  const data = readData();
+  if (data.units.some((u) => u.id === unit.id)) return;
+  const clash = data.units.some(
+    (u) => u.project_id === unit.project_id && u.code.toLowerCase() === unit.code.toLowerCase(),
+  );
+  if (clash) {
+    throw new Error(`Unit ${unit.code} is back in this project under a new row; nothing was undone.`);
+  }
+  data.units.push(unit);
+  writeData(data);
 }
 
 export function bulkUpdateUnits(
@@ -2751,7 +2809,10 @@ export function reviewOfferApproval(
   return updated;
 }
 
-export async function deleteOffer(id: string): Promise<void> {
+export async function deleteOffer(
+  id: string,
+  options: { deferPrune?: boolean } = {},
+): Promise<{ row: OfferRecord | undefined; prune: () => void }> {
   // Deleting an offer is a write, not a repaint. This used to rewrite the local copy
   // only, so the row came back on the next refresh: the button looked like it worked
   // and the offer was still there, for the one thing a person deletes an offer for.
@@ -2767,8 +2828,9 @@ export async function deleteOffer(id: string): Promise<void> {
   const target = data.offers.find((o) => o.id === id);
   data.offers = data.offers.filter((o) => o.id !== id);
   writeData(data);
-  if (target) {
-    pruneUnreferencedAssets(data, [
+  const prune = () => {
+    if (!target) return;
+    pruneUnreferencedAssets(readData(), [
       typeof target.snapshot.project["master_plan_path"] === "string"
         ? target.snapshot.project["master_plan_path"]
         : null,
@@ -2782,7 +2844,17 @@ export async function deleteOffer(id: string): Promise<void> {
         typeof pg["image_path"] === "string" ? pg["image_path"] : null,
       ),
     ]);
-  }
+  };
+  if (!options.deferPrune) prune();
+  return { row: target, prune };
+}
+
+/** Put a deleted offer back, with its own id, so the number on the page still fits. */
+export function restoreOffer(offer: OfferRecord): void {
+  const data = readData();
+  if (data.offers.some((item) => item.id === offer.id)) return;
+  data.offers.push(offer);
+  writeData(data);
 }
 
 // --- Assets ---
