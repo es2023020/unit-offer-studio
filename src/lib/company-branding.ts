@@ -69,19 +69,22 @@ export function normalizeBrandColor(value: unknown): string | undefined {
  */
 export function brandingFromSettings(settings: unknown): CompanyBranding {
   const root = settings && typeof settings === "object" ? (settings as Record<string, unknown>) : {};
-  const raw = root.branding && typeof root.branding === "object" ? (root.branding as Record<string, unknown>) : {};
+  const raw =
+    root["branding"] && typeof root["branding"] === "object"
+      ? (root["branding"] as Record<string, unknown>)
+      : {};
   const branding: CompanyBranding = {};
-  const name = cleanText(raw.companyName);
+  const name = cleanText(raw["companyName"]);
   if (name) branding.companyName = name;
-  const logo = cleanText(raw.logoPath);
+  const logo = cleanText(raw["logoPath"]);
   if (logo) branding.logoPath = logo;
-  const primary = normalizeBrandColor(raw.primaryColor);
+  const primary = normalizeBrandColor(raw["primaryColor"]);
   if (primary) branding.primaryColor = primary;
-  const secondary = normalizeBrandColor(raw.secondaryColor);
+  const secondary = normalizeBrandColor(raw["secondaryColor"]);
   if (secondary) branding.secondaryColor = secondary;
-  const address = cleanText(raw.footerAddress);
+  const address = cleanText(raw["footerAddress"]);
   if (address) branding.footerAddress = address;
-  const contact = cleanText(raw.contactLine);
+  const contact = cleanText(raw["contactLine"]);
   if (contact) branding.contactLine = contact;
   return branding;
 }

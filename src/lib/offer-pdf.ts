@@ -43,6 +43,13 @@ import {
 } from "@/lib/pdf-theme";
 
 import {
+  companyFooterFacts,
+  isEmptyBranding,
+  resolveBrandingColors,
+  type CompanyBranding,
+} from "@/lib/company-branding";
+
+import {
   formatCurrency,
   formatDate,
   type Building,
@@ -254,6 +261,12 @@ export type OfferPdfOptions = {
    */
   preparedBy?: string | undefined;
   /**
+   * The company's own branding: name, logo, colours, and the address and contact
+   * line printed on the cover. Left out, or empty, keeps the document exactly as it
+   * was before a company could set any of it.
+   */
+  branding?: CompanyBranding | undefined;
+  /**
    * Optional image loader override. Defaults to the browser Image/canvas
    * pipeline in loadImageAsset; tests and server-side callers can inject a
    * loader that understands data: URLs directly.
@@ -446,6 +459,14 @@ function drawGeneratedFooter(
     0.3,
   );
   const facts = generatedFooterFacts(offer);
+  // The company that sent the document, in the foot it shares with the offer's own
+  // facts. The name only: the address and contact line belong on the cover, where
+  // there is room to read them, and a foot that tries to hold all three would run
+  // into the spread number on the right.
+  const footCompanyName = (companyBrandingRef.branding?.companyName ?? "").trim();
+  const cappedCompanyName =
+    footCompanyName.length > 34 ? `${footCompanyName.slice(0, 33).trimEnd()}…` : footCompanyName;
+  const footFacts = cappedCompanyName ? [...facts, cappedCompanyName] : facts;
   chromeText(() => {
     // Who prepared it: the offer's own agent, then the workspace profile. No name
     // baked into the source: this document is sent by whoever is selling.
@@ -457,7 +478,7 @@ function drawGeneratedFooter(
         charSpace: 0.45,
       });
     }
-    typeLine(doc, theme, facts.join("   ·   "), page.w / 2, PAGE.footerBaseline, {
+    typeLine(doc, theme, footFacts.join("   ·   "), page.w / 2, PAGE.footerBaseline, {
       size: 6.6,
       color: quiet,
       align: "center",
@@ -879,6 +900,18 @@ function drawCoverPage(
     charSpace: 1.1,
     align: "right",
   });
+  // Whose document this is: the company's name sits under the label in the same
+  // band, and only when the company has a name of its own to print.
+  const coverCompanyName = (companyBrandingRef.branding?.companyName ?? "").trim();
+  if (coverCompanyName) {
+    tracked(doc, theme, coverCompanyName, page.w - m, bandH / 2 + 4.4, {
+      size: theme.size.micro,
+      color: theme.color.white,
+      charSpace: 0.6,
+      align: "right",
+      maxWidth: 90,
+    });
+  }
 
   const panelW = 80;
   const panelX = page.w - m - panelW;
@@ -944,6 +977,29 @@ function drawCoverPage(
       valueSize: theme.size.h3 + 0.6,
     });
   });
+
+  // The company that sent it: its mark and its own line, on the cover's foot under a
+  // rule. Nothing here prints when the company has set nothing, which is why the
+  // band is drawn only when there is something to draw.
+  const companyFacts = companyFooterFacts(companyBrandingRef.branding);
+  if (companyFacts.length > 0 || companyBrandingRef.logoImg) {
+    const footY = 172;
+    hairline(doc, m, footY - 6, page.w - m, footY - 6, theme.color.rule, 0.3);
+    let companyX = m;
+    const companyLogo = companyBrandingRef.logoImg;
+    if (companyLogo) {
+      const sized = fitInside(companyLogo.width, companyLogo.height, 34, 9);
+      doc.addImage(companyLogo.dataUrl, companyLogo.format, m, footY - 2 - sized.h, sized.w, sized.h);
+      companyX = m + sized.w + 7;
+    }
+    if (companyFacts.length > 0) {
+      typeLine(doc, theme, companyFacts.join("   ·   "), companyX, footY, {
+        size: theme.size.micro,
+        color: theme.color.muted,
+        maxWidth: page.w - m - companyX,
+      });
+    }
+  }
 
   // The client's own dossier block.
   fill(doc, panelX, panelY, panelW, panelH, theme.color.tint);
@@ -2910,6 +2966,18 @@ const currentOfferRef: { offer: OfferRecord } = { offer: {} as OfferRecord };
 const preparedByRef: { name?: string | undefined } = {};
 
 /**
+ * The company's branding for the document being built, and its logo once loaded.
+ *
+ * Set once per build and read by the cover and the running foot, the same way the
+ * preparer's name is. A null branding means the company has set nothing, and then
+ * nothing on any page changes.
+ */
+const companyBrandingRef: {
+  branding: CompanyBranding | null;
+  logoImg: LoadedImage | null;
+} = { branding: null, logoImg: null };
+
+/**
  * How many spreads this document actually prints. The 23 is the sequence's fixed
  * length, so a client copy with pages dropped must not claim to have 23 spreads.
  */
@@ -3080,6 +3148,11 @@ export async function buildOfferPdfDocument(
   const unnumberedMasterPath =
     readText(snapshot.project, "unnumbered_master_plan_path") || masterPath;
   const logoPath = readText(snapshot.project, "logo_path");
+  // A company that has set nothing carries no branding: the empty object and the
+  // missing one mean the same thing here, so a half-filled row cannot half-restyle
+  // a document.
+  const branding =
+    options.branding && !isEmptyBranding(options.branding) ? options.branding : null;
   const projectLogoPath = readText(snapshot.project, "project_logo_path");
   const unitFloorPath = (snapshot.unit as unknown as Record<string, unknown>)["floor_plan_path"];
   const floorPath =
@@ -3118,6 +3191,17 @@ export async function buildOfferPdfDocument(
     ...brochurePaths.map((path) => loadImage(path ? assetUrls[path] : undefined, {})),
   ]);
 
+  // The company's logo is its own slot: it is printed on the cover's foot, never
+  // over the developer's mark in the head band.
+  const companyLogoImg = branding?.logoPath
+    ? await loadImage(assetUrls[branding.logoPath], {
+        preserveLossless: true,
+        preserveAlpha: true,
+      })
+    : null;
+  companyBrandingRef.branding = branding;
+  companyBrandingRef.logoImg = companyLogoImg;
+
   const slotImgs: Record<string, LoadedImage | null> = {};
   dossierImagePaths.forEach((p, idx) => {
     slotImgs[p] = slotImgList[idx] ?? null;
@@ -3142,7 +3226,8 @@ export async function buildOfferPdfDocument(
   const doc = new jsPDF({ orientation, unit: "mm", format: [page.w, page.h], compress: true });
   // The document's own typeface, embedded. If it cannot be registered the export runs in
   // Helvetica: a worse-looking document, never a broken one.
-  offerTheme = createTheme(readText(snapshot.project, "brand_color"));
+  const brandColors = resolveBrandingColors(branding, readText(snapshot.project, "brand_color"));
+  offerTheme = createTheme(brandColors.brand, brandColors.accent);
   await registerPdfFonts(doc, offerTheme);
   pageChrome.logoImg = logoImg;
   pageChrome.developerName = readText(snapshot.project, "developer_name");
