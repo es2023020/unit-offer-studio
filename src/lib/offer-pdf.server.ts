@@ -223,6 +223,27 @@ export async function readCompanyBranding(
   return brandingFromSettings(rows[0]?.settings);
 }
 
+/**
+ * The company's branding, or nothing at all when it cannot be read.
+ *
+ * A database blip must not take the export away, so a failed read logs and the
+ * document is built without the company's mark rather than refusing to build it.
+ */
+export async function brandingOrEmpty(
+  cfg: SupabaseConfig,
+  companyId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<CompanyBranding> {
+  try {
+    return await readCompanyBranding(cfg, companyId, fetchImpl);
+  } catch {
+    console.error(
+      `[offers/pdf] company branding could not be read for company ${companyId}; building without it`,
+    );
+    return {};
+  }
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -296,18 +317,7 @@ export async function handleOfferPdf(request: Request): Promise<Response> {
     collectSnapshotAssetPaths(snapshot as never),
   );
 
-  let branding: CompanyBranding;
-  try {
-    branding = await readCompanyBranding(cfg, company.companyId);
-  } catch {
-    return json(
-      {
-        error: "read_failed",
-        message: "The company's branding could not be read, so the document was not built.",
-      },
-      502,
-    );
-  }
+  const branding: CompanyBranding = await brandingOrEmpty(cfg, company.companyId);
 
   let buffer: ArrayBuffer;
   try {

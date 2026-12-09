@@ -11,6 +11,7 @@ import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  brandingOrEmpty,
   handleOfferPdf,
   imageFormat,
   imageSize,
@@ -278,5 +279,23 @@ describe("the company's branding on a server-built document", () => {
         throw new Error("offline");
       }),
     ).rejects.toThrow();
+  });
+
+  it("still builds the document when the branding cannot be read, and says so in the log", async () => {
+    // The reader throws, but the export path must not lose the PDF over it: a database
+    // blip would otherwise take away the ability to send an offer.
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const branding = await brandingOrEmpty(CFG, "c-1", async () => json({ message: "boom" }, 500));
+    expect(branding).toEqual({});
+    expect(logged).toHaveBeenCalled();
+    expect(String(logged.mock.calls[0]?.[0] ?? "")).toContain("building without it");
+    logged.mockRestore();
+  });
+
+  it("keeps the branding when the read works", async () => {
+    const branding = await brandingOrEmpty(CFG, "c-1", async () =>
+      json([{ settings: { branding: { companyName: "Palm Estates" } } }]),
+    );
+    expect(branding).toEqual({ companyName: "Palm Estates" });
   });
 });
