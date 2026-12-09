@@ -22,6 +22,15 @@ export type AiCaller = {
 export type AiRejection = {
   status: number;
   message: string;
+  /** A stable name the browser turns into the sentence it shows, so each refusal reads as itself. */
+  code:
+    | "auth_required"
+    | "session_expired"
+    | "no_company"
+    | "database_unconfigured"
+    | "rate_limited"
+    | "model_not_allowed"
+    | "invalid_input";
   retryAfterSeconds?: number;
 };
 
@@ -82,6 +91,7 @@ export function checkAiLimits(caller: AiCaller, now = Date.now()): AiRejection |
   if (!perUser.ok) {
     return {
       status: 429,
+      code: "rate_limited",
       message: `You have used the AI ${AI_LIMITS.userPerWindow} times in the last ten minutes. Try again in ${Math.ceil(perUser.retryAfterSeconds / 60)} minute(s).`,
       retryAfterSeconds: perUser.retryAfterSeconds,
     };
@@ -96,6 +106,7 @@ export function checkAiLimits(caller: AiCaller, now = Date.now()): AiRejection |
   if (!perCompany.ok) {
     return {
       status: 429,
+      code: "rate_limited",
       message: `Your company has used the AI ${AI_LIMITS.companyPerWindow} times in the last ten minutes. Try again in ${Math.ceil(perCompany.retryAfterSeconds / 60)} minute(s).`,
       retryAfterSeconds: perCompany.retryAfterSeconds,
     };
@@ -120,6 +131,7 @@ export function checkCompanyDayQuota(companyId: string, now = Date.now()): AiRej
   if (perDay.ok) return null;
   return {
     status: 429,
+    code: "rate_limited",
     message: `Your company has used the AI ${AI_LIMITS.companyPerDay} times today. The allowance starts again after midnight UTC.`,
     retryAfterSeconds: perDay.retryAfterSeconds,
   };
@@ -132,10 +144,14 @@ export function checkCompanyDayQuota(companyId: string, now = Date.now()): AiRej
 export function modelRejection(model: string): AiRejection | null {
   const clean = model.trim();
   if (!clean) {
-    return { status: 400, message: "Choose a model before asking the AI to run." };
+    return { status: 400, code: "invalid_input", message: "Choose a model before asking the AI to run." };
   }
   if (!OPENROUTER_MODELS.some((entry) => entry.id === clean)) {
-    return { status: 400, message: `Model "${clean}" is not on the workspace allow-list.` };
+    return {
+      status: 400,
+      code: "model_not_allowed",
+      message: `Model "${clean}" is not on the workspace allow-list.`,
+    };
   }
   return null;
 }
@@ -158,13 +174,14 @@ export async function resolveAiCaller(input: {
   if (!input.url || !input.anonKey) {
     return {
       status: 503,
+      code: "database_unconfigured",
       message: "AI is not available: the workspace database is not configured on this server.",
     };
   }
   const header = input.request.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
   if (!token) {
-    return { status: 401, message: "Sign in to use the AI features." };
+    return { status: 401, code: "auth_required", message: "Sign in to use the AI features." };
   }
   let userId = "";
   try {
@@ -172,13 +189,17 @@ export async function resolveAiCaller(input: {
       headers: { apikey: input.anonKey, Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8_000),
     });
-    if (!res.ok) return { status: 401, message: "Your session has expired. Sign in again." };
+    if (!res.ok) {
+      return { status: 401, code: "session_expired", message: "Your session has expired. Sign in again." };
+    }
     const user = (await res.json()) as { id?: string };
     userId = user?.id ?? "";
   } catch {
-    return { status: 502, message: "Could not verify your session. Try again." };
+    return { status: 502, code: "session_expired", message: "Could not verify your session. Try again." };
   }
-  if (!userId) return { status: 401, message: "Your session has expired. Sign in again." };
+  if (!userId) {
+    return { status: 401, code: "session_expired", message: "Your session has expired. Sign in again." };
+  }
 
   let companyId = "";
   try {
@@ -189,14 +210,18 @@ export async function resolveAiCaller(input: {
         signal: AbortSignal.timeout(8_000),
       },
     );
-    if (!res.ok) return { status: 502, message: "Could not read your company. Try again." };
+    if (!res.ok) return { status: 502, code: "no_company", message: "Could not read your company. Try again." };
     const rows = (await res.json()) as Array<{ company_id?: string }>;
     companyId = rows[0]?.company_id ?? "";
   } catch {
-    return { status: 502, message: "Could not read your company. Try again." };
+    return { status: 502, code: "no_company", message: "Could not read your company. Try again." };
   }
   if (!companyId) {
-    return { status: 403, message: "Your account is not in a company yet, so the AI is not available." };
+    return {
+      status: 403,
+      code: "no_company",
+      message: "Your account is not in a company yet, so the AI is not available.",
+    };
   }
   return { userId, companyId };
 }

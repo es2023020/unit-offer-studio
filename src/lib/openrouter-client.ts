@@ -22,6 +22,52 @@ async function aiAuthHeaders(): Promise<Record<string, string>> {
   }
 }
 
+/**
+ * What the screen says when the AI route refuses.
+ *
+ * The route answers with a code as well as a message. Each code is a different
+ * situation with a different next step: sign in again, wait for the allowance,
+ * pick another model, try a smaller file, or accept that the model's answer could
+ * not be read. Turning them all into one sentence is how a signed-out import once
+ * looked like a broken parser.
+ */
+export function describeAiFailure(status: number, body: unknown): string {
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const code = typeof record["code"] === "string" ? record["code"] : "";
+  const message = typeof record["error"] === "string" ? record["error"] : "";
+  switch (code) {
+    case "auth_required":
+    case "session_expired":
+      return "Your session has expired. Sign in again, then retry the import. Nothing was saved.";
+    case "rate_limited":
+      return message || "The AI allowance is used up for now. Try again in a few minutes.";
+    case "no_company":
+    case "database_unconfigured":
+    case "key_missing":
+      return message || "The AI is not available on this workspace yet. Ask your administrator.";
+    case "file_too_large":
+      return message || "That file is larger than the 8 MB limit. Upload a smaller file, or paste the terms as text.";
+    case "model_not_allowed":
+      return message || "That model is not offered on this workspace. Pick another one in Settings.";
+    case "invalid_input":
+      return message || "The import request was incomplete. Paste the terms or attach a file, then try again.";
+    case "plan_unreadable":
+      return message || "The model's answer could not be read as a payment schedule. Try again, or switch model.";
+    case "model_not_json":
+      return message || "The model answered with prose instead of JSON. Try again, or switch model.";
+    case "units_unreadable":
+    case "project_unreadable":
+      return message || "The model's answer could not be read. Try again, or switch model.";
+    case "upstream_unreachable":
+    case "upstream_failed":
+      return message || "The AI provider did not answer. Try again in a moment.";
+    default:
+      break;
+  }
+  if (message) return message;
+  return `The AI request failed (HTTP ${status}). Try again.`;
+}
+
 export async function fetchOpenRouterStatus(): Promise<OpenRouterStatusResponse> {
   const response = await fetch("/api/openrouter/status", {
     headers: { "X-Requested-With": "UnitOfferStudio", ...(await aiAuthHeaders()) },
@@ -35,27 +81,30 @@ export async function fetchOpenRouterStatus(): Promise<OpenRouterStatusResponse>
 export async function runOpenRouterTask(
   payload: OpenRouterCompleteRequest,
 ): Promise<OpenRouterCompleteResponse> {
-  const response = await fetch("/api/openrouter/complete", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "UnitOfferStudio",
-      ...(await aiAuthHeaders()),
-    },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetch("/api/openrouter/complete", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "UnitOfferStudio",
+        ...(await aiAuthHeaders()),
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(
+      "Could not reach the app's AI route. Check your connection, then try again. Nothing was saved.",
+    );
+  }
 
   const body = (await response.json().catch(() => null)) as
     | OpenRouterCompleteResponse
-    | { error?: string }
+    | { error?: string; code?: string }
     | null;
 
   if (!response.ok) {
-    const msg =
-      body && "error" in body && typeof body.error === "string"
-        ? body.error
-        : `OpenRouter request failed (HTTP ${response.status}).`;
-    throw new Error(msg);
+    throw new Error(describeAiFailure(response.status, body));
   }
   if (!body || !("task" in body)) {
     throw new Error("Unexpected response format from the AI service.");

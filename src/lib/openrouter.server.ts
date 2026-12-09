@@ -238,10 +238,175 @@ function rejectionResponse(rejection: AiRejection): Response {
     "cache-control": "no-store",
   };
   if (rejection.retryAfterSeconds) headers["retry-after"] = String(rejection.retryAfterSeconds);
-  return new Response(JSON.stringify({ error: rejection.message }), {
+  return new Response(JSON.stringify({ error: rejection.message, code: rejection.code }), {
     status: rejection.status,
     headers,
   });
+}
+
+/**
+ * A failure the browser can name.
+ *
+ * Every refusal carries a code, because the screen has to say what happened: not
+ * signed in, out of allowance, file too big, the model's answer unreadable, or
+ * terms that are not a payment plan at all. One generic sentence for all of them
+ * leaves the person guessing at their own document.
+ */
+function fail(code: string, message: string, status: number): Response {
+  return new Response(JSON.stringify({ error: message, code }), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+function toNumberOrNull(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const cleaned = value.replace(/[%\s]/g, "").replace(/,/g, "");
+    if (!cleaned) return null;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function toBooleanFlag(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") return /^(true|yes|1)$/i.test(value.trim());
+  return false;
+}
+
+/**
+ * A model writes "15%" or "true" as readily as 15 or true, and it drops a flag it
+ * considers obvious. Cleaning those into the stored shape is not guessing: the
+ * meaning is the one the answer already carries. Only the fields that exist are
+ * cleaned, so a genuinely wrong answer still fails and still gets named.
+ */
+function normalizeScheduleRow(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const row = raw as Record<string, unknown>;
+  const remainder = toBooleanFlag(row["remainder"]);
+  const deliveryMilestone = toBooleanFlag(row["deliveryMilestone"] ?? row["delivery_milestone"]);
+  const percentage = remainder ? null : toNumberOrNull(row["percentage"]);
+  const timingRaw =
+    typeof row["timingMode"] === "string" ? String(row["timingMode"]).trim().toLowerCase() : "";
+  const timingMode = ["sequence", "immediate", "months_after_start", "custom_date"].includes(timingRaw)
+    ? timingRaw
+    : undefined;
+  const offsetMonths = toNumberOrNull(row["offsetMonths"]);
+  const installments = toNumberOrNull(row["installments"]) ?? 1;
+  const label = typeof row["label"] === "string" ? row["label"].trim() : String(row["label"] ?? "").trim();
+  const customDate = typeof row["customDate"] === "string" ? row["customDate"].trim() : "";
+  return {
+    label,
+    percentage,
+    installments: Math.max(1, Math.round(installments)),
+    remainder,
+    deliveryMilestone,
+    ...(timingMode ? { timingMode } : {}),
+    ...(offsetMonths !== null ? { offsetMonths: Math.max(0, Math.round(offsetMonths)) } : {}),
+    ...(customDate ? { customDate } : {}),
+  };
+}
+
+function normalizePlanCandidate(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const plan = raw as Record<string, unknown>;
+  const rowsRaw = plan["scheduleRows"] ?? plan["schedule_rows"];
+  const num = (key: string, alternate?: string) =>
+    toNumberOrNull(plan[key] ?? (alternate ? plan[alternate] : undefined));
+  const text = (key: string) =>
+    typeof plan[key] === "string" && String(plan[key]).trim() ? String(plan[key]).trim() : undefined;
+  const discount = num("discountPercent", "discount_percent");
+  const months = num("monthsBetweenInstallments", "months_between_installments");
+  const garage = num("garageInstallments", "garage_installments");
+  const down = num("downPaymentPercent", "down_payment_percent");
+  const years = num("years");
+  const handover = num("handoverYear", "handover_year");
+  return {
+    ...(text("name") ? { name: text("name") } : {}),
+    ...(discount !== null ? { discountPercent: discount } : {}),
+    ...(months !== null ? { monthsBetweenInstallments: months } : {}),
+    ...(garage !== null ? { garageInstallments: garage } : {}),
+    ...(text("startDate") ? { startDate: text("startDate") } : {}),
+    ...(text("validityEnd") ? { validityEnd: text("validityEnd") } : {}),
+    ...(down !== null ? { downPaymentPercent: down } : {}),
+    ...(years !== null ? { years } : {}),
+    ...(handover !== null ? { handoverYear: handover } : {}),
+    ...(text("extraTerm") ? { extraTerm: text("extraTerm") } : {}),
+    scheduleRows: Array.isArray(rowsRaw) ? rowsRaw.map(normalizeScheduleRow) : rowsRaw,
+  };
+}
+
+/**
+ * Each plan is judged on its own. A document that states three alternatives and
+ * has one unreadable row in the third should still give him the first two, with
+ * the third named as the one that could not be read.
+ */
+function parseStatedPlans(raw: unknown): {
+  plans: z.infer<typeof singlePlanSchema>[];
+  problems: string[];
+} {
+  const candidates: unknown[] = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { plans?: unknown }).plans)
+      ? ((raw as { plans: unknown[] }).plans as unknown[])
+      : [raw];
+  const plans: z.infer<typeof singlePlanSchema>[] = [];
+  const problems: string[] = [];
+  candidates.forEach((candidate, index) => {
+    const checked = singlePlanSchema.safeParse(normalizePlanCandidate(candidate));
+    if (checked.success) {
+      plans.push(checked.data);
+      return;
+    }
+    const issue = checked.error.issues[0];
+    const where = issue && issue.path.length ? issue.path.join(".") : "the plan";
+    problems.push(`plan ${index + 1}, ${where}: ${issue?.message ?? "did not validate"}`);
+  });
+  return { plans: plans.slice(0, 3), problems };
+}
+
+/** One more ask, quoting what was wrong, before the person is told it failed. */
+async function repairPlanAnswer(input: {
+  apiKey: string;
+  referer: string;
+  model: string;
+  messages: unknown;
+  previous: string;
+  problems: string[];
+}): Promise<string> {
+  const messages = Array.isArray(input.messages) ? input.messages : [];
+  try {
+    const res = await fetch(OPENROUTER_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": input.referer,
+        "X-Title": "Unit Offer Studio",
+      },
+      body: JSON.stringify({
+        model: input.model,
+        temperature: 0,
+        messages: [
+          ...messages,
+          { role: "assistant", content: input.previous },
+          {
+            role: "user",
+            content: `That answer did not validate: ${input.problems.join("; ")}. Return only the corrected JSON, same shape, no prose.`,
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!res.ok) return "";
+    const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    return json.choices?.[0]?.message?.content?.trim() ?? "";
+  } catch {
+    return "";
+  }
 }
 
 export async function handleOpenRouterRequest(request: Request): Promise<Response> {
@@ -270,11 +435,11 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   }
 
   if (request.method !== "POST" || url.pathname !== "/api/openrouter/complete") {
-    return jsonResponse({ error: "Not found." }, 404);
+    return fail("not_found", "Not found.", 404);
   }
 
   if (!verifySameOriginOrHeader(request)) {
-    return jsonResponse({ error: "Forbidden cross-origin request." }, 403);
+    return fail("forbidden_origin", "Forbidden cross-origin request.", 403);
   }
 
   // Who is asking, from their session: the company comes from their membership row,
@@ -288,25 +453,23 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   if ("status" in caller) return rejectionResponse(caller);
 
   if (!apiKey) {
-    return jsonResponse(
-      {
-        error:
-          "The AI key is not configured on the server. Add it to your environment secrets and restart.",
-      },
+    return fail(
+      "key_missing",
+      "The AI key is not configured on the server. Add it to your environment secrets and restart.",
       503,
     );
   }
 
   const contentLength = Number(request.headers.get("content-length") ?? "0");
   if (contentLength > MAX_REQUEST_BYTES) {
-    return jsonResponse({ error: "Uploaded payload exceeds the 8 MB AI limit." }, 413);
+    return fail("file_too_large", "Uploaded payload exceeds the 8 MB AI limit.", 413);
   }
 
   let rawBodyText: string;
   try {
     rawBodyText = await request.text();
   } catch {
-    return jsonResponse({ error: "Could not read request body." }, 400);
+    return fail("invalid_input", "Could not read request body.", 400);
   }
   if (Buffer.byteLength(rawBodyText, "utf8") > MAX_REQUEST_BYTES) {
     return jsonResponse({ error: "Uploaded payload exceeds the 8 MB AI limit." }, 413);
@@ -317,14 +480,15 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
     const json = JSON.parse(rawBodyText) as unknown;
     const checked = requestSchema.safeParse(json);
     if (!checked.success) {
-      return jsonResponse(
-        { error: checked.error.issues[0]?.message ?? "Invalid AI request payload." },
+      return fail(
+        "invalid_input",
+        checked.error.issues[0]?.message ?? "Invalid AI request payload.",
         400,
       );
     }
     parsedInput = checked.data;
   } catch {
-    return jsonResponse({ error: "Request body must be valid JSON." }, 400);
+    return fail("invalid_input", "Request body must be valid JSON.", 400);
   }
 
   const model = parsedInput.model || getDefaultModel();
@@ -351,8 +515,9 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
     textSections.push(`WORKSPACE CONTEXT JSON:\n${JSON.stringify(parsedInput.context, null, 2)}`);
   }
   if (!textSections.length && !parsedInput.imageDataUrls?.length) {
-    return jsonResponse(
-      { error: "Provide document text, an uploaded page/image, or offer context for AI processing." },
+    return fail(
+      "invalid_input",
+      "Provide document text, an uploaded page/image, or offer context for AI processing.",
       400,
     );
   }
@@ -404,7 +569,7 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
       cause instanceof Error && cause.name === "TimeoutError"
         ? "OpenRouter request timed out. Try a faster model or smaller file."
         : "Could not reach OpenRouter API.";
-    return jsonResponse({ error: message }, 502);
+    return fail("upstream_unreachable", message, 502);
   }
 
   if (!upstreamRes.ok) {
@@ -417,7 +582,7 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
     } catch {
       // ignore non-json upstream errors
     }
-    return jsonResponse({ error: errDetail }, upstreamRes.status >= 500 ? 502 : upstreamRes.status);
+    return fail("upstream_failed", errDetail, upstreamRes.status >= 500 ? 502 : upstreamRes.status);
   }
 
   let assistantText = "";
@@ -427,11 +592,11 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
     };
     assistantText = completion.choices?.[0]?.message?.content?.trim() ?? "";
   } catch {
-    return jsonResponse({ error: "Invalid response received from OpenRouter." }, 502);
+    return fail("upstream_failed", "Invalid response received from OpenRouter.", 502);
   }
 
   if (!assistantText) {
-    return jsonResponse({ error: "OpenRouter returned an empty completion." }, 502);
+    return fail("upstream_failed", "OpenRouter returned an empty completion.", 502);
   }
 
   if (parsedInput.task === "draft_offer_note" || parsedInput.task === "draft_client_message") {
@@ -447,8 +612,9 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   try {
     parsedJson = JSON.parse(stripJsonFences(assistantText)) as unknown;
   } catch {
-    return jsonResponse(
-      { error: "The selected model did not return valid structured JSON. Try again or switch model." },
+    return fail(
+      "model_not_json",
+      "The selected model answered with prose instead of JSON. Try again, or switch model.",
       422,
     );
   }
@@ -456,7 +622,7 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   if (parsedInput.task === "extract_project") {
     const checked = extractedProjectSchema.safeParse(parsedJson);
     if (!checked.success) {
-      return jsonResponse({ error: "Could not validate extracted project details." }, 422);
+      return fail("project_unreadable", "Could not validate extracted project details.", 422);
     }
     const cleanData: AiExtractedProject = {
       ...(checked.data.name ? { name: checked.data.name } : {}),
@@ -518,26 +684,40 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
       }
     }
     if (!validUnits.length) {
-      return jsonResponse(
-        { error: "No valid unit rows were found in the uploaded content." },
-        422,
-      );
+      return fail("units_unreadable", "No valid unit rows were found in the uploaded content.", 422);
     }
     return jsonResponse({ task: "extract_units", model, data: validUnits });
   }
 
-  const envelope = extractedPlanSchema.safeParse(parsedJson);
-  const single = envelope.success ? null : singlePlanSchema.safeParse(parsedJson);
-  const stated = envelope.success
-    ? envelope.data.plans
-    : single?.success
-      ? [single.data]
-      : null;
-  if (!stated) {
-    return jsonResponse(
-      { error: "Could not convert the text into a valid payment schedule structure." },
-      422,
-    );
+  const firstPass = parseStatedPlans(parsedJson);
+  let stated = firstPass.plans;
+  let problems = firstPass.problems;
+  if (!stated.length) {
+    const repaired = await repairPlanAnswer({
+      apiKey,
+      referer,
+      model,
+      messages: upstreamBody["messages"],
+      previous: assistantText,
+      problems,
+    });
+    if (repaired) {
+      try {
+        const retryPass = parseStatedPlans(JSON.parse(stripJsonFences(repaired)));
+        stated = retryPass.plans;
+        if (stated.length) problems = [];
+        else problems = retryPass.problems;
+      } catch {
+        problems = [...problems, "the corrected answer was not JSON"];
+      }
+    }
+    if (!stated.length) {
+      return fail(
+        "plan_unreadable",
+        `The AI's answer could not be read as a payment schedule (${problems[0] ?? "no reason given"}). Nothing was saved. Try again, or switch model.`,
+        422,
+      );
+    }
   }
   const cleanPlans: AiExtractedPlan[] = stated.map((p) => ({
     name: p.name,

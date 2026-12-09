@@ -161,6 +161,17 @@ function PlansPage() {
   // here until he picks one, and only the plan in the form is ever saved.
   const [planAlternatives, setPlanAlternatives] = useState<AiExtractedPlan[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
+  // What the importer read, held apart from the form so he can see it before saving
+  // and correct one row rather than pasting the whole document again.
+  const [dropActive, setDropActive] = useState(false);
+  const [lastExtraction, setLastExtraction] = useState<{
+    name: string;
+    downPaymentPercent: number | null;
+    years: number | null;
+    handoverYear: number | null;
+    extraTerm: string;
+    rows: PaymentScheduleRow[];
+  } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -501,6 +512,15 @@ function PlansPage() {
     // and the rows below never disagree. A document that only gives staged rows is
     // used as it states them, and the builder stays empty rather than guessing.
     const entry = entryFromExtraction(extracted, sampleUnit?.list_price ?? null, startDate);
+    setLastExtraction({
+      name: extracted.name ?? "",
+      downPaymentPercent:
+        typeof extracted.downPaymentPercent === "number" ? extracted.downPaymentPercent : null,
+      years: typeof extracted.years === "number" ? extracted.years : null,
+      handoverYear: typeof extracted.handoverYear === "number" ? extracted.handoverYear : null,
+      extraTerm: extracted.extraTerm ?? "",
+      rows: (entry ? entry.terms.rows : extracted.scheduleRows).map((row) => ({ ...row })),
+    });
     if (entry) {
       setQuickDownPercent(entry.input.downPaymentPercent);
       setQuickDownAmount("");
@@ -899,17 +919,35 @@ function PlansPage() {
           </div>
 
           <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
-                  <Sparkles aria-hidden="true" className="size-3.5" /> AI & File Plan Importer
-                </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  Paste developer payment terms or upload a PDF, screenshot, text, or JSON plan to
-                  auto-fill rules.
-                </p>
-              </div>
-              <label className="cursor-pointer">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                <Sparkles aria-hidden="true" className="size-3.5" /> Read a plan from a document
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Two ways in: drop the developer&rsquo;s document, or paste the terms. Either one
+                fills the builder below, and nothing is saved until you save it.
+              </p>
+            </div>
+            <div className="grid gap-3 lg:grid-cols-2">
+              <label
+                className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors ${
+                  dropActive
+                    ? "border-primary bg-primary/10"
+                    : "border-border bg-card hover:border-primary/50"
+                } ${aiBusy ? "opacity-60" : ""}`}
+                onDragLeave={() => setDropActive(false)}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  if (!aiBusy) setDropActive(true);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  setDropActive(false);
+                  if (aiBusy) return;
+                  const dropped = event.dataTransfer.files?.[0];
+                  if (dropped) void handleAiParsePlan(dropped);
+                }}
+              >
                 <input
                   accept=".pdf,application/pdf,image/*,.json,application/json,.txt,.csv"
                   className="sr-only"
@@ -921,30 +959,34 @@ function PlansPage() {
                   }}
                   type="file"
                 />
-                <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium hover:bg-muted whitespace-nowrap">
-                  <Upload aria-hidden="true" className="size-3.5" /> Upload PDF / Image / JSON
+                <Upload aria-hidden="true" className="size-4 text-primary" />
+                <span className="text-xs font-medium">
+                  {aiBusy ? "Reading the document…" : "Drop a PDF or screenshot here, or click to choose"}
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  PDF, screenshot (PNG/JPG), Word-free text, CSV, or a JSON plan. Up to 8 MB.
                 </span>
               </label>
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-              <Textarea
-                aria-label="Paste developer payment terms for AI parsing"
-                className="min-h-16 flex-1 bg-card text-xs"
-                onChange={(event) => setAiPlanText(event.target.value)}
-                placeholder="Example: 10% down payment on booking, 10% after 3 months, 60% over 12 quarterly installments, 20% at handover with 5% cash discount"
-                value={aiPlanText}
-              />
-              <Button
-                className="shrink-0 whitespace-nowrap"
-                disabled={aiBusy || !aiPlanText.trim()}
-                onClick={() => void handleAiParsePlan()}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <Sparkles aria-hidden="true" className="size-3.5" />{" "}
-                {aiBusy ? "Parsing…" : "AI Extract Rules"}
-              </Button>
+              <div className="flex flex-col gap-2">
+                <Textarea
+                  aria-label="Paste developer payment terms for AI parsing"
+                  className="min-h-24 flex-1 bg-card text-xs"
+                  onChange={(event) => setAiPlanText(event.target.value)}
+                  placeholder="Paste the terms as the developer wrote them. Example: 10% down payment on booking, 10% after 3 months, 60% over 12 quarterly installments, 20% at handover with 5% cash discount"
+                  value={aiPlanText}
+                />
+                <Button
+                  className="shrink-0 whitespace-nowrap"
+                  disabled={aiBusy || !aiPlanText.trim()}
+                  onClick={() => void handleAiParsePlan()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <Sparkles aria-hidden="true" className="size-3.5" />{" "}
+                  {aiBusy ? "Reading the terms…" : "Read the pasted terms"}
+                </Button>
+              </div>
             </div>
             {planAlternatives.length ? (
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card px-3 py-2">
@@ -968,6 +1010,99 @@ function PlansPage() {
               </div>
             ) : null}
           </div>
+
+          {lastExtraction ? (
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                    <CheckCircle2 aria-hidden="true" className="size-3.5" /> What the importer read
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Check it here first. Every row below can be corrected by hand, and nothing is
+                    saved until you save the plan.
+                  </p>
+                </div>
+                <Button
+                  onClick={() => {
+                    document
+                      .getElementById("plan-schedule-rows")
+                      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <Pencil aria-hidden="true" className="size-3.5" /> Edit the rows
+                </Button>
+              </div>
+              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4">
+                <div>
+                  <dt className="text-muted-foreground">Plan</dt>
+                  <dd className="font-medium">{lastExtraction.name || planName || "Unnamed"}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Down payment</dt>
+                  <dd className="font-medium tabular-nums">
+                    {lastExtraction.downPaymentPercent !== null
+                      ? `${lastExtraction.downPaymentPercent}%`
+                      : "Not stated"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Years</dt>
+                  <dd className="font-medium tabular-nums">
+                    {lastExtraction.years !== null ? lastExtraction.years : "Not stated"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Handover</dt>
+                  <dd className="font-medium tabular-nums">
+                    {lastExtraction.handoverYear !== null ? lastExtraction.handoverYear : "Not stated"}
+                  </dd>
+                </div>
+              </dl>
+              <div className="mt-3 overflow-x-auto rounded-lg border border-border/80 bg-card">
+                <table className="w-full min-w-[520px] text-left text-xs tabular-nums">
+                  <thead className="border-b border-border/80 bg-muted/50 text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-1.5 font-medium">Row</th>
+                      <th className="px-3 py-1.5 font-medium text-right">Share</th>
+                      <th className="px-3 py-1.5 font-medium text-right">Installments</th>
+                      <th className="px-3 py-1.5 font-medium">Timing</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/80">
+                    {lastExtraction.rows.map((row, index) => (
+                      <tr key={`read-row-${index}`}>
+                        <td className="px-3 py-1.5">{row.label || `Row ${index + 1}`}</td>
+                        <td className="px-3 py-1.5 text-right">
+                          {row.remainder ? "Remainder" : `${(row.percentage ?? 0).toFixed(2)}%`}
+                        </td>
+                        <td className="px-3 py-1.5 text-right">{row.installments}</td>
+                        <td className="px-3 py-1.5">
+                          {row.deliveryMilestone
+                            ? "At delivery"
+                            : row.timingMode === "months_after_start" && row.offsetMonths
+                              ? `${row.offsetMonths} months after the first payment`
+                              : row.timingMode === "custom_date" && row.customDate
+                                ? `On ${row.customDate}`
+                                : row.timingMode === "immediate"
+                                  ? "On booking"
+                                  : "In sequence"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {lastExtraction.extraTerm ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Also stated, kept as written: <span className="font-medium">{lastExtraction.extraTerm}</span>
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Field label="Plan name">
@@ -1032,7 +1167,7 @@ function PlansPage() {
             </Field>
           </div>
 
-          <div>
+          <div id="plan-schedule-rows" className="scroll-mt-24">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-medium">Payment schedule rows</h3>
@@ -1488,7 +1623,9 @@ function PlansPage() {
             <CalendarClock aria-hidden="true" className="mx-auto size-8 text-muted-foreground" />
             <p className="mt-3 font-medium">No payment plans</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Add payment plans to calculate offer installment schedules.
+              This project has no payment plan yet. Open the builder and either drop the
+              developer&rsquo;s document, paste the terms, or type the rows by hand. A plan is
+              needed before any offer can quote an installment schedule.
             </p>
             {isAdmin ? (
               // A page that says "no payment plans" with no way to make one reads

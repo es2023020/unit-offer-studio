@@ -118,7 +118,10 @@ describe("a signed-out caller", () => {
     const response = await handleOpenRouterRequest(completeRequest({}, null));
 
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "Sign in to use the AI features." });
+    expect(await response.json()).toEqual({
+      error: "Sign in to use the AI features.",
+      code: "auth_required",
+    });
     expect(calls).toHaveLength(0);
   });
 
@@ -140,6 +143,7 @@ describe("a signed-out caller", () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
       error: "AI is not available: the workspace database is not configured on this server.",
+      code: "database_unconfigured",
     });
     expect(calls).toHaveLength(0);
   });
@@ -197,6 +201,7 @@ describe("which company the caller is spending from", () => {
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({
       error: "Your account is not in a company yet, so the AI is not available.",
+      code: "no_company",
     });
     expect(calls).toHaveLength(0);
   });
@@ -310,6 +315,7 @@ describe("the model allow-list", () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
       error: 'Model "evil/expensive-model" is not on the workspace allow-list.',
+      code: "model_not_allowed",
     });
     expect(calls).toHaveLength(0);
   });

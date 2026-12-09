@@ -379,6 +379,7 @@ describe("Workspace store, PDF generation & backup workflow", () => {
       expect(unconfiguredRes.status).toBe(503);
       expect(await unconfiguredRes.json()).toEqual({
         error: "AI is not available: the workspace database is not configured on this server.",
+        code: "database_unconfigured",
       });
 
       process.env["OPENROUTER_API_KEY"] = "test-placeholder-key";
