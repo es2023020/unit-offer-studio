@@ -43,21 +43,48 @@ import {
   hasServerSession,
   persistRows,
   replaceRowsForProject,
+  ServerWriteError,
   updateRow,
 } from "@/lib/workspace-write";
+import { isServingFromServer } from "@/lib/workspace-source";
+
+/**
+ * Whether this save has somewhere to go.
+ *
+ * While the workspace is served from the server, a save with no session changes
+ * nothing there: the browser's own copy would show the change until the next read
+ * replaced it with the server's row, which is a save that looks done and is not.
+ * So that case throws, and the screen says the change was not saved. In local mode
+ * there is no server to write to and the browser copy is the workspace, so the
+ * save stands and this returns false.
+ */
+async function mayWriteToServer(): Promise<boolean> {
+  if (await hasServerSession()) return true;
+  if (isServingFromServer()) {
+    throw new ServerWriteError(
+      "You are signed out, so this change was not saved. Sign in and try again.",
+      401,
+    );
+  }
+  return false;
+}
 
 async function persist(table: string, rows: Array<Record<string, unknown>>) {
-  if (!(await hasServerSession())) return;
+  if (!(await mayWriteToServer())) return;
   await persistRows(table, rows);
 }
 
-async function patch(table: string, id: string, values: Record<string, unknown>) {
-  if (!(await hasServerSession())) return;
-  await updateRow(table, id, values);
+async function patch<T extends Record<string, unknown>>(
+  table: string,
+  id: string,
+  values: Record<string, unknown>,
+): Promise<T | undefined> {
+  if (!(await mayWriteToServer())) return undefined;
+  return updateRow<T>(table, id, values as Partial<T>);
 }
 
 async function remove(table: string, id: string) {
-  if (!(await hasServerSession())) return;
+  if (!(await mayWriteToServer())) return;
   await deleteRow(table, id);
 }
 
@@ -152,11 +179,15 @@ export async function saveUnitRestore(unit: Unit): Promise<void> {
 }
 
 export async function saveProjectPatch(id: string, values: Record<string, unknown>): Promise<void> {
+  // The write comes first: a save that cannot reach the database throws here, and
+  // the store is left untouched so the panel cannot show a change that was refused.
+  const saved = await patch<Record<string, unknown>>("projects", id, values);
   updateProject(id, values as never);
-  await patch("projects", id, values);
-  // While the store serves the database's rows, the local update above is not
-  // what the screen reads. Re-read them once the write returns, so a panel cannot
-  // contradict the toast that just said the upload worked.
+  // The row the server returns is the truth. Applying it now means a panel cannot
+  // lag the write in either direction: not still showing "no master plan" after an
+  // upload, and not still showing the old plan after a removal. The re-read below
+  // stays as the backstop for everything else the row carries.
+  if (saved && typeof saved === "object") updateProject(id, saved as never);
   await refreshWorkspace(0);
 }
 
