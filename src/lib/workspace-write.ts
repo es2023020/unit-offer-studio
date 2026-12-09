@@ -7,6 +7,7 @@
  * can offer a sign-in instead of a retry that cannot work.
  */
 import { getSupabaseClient } from "@/lib/supabase";
+import { isEmptyBranding, type CompanyBranding } from "@/lib/company-branding";
 import { refreshWorkspace } from "@/lib/workspace-store";
 
 /**
@@ -423,11 +424,19 @@ export function companySettingsPayload(settings: {
   defaultOfferValidityDays?: number;
   aiModel?: string;
   aiLanguage?: string;
+  branding?: CompanyBranding;
 }): Record<string, unknown> {
-  return {
+  const payload: Record<string, unknown> = {
     companyName: settings.companyName,
     defaultOfferValidityDays: settings.defaultOfferValidityDays,
     aiModel: settings.aiModel,
     aiLanguage: settings.aiLanguage,
   };
+  // Branding goes up only when the company has actually set some. The write replaces
+  // the whole settings object, so leaving the key out is also how a company clears
+  // its branding: no key, no branding, and the documents go back to what they were.
+  if (settings.branding && !isEmptyBranding(settings.branding)) {
+    payload["branding"] = settings.branding;
+  }
+  return payload;
 }

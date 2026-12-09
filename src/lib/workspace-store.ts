@@ -4,6 +4,7 @@ import {
   type PaymentScheduleRow,
 } from "@/lib/offer-engine";
 import { withOnlyEnteredFacts } from "@/lib/offer-dossier-facts";
+import type { CompanyBranding } from "@/lib/company-branding";
 import type { ExtraCost } from "@/lib/offer-extra-costs";
 import { LEGACY_PAGE_TYPE_TO_SLOT, type StaticSlotKey } from "@/lib/proposal-sequence";
 import { deleteRow, hasServerSession, writesPending } from "@/lib/workspace-write";
@@ -377,6 +378,11 @@ export type WorkspaceSettings = {
   theme: "light" | "dark";
   aiModel?: string;
   aiLanguage?: string;
+  /**
+   * The company's own mark, colours and footer line. Absent means the company has
+   * set none, and every document keeps the look it had before branding existed.
+   */
+  branding?: CompanyBranding;
 };
 
 export type WorkspaceData = {
