@@ -1,3 +1,4 @@
+import { bedroomsValue, layoutFact } from "@/lib/unit-facts";
 import { advisorLine, salesDeskLine, trackRecordItems } from "@/lib/offer-copy";
 import { extraCostsCaption, normaliseExtraCosts, splitExtraCosts } from "@/lib/offer-extra-costs";
 import { priceBreakdown } from "@/lib/price-breakdown";
@@ -1019,7 +1020,7 @@ function drawCoverPage(
   const factW = (panelX - 10 - m) / 4;
   const facts: Array<[string, string]> = [
     ["Unit", snapshot.unit.code || "—"],
-    ["Layout", `${snapshot.unit.area} m² · ${snapshot.unit.bedrooms} bed`],
+    ["Layout", layoutFact(snapshot.unit.area, snapshot.unit.bedrooms)],
     ["Floor", snapshot.unit.floor || "—"],
     [
       "Delivery",
@@ -2327,7 +2328,7 @@ function drawUnitMasterPlanPage(
       ["Floor", snapshot.unit.floor || ""],
       ["Door number", snapshot.unit.unitNumber || ""],
       ["Total area", `${snapshot.unit.area} m²`],
-      ["Bedrooms", String(snapshot.unit.bedrooms)],
+      ["Bedrooms", bedroomsValue(snapshot.unit.bedrooms)],
       ["Bathrooms", rawUnit["bathrooms"] ? String(rawUnit["bathrooms"]) : ""],
       [
         "Terrace",
@@ -3782,7 +3783,8 @@ export async function buildInventoryPdfDocument(
     doc.text(unit.floor || "—", M + 98, y + 4.9, { maxWidth: 14 });
     doc.setTextColor(...INK);
     doc.text(`${unit.area} m²`, M + 124, y + 4.9, { align: "right" });
-    doc.text(String(unit.bedrooms), M + 138, y + 4.9, { align: "right" });
+    // A blank cell where the sheet states no count, never a 0.
+    doc.text(bedroomsValue(unit.bedrooms), M + 138, y + 4.9, { align: "right" });
     doc.setTextColor(...MUTED);
     doc.text(unit.finishing || "—", M + 144, y + 4.9, { maxWidth: 35 });
     doc.text(unit.delivery_period || "—", M + 182, y + 4.9, { maxWidth: 24 });

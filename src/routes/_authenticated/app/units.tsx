@@ -1,3 +1,4 @@
+import { unitListFact } from "@/lib/unit-facts";
 import * as React from "react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
@@ -2051,9 +2052,7 @@ function UnitsPage() {
                       ) : null}
                     </td>
                     <td className="px-4 py-3.5 tabular-nums">
-                      <span>
-                        {unit.area} m² · {unit.bedrooms} bd
-                      </span>
+                      <span>{unitListFact(unit.area, unit.bedrooms)}</span>
                       {unit.finishing || unit.delivery_period ? (
                         <span className="mt-0.5 block text-xs text-muted-foreground">
                           {[unit.finishing, unit.delivery_period].filter(Boolean).join(" · ")}
