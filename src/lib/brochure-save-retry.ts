@@ -15,6 +15,8 @@
  * the sentence, which sanitising does not touch.
  */
 export const PROVENANCE_COLUMN = "field_sources";
+/** The brochure page's own words, added with its own migration. */
+export const PAGE_TEXT_COLUMN = "text";
 
 export type WriteFailureShape = { code?: string | undefined; column?: string | undefined };
 
@@ -34,4 +36,20 @@ export function shouldRetryWithoutProvenance(
 ): boolean {
   if (!hasProvenance) return false;
   return failure.code === "unknown_column" && failure.column === PROVENANCE_COLUMN;
+}
+
+/**
+ * The same guard for the page's text.
+ *
+ * The column arrives with a migration too, and a project imported before it was applied
+ * must still save its pages: the images are the brochure. The text is what lets a spread
+ * be filled from the developer's own words later, so it is worth keeping - but never at
+ * the cost of the pages themselves.
+ */
+export function shouldRetryWithoutPageText(
+  failure: WriteFailureShape,
+  hasPageText: boolean,
+): boolean {
+  if (!hasPageText) return false;
+  return failure.code === "unknown_column" && failure.column === PAGE_TEXT_COLUMN;
 }

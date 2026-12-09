@@ -913,6 +913,7 @@ function ProjectsPage() {
         slot_key: StaticSlotKey | null;
         include_in_offer: boolean;
         use_studio_layout: boolean;
+        text: string | null;
       }> = [];
       for (let index = 0; index < images.length; index += 1) {
         const image = images[index];
@@ -927,6 +928,10 @@ function ProjectsPage() {
           slot_key: slot,
           include_in_offer: slot != null,
           use_studio_layout: slot === "branded_apartments",
+          // The page's own words, kept with the page. They used to be read here, used to
+          // map the page and fill the project, and then thrown away - so a spread with no
+          // page of its own had nothing to print but what had been typed into it by hand.
+          text: (pageTexts[index] ?? "").trim() || null,
         });
         setNotice(brochureProgressNotice(number, images.length, "save"));
       }
@@ -955,7 +960,7 @@ function ProjectsPage() {
       const [
         { extractProjectFields },
         { planProjectFill },
-        { shouldRetryWithoutProvenance, writeFailureOf },
+        { shouldRetryWithoutProvenance, shouldRetryWithoutPageText, writeFailureOf },
         { brochureImportNotice },
       ] = await Promise.all([
         import("@/lib/brochure-fields"),
@@ -1053,7 +1058,7 @@ function ProjectsPage() {
         // The brochure's images are a bonus; the pages and the copy are the job.
       }
 
-      const written =
+      const written: BrochurePage[] =
         mode === "append"
           ? appendBrochurePages(projectId, rows)
           : replaceBrochurePages(projectId, rows);
@@ -1064,27 +1069,33 @@ function ProjectsPage() {
         brochure_pdf_path: originalPath,
         ...fillPatch,
       };
-      // field_sources arrives with a migration. Until it is applied the pages and
-      // the copy still have to save, so a refusal that says the column is missing
-      // is retried without the provenance and the notice says the page could not
-      // be recorded. The decision reads the server's error code, not its sentence:
-      // the sentence is sanitised, so the column name is not in it.
+      // Two columns arrive with their own migrations: field_sources, and the page's own
+      // text. Until either is applied the pages and the copy still have to save, so a
+      // refusal that names one of those columns is retried without it. The decision reads
+      // the server's error code, not its sentence: the sentence is sanitised, so the column
+      // name is not in it.
       let provenanceStored = Boolean(fillPatch["field_sources"]);
-      try {
-        persisted = await persistBrochurePages(projectId, written, projectFields);
-      } catch (cause) {
-        if (
-          !shouldRetryWithoutProvenance(
-            writeFailureOf(cause),
-            Boolean(fillPatch["field_sources"]),
-          )
-        ) {
+      let pageTextStored = rows.some((row) => Boolean(row.text));
+      let pageRows: BrochurePage[] = written;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          persisted = await persistBrochurePages(projectId, pageRows, projectFields);
+          break;
+        } catch (cause) {
+          const failure = writeFailureOf(cause);
+          if (provenanceStored && shouldRetryWithoutProvenance(failure, true)) {
+            const { field_sources: _dropped, ...withoutSources } = projectFields;
+            projectFields = withoutSources;
+            provenanceStored = false;
+            continue;
+          }
+          if (pageTextStored && shouldRetryWithoutPageText(failure, true)) {
+            pageRows = pageRows.map((row) => ({ ...row, text: null }));
+            pageTextStored = false;
+            continue;
+          }
           throw cause;
         }
-        const { field_sources: _dropped, ...withoutSources } = projectFields;
-        projectFields = withoutSources;
-        persisted = await persistBrochurePages(projectId, written, projectFields);
-        provenanceStored = false;
       }
       updateProject(projectId, projectFields as never);
       setNotice(

@@ -170,6 +170,19 @@ export function slotHasDeveloperCopy(key: StaticSlotKey): boolean {
   return Boolean(SLOT_COPY[key]?.length);
 }
 
+/**
+ * Whether this project may print the paragraphs in this file at all.
+ *
+ * They are Palm Hills' own sentences about Badya, so they belong to Palm Hills' projects
+ * and to nothing else. `applyDeveloperCopy` has always refused them under another
+ * developer's name; anything that asks whether a spread has copy has to ask this first,
+ * or it answers for a project the copy will never reach.
+ */
+export function developerCopyApplies(project?: Record<string, unknown> | null): boolean {
+  if (!project) return false;
+  return isPalmHills(project);
+}
+
 export type DeveloperCopyResult = {
   dossier: Record<string, unknown>;
   /** Sources printed under the page, one per paragraph actually used. */

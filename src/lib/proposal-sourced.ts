@@ -50,10 +50,26 @@ function hasContent(value: unknown): boolean {
  * True when the spread has something sourced to print. Asset paths count, because a
  * published image is the developer's own material.
  */
+export type SourcedContentExtra = {
+  projectLogoPath?: string | null;
+  masterPlanPath?: string | null;
+  floorPlanPath?: string | null;
+  /**
+   * Whether this project may print the developer's own brochure paragraphs (see
+   * `developerCopyApplies`). Default false: a spread is only backed by that copy when the
+   * copy will actually reach the page.
+   */
+  developerCopy?: boolean;
+};
+
+/**
+ * True when the spread has something sourced to print. Asset paths count, because a
+ * published image is the developer's own material.
+ */
 export function slotHasSourcedContent(
   key: StaticSlotKey,
   dossier: Record<string, unknown>,
-  extra: { projectLogoPath?: string | null; masterPlanPath?: string | null; floorPlanPath?: string | null } = {},
+  extra: SourcedContentExtra = {},
 ): boolean {
   // The cover is structural, not content: it names the buyer, carries the reference and
   // states the validity. It never drops, whatever the dossier holds.
@@ -62,8 +78,12 @@ export function slotHasSourcedContent(
   // partnership on this city - which the page supplies from the developer's disclosures.
   // It never depends on brochure copy, so it never drops for want of it.
   if (key === "about_developer") return true;
-  // The developer's brochure backs these spreads, so their own paragraph is sourced copy.
-  if (slotHasDeveloperCopy(key)) return true;
+  // The developer's brochure backs these spreads, so their own paragraph is sourced copy -
+  // but only on the developer whose brochure those paragraphs came from. Answering yes for
+  // every project is how a spread with a title, one line and an empty image frame shipped
+  // in a client copy: the copy it was counting on is refused under another developer's
+  // name, so nothing was left to print.
+  if (extra.developerCopy && slotHasDeveloperCopy(key)) return true;
   if (key === "overview" && extra.masterPlanPath) return true;
   if (key === "floor_plan" as never) return Boolean(extra.floorPlanPath);
   const fields = SLOT_FIELDS[key] ?? [];

@@ -6,7 +6,7 @@ import { brochurePageSurvivesClientCopy, slotHasSourcedContent } from "@/lib/pro
 import { maintenanceQualifier, termQualifier, termsNote } from "@/lib/term-provenance";
 import { printableDossier } from "@/lib/dossier-sources";
 import { dossierAssetPaths } from "@/lib/asset-paths";
-import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS } from "@/lib/developer-copy";
+import { applyDeveloperCopy, DEVELOPER_PARAGRAPHS, developerCopyApplies } from "@/lib/developer-copy";
 import { stripInventedCopy } from "@/lib/offer-legacy-copy";
 import {
   handoverWords,
@@ -498,6 +498,57 @@ function drawGeneratedFooter(
       });
     }
   });
+}
+
+/**
+ * The last page of a copy that left spreads out.
+ *
+ * It prints the spreads the sequence has and this file does not, each with the reason, so
+ * the person handing the document over can answer "why are there only fifteen pages?"
+ * without opening the app.
+ */
+function drawCoverageNote(
+  doc: jsPDF,
+  page: PageFormat,
+  theme: Theme,
+  gaps: CoverageGap[],
+  printed: number,
+  planned: number,
+) {
+  const m = PAGE.margin;
+  const fullW = page.w - m * 2;
+  drawSpreadTitle(
+    doc,
+    page,
+    "What this file leaves out",
+    `The sequence has ${planned} spreads. This copy prints ${printed}. The ${
+      gaps.length === 1 ? "spread" : `${gaps.length} spreads`
+    } below had nothing sourced to print.`,
+    "Coverage",
+  );
+  let y = PAGE.contentTop + 30;
+  const limit = PAGE.contentBottom - 10;
+  for (const gap of gaps) {
+    if (y > limit - 12) break;
+    tracked(doc, theme, String(gap.slot).padStart(2, "0"), m, y, {
+      size: theme.size.eyebrow,
+      color: theme.color.brand,
+      charSpace: 0.8,
+    });
+    paragraph(doc, theme, gap.title, m + 14, y, fullW - 14, {
+      size: theme.size.h3,
+      role: "bold",
+      color: theme.color.ink,
+      maxLines: 1,
+    });
+    paragraph(doc, theme, gap.reason, m + 14, y + 7, fullW - 14, {
+      size: theme.size.small,
+      color: theme.color.muted,
+      maxLines: 2,
+    });
+    y += 17;
+    hairline(doc, m, y - 6, page.w - m, y - 6, theme.color.rule, 0.3);
+  }
 }
 
 /** The largest of `sizes` at which the text still sets on one line. */
@@ -1088,6 +1139,7 @@ export function clientCopyDroppedSpreads(
       readText(projectRecord, "master_plan_path") ||
       readText(projectRecord, "unnumbered_master_plan_path") ||
       null,
+    developerCopy: developerCopyApplies(projectRecord),
   };
   const dropped: Array<{ slot: number; title: string }> = [];
   for (const entry of pagePlan) {
@@ -1097,6 +1149,50 @@ export function clientCopyDroppedSpreads(
     dropped.push({ slot: slot?.slot ?? 0, title: slot?.title ?? entry.slotKey });
   }
   return dropped;
+}
+
+/**
+ * The spreads a client copy leaves out, with the reason each one is missing.
+ *
+ * The export used to drop them silently: a document numbered 1 / 15 when the sequence has
+ * 22 spreads left the salesperson holding it with no way to tell whether the app forgot a
+ * page or the project simply has nothing for it. The PDF now names them on its last page,
+ * from this list, so the answer travels with the file.
+ */
+export type CoverageGap = { slot: number; title: string; reason: string };
+
+export function coverageGaps(
+  pagePlan: OfferPagePlanEntry[],
+  printedPlan: OfferPagePlanEntry[],
+): CoverageGap[] {
+  const printed = new Set(printedPlan);
+  const gaps: CoverageGap[] = [];
+  for (const entry of pagePlan) {
+    if (printed.has(entry)) continue;
+    const slotKey = entry.kind === "brochure" || entry.kind === "studio_spread" ? entry.slotKey : null;
+    const slot = slotKey ? PROPOSAL_SLOTS.find((candidate) => candidate.key === slotKey) : undefined;
+    gaps.push({
+      slot: slot?.slot ?? entry.slot,
+      title:
+        slot?.title ??
+        (entry.kind === "payment_plan_comparison" ? "Payment plan comparison" : "Payment plan"),
+      reason: coverageReason(entry),
+    });
+  }
+  return gaps.sort((a, b) => a.slot - b.slot);
+}
+
+function coverageReason(entry: OfferPagePlanEntry): string {
+  switch (entry.kind) {
+    case "brochure":
+      return "Its brochure page could not be loaded.";
+    case "studio_spread":
+      return "The brochure has no page for it, and the project has no copy of its own.";
+    case "payment_plan_comparison":
+      return "This offer carries one payment schedule, so there is nothing to compare.";
+    default:
+      return "Nothing was sourced for it.";
+  }
 }
 
 export function brandInitials(name: string): string {
@@ -3326,6 +3422,7 @@ export async function buildOfferPdfDocument(
           readText(projectRecord, "master_plan_path") ||
           readText(projectRecord, "unnumbered_master_plan_path") ||
           null,
+        developerCopy: developerCopyApplies(projectRecord),
       });
     }
     // A brochure page that failed to load is not a page: drop it like any unsourced spread.
@@ -3334,9 +3431,12 @@ export async function buildOfferPdfDocument(
     }
     return true;
   });
-  droppedSpreads = pagePlan.length - printedPlan.length;
-  printedSpreadTotal = printedPlan.length;
-  sequenceShrank = printedSpreadTotal !== pagePlan.length;
+  const omitted = pagePlan.filter((entry) => !printedPlan.includes(entry));
+  droppedSpreads = omitted.length;
+  // The coverage note is a page of the document, so it is counted in the folio: a reader
+  // who holds a file numbered 1 / 16 must be able to turn to page 16.
+  printedSpreadTotal = printedPlan.length + (omitted.length > 0 ? 1 : 0);
+  sequenceShrank = printedPlan.length !== pagePlan.length;
 
   printedPageNumbers.clear();
   for (const entry of printedPlan) {
@@ -3464,6 +3564,29 @@ export async function buildOfferPdfDocument(
         drawGeneratedFooter(doc, page, offer, brandColor, spreadLabel);
         break;
     }
+  }
+
+  // The file says what it does not contain. A reader who counts pages must never have to
+  // guess whether a spread was dropped or never existed.
+  if (omitted.length > 0) {
+    openPage();
+    pageChrome.section = "Coverage";
+    drawMasthead(doc, page);
+    drawCoverageNote(
+      doc,
+      page,
+      offerTheme,
+      coverageGaps(pagePlan, printedPlan),
+      printedPlan.length,
+      pagePlan.length,
+    );
+    drawGeneratedFooter(
+      doc,
+      page,
+      offer,
+      brandColor,
+      `Spread ${printedSpreadTotal} / ${printedSpreadTotal}`,
+    );
   }
 
   // One assertion for the whole document: no page may carry text below its footer line.

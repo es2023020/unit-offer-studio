@@ -195,6 +195,12 @@ export type BrochurePage = {
   include_in_offer: boolean;
   /** When true, overrides the uploaded brochure image with the structured Studio two-page spread (e.g. fixed Page 22). */
   use_studio_layout?: boolean;
+  /**
+   * The page's own words, read from the brochure on import. Null or absent means the page
+   * has not been read yet (a project imported before the column existed), not that the page
+   * is blank.
+   */
+  text?: string | null;
   created_at: string;
 };
 
