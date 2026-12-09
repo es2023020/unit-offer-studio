@@ -76,6 +76,20 @@ describe("filling a spread from the brochure's own words", () => {
     expect(sources["pools_gym_text"]).toBe(7);
   });
 
+  it("prints a sentence once, in the first spread that has a claim on it", () => {
+    // One sentence about the community pool used to fill the overview and the pools spread,
+    // and the reader met it twice in the same file.
+    const page = {
+      page_number: 6,
+      text: "The community pool opens at dawn. The gym has free weights and two studios.",
+    };
+    const { dossier } = fillSpreadsFromBrochure([page], {}, { slots: ["overview", "pools_gym"] });
+    const printed = [dossier["overview_text"], dossier["pools_gym_text"]]
+      .filter((value): value is string => typeof value === "string")
+      .join(" ");
+    expect(printed.split("The community pool opens at dawn.").length).toBe(2);
+  });
+
   it("skips a page whose text was never read", () => {
     const { filled } = fillSpreadsFromBrochure([{ page_number: 3, text: null }], {}, {
       slots: ["pools_gym"],

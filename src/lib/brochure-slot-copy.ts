@@ -27,9 +27,9 @@ export type BrochurePageForFill = {
 
 /** The dossier field each spread takes its paragraph from, and the words that belong to it. */
 const SLOT_COPY: Partial<Record<StaticSlotKey, { field: string; words: RegExp }>> = {
-  overview: { field: "overview_text", words: /master.?plan|community|development|project/i },
+  overview: { field: "overview_text", words: /master.?plan|development|project|city|acres/i },
   location: { field: "location_text", words: /location|minutes?|close to|near|adjacent|access/i },
-  facilities: { field: "facilities_intro", words: /amenit|facilit|club|park|community|services/i },
+  facilities: { field: "facilities_intro", words: /amenit|facilit|services/i },
   access: { field: "access_routes_note", words: /access|entrance|gate|route|road|highway/i },
   business_dining: {
     field: "business_park_text",
@@ -39,7 +39,7 @@ const SLOT_COPY: Partial<Record<StaticSlotKey, { field: string; words: RegExp }>
     field: "entertainment_area_text",
     words: /entertainment|cinema|theat|arena|event|leisure/i,
   },
-  clubhouse: { field: "clubhouse_text", words: /clubhouse|club house|residents/i },
+  clubhouse: { field: "clubhouse_text", words: /clubhouse|club house/i },
   pools_gym: { field: "pools_gym_text", words: /pool|swim|gym|fitness|sport/i },
   lounges_coworking: {
     field: "lounges_coworking_text",
@@ -108,6 +108,9 @@ export function fillSpreadsFromBrochure(
   const next: Record<string, unknown> = { ...dossier };
   const sources: Record<string, number> = {};
   const filled: FilledSpread[] = [];
+  // A sentence prints once. Without this, one sentence about the community pool fills the
+  // overview and the pools spread, and the reader meets it twice in the same file.
+  const used = new Set<string>();
 
   for (const slot of options.slots) {
     const spec = SLOT_COPY[slot];
@@ -118,7 +121,9 @@ export function fillSpreadsFromBrochure(
     for (const page of pages) {
       const text = typeof page.text === "string" ? page.text : "";
       if (!text.trim()) continue;
-      const matching = sentencesOf(text).filter((sentence) => spec.words.test(sentence));
+      const matching = sentencesOf(text).filter(
+        (sentence) => spec.words.test(sentence) && !used.has(sentence),
+      );
       if (!matching.length) continue;
       // The page that says the most about this spread is the one it belongs to.
       if (!best || matching.length > best.sentences.length) {
@@ -132,6 +137,7 @@ export function fillSpreadsFromBrochure(
     }
     if (!best) continue;
 
+    for (const sentence of best.sentences) used.add(sentence);
     next[spec.field] = best.sentences.join(" ");
     sources[spec.field] = best.page;
     // The picture the page prints is the picture the spread was missing. Only ever a
