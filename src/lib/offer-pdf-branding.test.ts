@@ -205,8 +205,7 @@ describe("a company with branding", () => {
     expect(theme).toEqual(["#1f4e79", null]);
   });
 
-  it("keeps the page count of the unbranded document", async () => {
-    const none = await render(undefined);
+  it("keeps the page count of the unbranded document", async () => {    const none = await render(undefined);
     const branded = await render({
       companyName: "Palm Estates",
       footerAddress: "12 Nile Street, Cairo",
@@ -214,5 +213,24 @@ describe("a company with branding", () => {
       primaryColor: "#112233",
     });
     expect(branded.doc.getNumberOfPages()).toBe(none.doc.getNumberOfPages());
+  });
+
+  it("drops the company name from the foot when the line would reach the spread number", async () => {
+    drawn.length = 0;
+    themeCalls.length = 0;
+    const offer = {
+      ...makeOffer(),
+      client_name: "Abdelrahman Mohamed El-Sayed Hussein Fahmy",
+    } as unknown as OfferRecord;
+    await buildOfferPdfDocument(offer, makeSnapshot(), { "assets/plate.png": PLATE }, {
+      imageLoader: (src: string | undefined) => loadDataUrlImage(src),
+      mode: "draft" as const,
+      branding: { companyName: "Palm Estates Real Estate Development" },
+    });
+    const footLines = drawn.filter((line) => line.includes("Valid until"));
+    expect(footLines.length).toBeGreaterThan(0);
+    expect(footLines.every((line) => !line.includes("Palm Estates"))).toBe(true);
+    // The cover still carries the name: the foot is the only place that gives way.
+    expect(drawn).toContain("Palm Estates Real Estate Development");
   });
 });

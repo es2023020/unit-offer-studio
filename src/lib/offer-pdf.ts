@@ -465,8 +465,12 @@ function drawGeneratedFooter(
   // into the spread number on the right.
   const footCompanyName = (companyBrandingRef.branding?.companyName ?? "").trim();
   const cappedCompanyName =
-    footCompanyName.length > 34 ? `${footCompanyName.slice(0, 33).trimEnd()}…` : footCompanyName;
-  const footFacts = cappedCompanyName ? [...facts, cappedCompanyName] : facts;
+    footCompanyName.length > 28 ? `${footCompanyName.slice(0, 27).trimEnd()}…` : footCompanyName;
+  const offeredFacts = cappedCompanyName ? [...facts, cappedCompanyName] : facts;
+  // A foot line that runs too long would reach the spread number on the right, so the
+  // company name is the part that gives way: the offer's own facts always print.
+  const footFacts =
+    cappedCompanyName && offeredFacts.join("   ·   ").length > 110 ? facts : offeredFacts;
   chromeText(() => {
     // Who prepared it: the offer's own agent, then the workspace profile. No name
     // baked into the source: this document is sent by whoever is selling.
@@ -984,14 +988,15 @@ function drawCoverPage(
   const companyFacts = companyFooterFacts(companyBrandingRef.branding);
   if (companyFacts.length > 0 || companyBrandingRef.logoImg) {
     const footY = 172;
-    hairline(doc, m, footY - 6, page.w - m, footY - 6, theme.color.rule, 0.3);
     let companyX = m;
     const companyLogo = companyBrandingRef.logoImg;
     if (companyLogo) {
-      const sized = fitInside(companyLogo.width, companyLogo.height, 34, 9);
-      doc.addImage(companyLogo.dataUrl, companyLogo.format, m, footY - 2 - sized.h, sized.w, sized.h);
+      const sized = fitInside(companyLogo.width, companyLogo.height, 34, 8);
+      doc.addImage(companyLogo.dataUrl, companyLogo.format, m, footY - 1 - sized.h, sized.w, sized.h);
       companyX = m + sized.w + 7;
     }
+    // The rule starts where the logo ends, so the company's mark is never crossed by it.
+    hairline(doc, companyX, footY - 12, page.w - m, footY - 12, theme.color.rule, 0.3);
     if (companyFacts.length > 0) {
       typeLine(doc, theme, companyFacts.join("   ·   "), companyX, footY, {
         size: theme.size.micro,
