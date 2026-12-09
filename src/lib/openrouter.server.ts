@@ -1,6 +1,12 @@
 import { z } from "zod";
 
 import {
+  checkAiLimits,
+  modelRejection,
+  resolveAiCaller,
+  type AiRejection,
+} from "@/lib/ai-guard.server";
+import {
   OPENROUTER_MODELS,
   type AiExtractedPlan,
   type AiExtractedProject,
@@ -216,21 +222,6 @@ function systemPromptFor(task: OpenRouterTask, language: string): string {
  * It stops a runaway client or a script hammering one instance; it is not a
  * billing system.
  */
-const AI_QUOTA_WINDOW_MS = 10 * 60 * 1000;
-const AI_QUOTA_MAX_REQUESTS = 30;
-
-type AiQuotaBucket = { count: number; resetAt: number };
-const aiQuotaBuckets = new Map<string, AiQuotaBucket>();
-
-function clientAddress(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return request.headers.get("x-real-ip")?.trim() || "unknown";
-}
-
 function supabaseServerConfig(): { url: string; anonKey: string } {
   const url = (process.env["SUPABASE_URL"] ?? "").trim().replace(/\/+$/, "");
   const anonKey = (
@@ -241,60 +232,16 @@ function supabaseServerConfig(): { url: string; anonKey: string } {
   return { url, anonKey };
 }
 
-async function verifyWorkspaceUser(
-  request: Request,
-): Promise<{ id: string } | null | Response> {
-  const { url, anonKey } = supabaseServerConfig();
-  if (!url || !anonKey) return null;
-
-  const header = request.headers.get("authorization") ?? "";
-  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-  if (!token) {
-    return jsonResponse({ error: "Sign in to use the AI features." }, 401);
-  }
-  try {
-    const res = await fetch(`${url}/auth/v1/user`, {
-      headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) {
-      return jsonResponse({ error: "Your session has expired. Sign in again." }, 401);
-    }
-    const user = (await res.json()) as { id?: string };
-    if (!user?.id) {
-      return jsonResponse({ error: "Your session has expired. Sign in again." }, 401);
-    }
-    return { id: user.id };
-  } catch {
-    return jsonResponse({ error: "Could not verify your session. Try again." }, 502);
-  }
-}
-
-function takeAiQuota(key: string): Response | null {
-  const now = Date.now();
-  const bucket = aiQuotaBuckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    aiQuotaBuckets.set(key, { count: 1, resetAt: now + AI_QUOTA_WINDOW_MS });
-    return null;
-  }
-  if (bucket.count >= AI_QUOTA_MAX_REQUESTS) {
-    const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-    return new Response(
-      JSON.stringify({
-        error: `AI request limit reached. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`,
-      }),
-      {
-        status: 429,
-        headers: {
-          "content-type": "application/json; charset=utf-8",
-          "cache-control": "no-store",
-          "retry-after": String(retryAfter),
-        },
-      },
-    );
-  }
-  bucket.count += 1;
-  return null;
+function rejectionResponse(rejection: AiRejection): Response {
+  const headers: Record<string, string> = {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  };
+  if (rejection.retryAfterSeconds) headers["retry-after"] = String(rejection.retryAfterSeconds);
+  return new Response(JSON.stringify({ error: rejection.message }), {
+    status: rejection.status,
+    headers,
+  });
 }
 
 export async function handleOpenRouterRequest(request: Request): Promise<Response> {
@@ -302,6 +249,18 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   const apiKey = process.env["OPENROUTER_API_KEY"]?.trim() ?? "";
 
   if (request.method === "GET" && url.pathname === "/api/openrouter/status") {
+    // The status route tells the caller which models exist, so it is for signed-in
+    // callers too once the workspace database is configured. Before that the app runs
+    // local-only and there is no session to check.
+    const statusConfig = supabaseServerConfig();
+    if (statusConfig.url && statusConfig.anonKey) {
+      const who = await resolveAiCaller({
+        request,
+        url: statusConfig.url,
+        anonKey: statusConfig.anonKey,
+      });
+      if ("status" in who) return rejectionResponse(who);
+    }
     const payload: OpenRouterStatusResponse = {
       configured: Boolean(apiKey),
       defaultModel: getDefaultModel(),
@@ -318,11 +277,15 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
     return jsonResponse({ error: "Forbidden cross-origin request." }, 403);
   }
 
-  const caller = await verifyWorkspaceUser(request);
-  if (caller instanceof Response) return caller;
-  const quotaKey = caller ? `user:${caller.id}` : `ip:${clientAddress(request)}`;
-  const quotaResponse = takeAiQuota(quotaKey);
-  if (quotaResponse) return quotaResponse;
+  // Who is asking, from their session: the company comes from their membership row,
+  // never from the request body, and there is no fallback to an IP address.
+  const serverConfig = supabaseServerConfig();
+  const caller = await resolveAiCaller({
+    request,
+    url: serverConfig.url,
+    anonKey: serverConfig.anonKey,
+  });
+  if ("status" in caller) return rejectionResponse(caller);
 
   if (!apiKey) {
     return jsonResponse(
@@ -365,12 +328,15 @@ export async function handleOpenRouterRequest(request: Request): Promise<Respons
   }
 
   const model = parsedInput.model || getDefaultModel();
-  if (!OPENROUTER_MODELS.some((entry) => entry.id === model)) {
-    return jsonResponse(
-      { error: `Model "${model}" is not on the workspace allow-list.` },
-      400,
-    );
-  }
+  // Checked before anything leaves the server: an unknown model name never reaches
+  // the provider, and never spends a call against the company's allowance.
+  const modelProblem = modelRejection(model);
+  if (modelProblem) return rejectionResponse(modelProblem);
+
+  // Counted here, not before the body is read: a request the allow-list rejects
+  // never spends a call against the person's or the company's allowance.
+  const limited = checkAiLimits(caller);
+  if (limited) return rejectionResponse(limited);
   const language = parsedInput.language || "English";
   const userContentParts: Array<
     | { type: "text"; text: string }

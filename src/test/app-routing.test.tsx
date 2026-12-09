@@ -367,6 +367,8 @@ describe("Workspace store, PDF generation & backup workflow", () => {
       );
       expect(csrfRes.status).toBe(403);
 
+      // No workspace database, so there is no session to check and no company to
+      // charge: the route refuses rather than falling back to the caller's address.
       const unconfiguredRes = await handleOpenRouterRequest(
         new Request("http://localhost:3000/api/openrouter/complete", {
           method: "POST",
@@ -375,16 +377,19 @@ describe("Workspace store, PDF generation & backup workflow", () => {
         }),
       );
       expect(unconfiguredRes.status).toBe(503);
+      expect(await unconfiguredRes.json()).toEqual({
+        error: "AI is not available: the workspace database is not configured on this server.",
+      });
 
       process.env["OPENROUTER_API_KEY"] = "test-placeholder-key";
-      const badInputRes = await handleOpenRouterRequest(
+      const stillNoDatabaseRes = await handleOpenRouterRequest(
         new Request("http://localhost:3000/api/openrouter/complete", {
           method: "POST",
           headers: { "X-Requested-With": "UnitOfferStudio" },
           body: JSON.stringify({ task: "invalid_task" }),
         }),
       );
-      expect(badInputRes.status).toBe(400);
+      expect(stillNoDatabaseRes.status).toBe(503);
     } finally {
       if (prevKey !== undefined) {
         process.env["OPENROUTER_API_KEY"] = prevKey;
