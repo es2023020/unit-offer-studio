@@ -14,6 +14,7 @@ import {
   handleOfferPdf,
   imageFormat,
   imageSize,
+  readCompanyBranding,
   serverImageLoader,
   signAssetPaths,
   toDataUrl,
@@ -244,5 +245,38 @@ describe("asking the server for an offer PDF", () => {
     delete process.env["SUPABASE_URL"];
     const response = await handleOfferPdf(request({ offerId: "offer-1" }));
     expect(response.status).toBe(503);
+  });
+});
+
+describe("the company's branding on a server-built document", () => {
+  it("reads it from the company's own row, not from the request", async () => {
+    const seen: string[] = [];
+    const branding = await readCompanyBranding(CFG, "c-1", async (input) => {
+      seen.push(String(input));
+      return json([
+        { settings: { branding: { companyName: "Palm Estates", primaryColor: "#112233" } } },
+      ]);
+    });
+    expect(branding).toEqual({ companyName: "Palm Estates", primaryColor: "#112233" });
+    expect(seen[0]).toContain("/rest/v1/companies?id=eq.c-1");
+    expect(seen[0]).toContain("select=settings");
+  });
+
+  it("reads a company that has set no branding as nothing at all", async () => {
+    expect(await readCompanyBranding(CFG, "c-1", async () => json([{ settings: {} }]))).toEqual({});
+    expect(await readCompanyBranding(CFG, "c-1", async () => json([]))).toEqual({});
+  });
+
+  it("refuses to build rather than print a document without the company's mark", async () => {
+    // A failed read must not fall through to an unbranded PDF: the sender would not
+    // notice, and the client would get a document that is not the company's.
+    await expect(
+      readCompanyBranding(CFG, "c-1", async () => json({ message: "boom" }, 500)),
+    ).rejects.toThrow();
+    await expect(
+      readCompanyBranding(CFG, "c-1", async () => {
+        throw new Error("offline");
+      }),
+    ).rejects.toThrow();
   });
 });

@@ -18,6 +18,7 @@
 import sharp from "sharp";
 
 import { collectSnapshotAssetPaths } from "@/lib/asset-paths";
+import { brandingFromSettings, type CompanyBranding } from "@/lib/company-branding";
 import { recalculateSnapshot } from "@/lib/offer-engine";
 import { buildOfferPdfDocument, type OfferPdfOptions } from "@/lib/offer-pdf";
 import { SUPABASE_ASSET_BUCKET, SUPABASE_PATH_PREFIX } from "@/lib/supabase";
@@ -196,6 +197,32 @@ export async function signAssetPaths(
   return Object.fromEntries(entries.filter((entry): entry is readonly [string, string] => !!entry));
 }
 
+/**
+ * The company's branding, read from the company's own row.
+ *
+ * The browser does not get to say what a company's documents look like: everyone in
+ * the company has to print the same mark, so the server reads the row itself. A read
+ * that fails throws rather than returning nothing, because a document that silently
+ * drops the company's logo and colours is worse than a document that was not built.
+ */
+export async function readCompanyBranding(
+  cfg: SupabaseConfig,
+  companyId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<CompanyBranding> {
+  const key = cfg.serviceKey || cfg.anonKey;
+  const res = await fetchImpl(
+    `${cfg.url}/rest/v1/companies?id=eq.${encodeURIComponent(companyId)}&select=settings&limit=1`,
+    {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(8_000),
+    },
+  ).catch(() => null);
+  if (!res || !res.ok) throw new Error("branding_unreadable");
+  const rows = (await res.json().catch(() => [])) as Array<{ settings?: unknown }>;
+  return brandingFromSettings(rows[0]?.settings);
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -269,6 +296,19 @@ export async function handleOfferPdf(request: Request): Promise<Response> {
     collectSnapshotAssetPaths(snapshot as never),
   );
 
+  let branding: CompanyBranding;
+  try {
+    branding = await readCompanyBranding(cfg, company.companyId);
+  } catch {
+    return json(
+      {
+        error: "read_failed",
+        message: "The company's branding could not be read, so the document was not built.",
+      },
+      502,
+    );
+  }
+
   let buffer: ArrayBuffer;
   try {
     const doc = await buildOfferPdfDocument(
@@ -277,6 +317,7 @@ export async function handleOfferPdf(request: Request): Promise<Response> {
       assetUrls,
       {
         preparedBy: typeof body?.preparedBy === "string" ? body.preparedBy : undefined,
+        branding,
         imageLoader: (src, opts) => serverImageLoader(src, opts as ServerImageOptions),
       } as OfferPdfOptions,
     );
