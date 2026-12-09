@@ -67,6 +67,31 @@ describe("reading branding off the settings row", () => {
     expect(brandingFromSettings({ branding: "Palm" })).toEqual({});
     expect(brandingFromSettings({ branding: [] })).toEqual({});
   });
+
+  it("prints the company's display name once the company has set anything else", () => {
+    // One name, not two: the settings already carry the company's display name, so a
+    // company that sets a colour gets its name printed without typing it twice.
+    expect(brandingFromSettings({ companyName: "Badya Homes", branding: { primaryColor: "#112233" } })).toEqual({
+      companyName: "Badya Homes",
+      primaryColor: "#112233",
+    });
+  });
+
+  it("keeps the display name off the document when nothing else is set", () => {
+    // The settings row has carried a company name since the app began. Reading it as
+    // branding would put a company line on every existing document.
+    expect(brandingFromSettings({ companyName: "Badya Homes" })).toEqual({});
+    expect(brandingFromSettings({ companyName: "Badya Homes", branding: {} })).toEqual({});
+  });
+
+  it("prefers a name the branding sets itself", () => {
+    expect(
+      brandingFromSettings({
+        companyName: "Badya Homes",
+        branding: { companyName: "Palm Estates", contactLine: "+20 100" },
+      }),
+    ).toEqual({ companyName: "Palm Estates", contactLine: "+20 100" });
+  });
 });
 
 describe("brand colours", () => {

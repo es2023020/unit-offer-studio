@@ -74,8 +74,6 @@ export function brandingFromSettings(settings: unknown): CompanyBranding {
       ? (root["branding"] as Record<string, unknown>)
       : {};
   const branding: CompanyBranding = {};
-  const name = cleanText(raw["companyName"]);
-  if (name) branding.companyName = name;
   const logo = cleanText(raw["logoPath"]);
   if (logo) branding.logoPath = logo;
   const primary = normalizeBrandColor(raw["primaryColor"]);
@@ -86,6 +84,14 @@ export function brandingFromSettings(settings: unknown): CompanyBranding {
   if (address) branding.footerAddress = address;
   const contact = cleanText(raw["contactLine"]);
   if (contact) branding.contactLine = contact;
+  // The name printed on the document is the company's own display name unless the
+  // branding names itself. It is read only once the company has set something else:
+  // a company that has never touched branding still prints nothing at all, even
+  // though its settings row has carried a display name since the app began.
+  const explicitName = cleanText(raw["companyName"]);
+  const hasOtherValues = Boolean(logo || primary || secondary || address || contact);
+  const name = explicitName ?? (hasOtherValues ? cleanText(root["companyName"]) : undefined);
+  if (name) branding.companyName = name;
   return branding;
 }
 

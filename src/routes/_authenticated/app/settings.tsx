@@ -49,6 +49,8 @@ import {
   listTeamMembers,
   removeMember,
   resetWorkspaceDemo,
+  resolveAssetUrlAsync,
+  storeProjectAsset,
   updateMemberRole,
   updateWorkspaceSettings,
   type AppRole,
@@ -93,6 +95,14 @@ function SettingsPage() {
 
   const [companyName, setCompanyName] = useState(settings.companyName);
   const [validityDays, setValidityDays] = useState(String(settings.defaultOfferValidityDays));
+  const savedBranding = settings.branding ?? {};
+  const [logoPath, setLogoPath] = useState(savedBranding.logoPath ?? "");
+  const [logoPreview, setLogoPreview] = useState("");
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [primaryColor, setPrimaryColor] = useState(savedBranding.primaryColor ?? "");
+  const [secondaryColor, setSecondaryColor] = useState(savedBranding.secondaryColor ?? "");
+  const [footerAddress, setFooterAddress] = useState(savedBranding.footerAddress ?? "");
+  const [contactLine, setContactLine] = useState(savedBranding.contactLine ?? "");
   const [aiModel, setAiModel] = useState(settings.aiModel || OPENROUTER_MODELS[0]!.id);
   const [aiLanguage, setAiLanguage] = useState(settings.aiLanguage || "English");
   const [openRouterStatus, setOpenRouterStatus] = useState<OpenRouterStatusResponse | null>(null);
@@ -125,6 +135,16 @@ function SettingsPage() {
     updateWorkspaceSettings({
       companyName: companyName.trim() || "Unit Offer Studio",
       defaultOfferValidityDays: parsedDays,
+      // The company's own mark, colours and footer line. Empty fields are left out
+      // rather than stored as blanks, so a company that clears its branding is back
+      // to the documents it had before.
+      branding: {
+        ...(logoPath ? { logoPath } : {}),
+        ...(primaryColor ? { primaryColor } : {}),
+        ...(secondaryColor ? { secondaryColor } : {}),
+        ...(footerAddress.trim() ? { footerAddress: footerAddress.trim() } : {}),
+        ...(contactLine.trim() ? { contactLine: contactLine.trim() } : {}),
+      },
     });
     setValidityDays(String(parsedDays));
     try {
@@ -157,8 +177,43 @@ function SettingsPage() {
     await router.invalidate();
   }
 
-  async function setTheme(nextTheme: "light" | "dark") {
-    updateWorkspaceSettings({ theme: nextTheme });
+  async function uploadBrandLogo(file: File | undefined) {
+    if (!file) return;
+    setError("");
+    setNotice("");
+    setLogoBusy(true);
+    try {
+      // Same upload path as every other asset: the bucket when the server is
+      // configured, the browser copy when it is not, so a local workspace still works.
+      const path = await storeProjectAsset("company", "branding", file);
+      setLogoPath(path);
+      setNotice("Logo uploaded. Save the branding to keep it.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The logo could not be uploaded.");
+    } finally {
+      setLogoBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    if (!logoPath) {
+      setLogoPreview("");
+      return;
+    }
+    void resolveAssetUrlAsync(logoPath)
+      .then((url) => {
+        if (active) setLogoPreview(url ?? "");
+      })
+      .catch(() => {
+        if (active) setLogoPreview("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [logoPath]);
+
+  async function setTheme(nextTheme: "light" | "dark") {    updateWorkspaceSettings({ theme: nextTheme });
     await router.invalidate();
   }
 
@@ -308,6 +363,85 @@ function SettingsPage() {
                 type="number"
                 value={validityDays}
               />
+            </div>
+            <div className="space-y-3 rounded-lg border border-border/70 p-3">
+              <div>
+                <Label>Company branding</Label>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Printed on every offer this company sends. Left empty, the documents keep the look they
+                  have today.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="settings-logo">Logo</Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={!isAdmin || logoBusy}
+                    id="settings-logo"
+                    onChange={(event) => void uploadBrandLogo(event.target.files?.[0])}
+                    type="file"
+                  />
+                  {logoPath ? (
+                    <Button
+                      onClick={() => setLogoPath("")}
+                      type="button"
+                      variant="outline"
+                    >
+                      Remove logo
+                    </Button>
+                  ) : null}
+                </div>
+                {logoPreview ? (
+                  <img alt="Company logo" className="h-10 w-auto" src={logoPreview} />
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {logoPath ? "The logo is stored and will print on the cover." : "No logo set."}
+                  </p>
+                )}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="settings-primary">Primary colour</Label>
+                  <Input
+                    disabled={!isAdmin}
+                    id="settings-primary"
+                    onChange={(event) => setPrimaryColor(event.target.value)}
+                    placeholder="e.g. #112233"
+                    value={primaryColor}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="settings-secondary">Secondary colour</Label>
+                  <Input
+                    disabled={!isAdmin}
+                    id="settings-secondary"
+                    onChange={(event) => setSecondaryColor(event.target.value)}
+                    placeholder="e.g. #445566"
+                    value={secondaryColor}
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="settings-address">Footer address</Label>
+                <Input
+                  disabled={!isAdmin}
+                  id="settings-address"
+                  onChange={(event) => setFooterAddress(event.target.value)}
+                  placeholder="e.g. 12 Nile Street, Cairo"
+                  value={footerAddress}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="settings-contact">Contact line</Label>
+                <Input
+                  disabled={!isAdmin}
+                  id="settings-contact"
+                  onChange={(event) => setContactLine(event.target.value)}
+                  placeholder="e.g. +20 100 000 0000"
+                  value={contactLine}
+                />
+              </div>
             </div>
             <div className="space-y-2">
               <Label>Interface appearance</Label>
