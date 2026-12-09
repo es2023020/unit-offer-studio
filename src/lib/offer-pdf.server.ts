@@ -18,6 +18,7 @@
 import sharp from "sharp";
 
 import { collectSnapshotAssetPaths } from "@/lib/asset-paths";
+import { withBrochureFill, type BrochurePageForFill } from "@/lib/brochure-slot-copy";
 import { brandingFromSettings, type CompanyBranding } from "@/lib/company-branding";
 import { recalculateSnapshot } from "@/lib/offer-engine";
 import { buildOfferPdfDocument, type OfferPdfOptions } from "@/lib/offer-pdf";
@@ -256,6 +257,35 @@ function safeSlug(value: string, fallback: string): string {
 }
 
 /**
+ * The project's brochure pages, with their own text.
+ *
+ * Read here rather than trusted from the posted snapshot: the snapshot carries the pages
+ * that print, and the pages that print are exactly the ones whose words are already on the
+ * page. The spreads that need filling are the ones whose pages matched no spread, and those
+ * are not in the snapshot at all.
+ *
+ * A failed read, or a database where the text column has not been added yet, returns an
+ * empty list: the offer is still built, exactly as it is today.
+ */
+async function readBrochurePages(
+  cfg: SupabaseConfig,
+  key: string,
+  projectId: string,
+): Promise<BrochurePageForFill[]> {
+  if (!projectId) return [];
+  const res = await fetch(
+    `${cfg.url}/rest/v1/brochure_pages?project_id=eq.${encodeURIComponent(projectId)}&select=page_number,text,slot_key,image_path&order=page_number`,
+    {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(10_000),
+    },
+  ).catch(() => null);
+  if (!res || !res.ok) return [];
+  const rows = (await res.json().catch(() => [])) as BrochurePageForFill[];
+  return Array.isArray(rows) ? rows : [];
+}
+
+/**
  * POST /api/offers/pdf  { offerId, preparedBy? }
  *
  * The offer is read from the caller's own company, so an id from somewhere else
@@ -307,7 +337,15 @@ export async function handleOfferPdf(request: Request): Promise<Response> {
 
   const posted = body?.snapshot && typeof body.snapshot === "object" ? body.snapshot : null;
   const stored = (posted ?? row["snapshot"] ?? {}) as Record<string, unknown>;
-  const snapshot = recalculateSnapshot(stored as never) as unknown as {
+  const recalculated = recalculateSnapshot(stored as never);
+  // What the brochure says about the spreads it does not print. Read before the asset paths
+  // are collected, because the fill can add the page image a spread was missing.
+  const brochurePages = await readBrochurePages(
+    cfg,
+    key,
+    String(row["project_id"] ?? (recalculated as unknown as { project?: { id?: string } }).project?.id ?? ""),
+  );
+  const snapshot = withBrochureFill(recalculated, brochurePages) as unknown as {
     project?: unknown;
     unit?: { code?: string };
     includedBrochurePages?: unknown;
