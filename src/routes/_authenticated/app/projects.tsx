@@ -809,6 +809,88 @@ function ProjectsPage() {
   }
 
   /**
+   * Read the stored brochure again, for the text its import threw away.
+   *
+   * A project imported before the page text was kept has its page images and its PDF and
+   * no words, so the spreads that need filling have nothing to be filled from. Importing
+   * the brochure a second time would replace pages, images and copy already checked, so
+   * the file the project already holds is read instead: each page row takes its own words,
+   * the empty spreads take the sentences about them, and nothing else is written.
+   */
+  async function rereadBrochureText() {
+    if (!activeProject) return;
+    const projectId = activeProject.id;
+    const storedPath = String(
+      (activeProject as unknown as { brochure_pdf_path?: string }).brochure_pdf_path ?? "",
+    );
+    setError("");
+    setNotice("");
+    if (!storedPath) {
+      setError(
+        "This project has no stored brochure file, so there is nothing to read again. Upload the brochure once and its text is kept from then on.",
+      );
+      return;
+    }
+    if (!projectPages.length) {
+      setError("This project has no brochure pages to read.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const [{ extractPdfPageTexts }, { planPageTexts, planRereadFill }, { downloadSupabaseStorageAsset }] =
+        await Promise.all([
+          import("@/lib/pdf-pages"),
+          import("@/lib/brochure-text-reread"),
+          import("@/lib/supabase"),
+        ]);
+      const file = await downloadSupabaseStorageAsset(storedPath);
+      const texts = await extractPdfPageTexts(file);
+      const updates = new Map(planPageTexts(projectPages, texts).map((row) => [row.id, row.text]));
+      const rows = projectPages.map((page) => ({
+        ...page,
+        text: updates.has(page.id) ? updates.get(page.id)! : (page.text ?? null),
+      }));
+      const assigned = projectPages
+        .filter((page) => page.include_in_offer && page.slot_key)
+        .map((page) => page.slot_key as StaticSlotKey);
+      const dossier = (activeProject.proposal_dossier ?? {}) as Record<string, unknown>;
+      const { dossierPatch, fieldSources, filled } = planRereadFill(
+        projectPages,
+        texts,
+        dossier,
+        assigned,
+      );
+      const projectFields = Object.keys(dossierPatch).length
+        ? {
+            proposal_dossier: { ...dossier, ...dossierPatch },
+            field_sources: {
+              ...((activeProject as unknown as { field_sources?: Record<string, unknown> })
+                .field_sources ?? {}),
+              ...fieldSources,
+            },
+          }
+        : undefined;
+      const persisted = await persistBrochurePages(projectId, rows as BrochurePage[], projectFields);
+      if (projectFields) updateProject(projectId, projectFields as never);
+      const read = updates.size;
+      setNotice(
+        `Read ${read} page${read === 1 ? "" : "s"} of the stored brochure. ${
+          filled.length
+            ? `Filled ${filled.length} spread${filled.length === 1 ? "" : "s"} from it.`
+            : "No spread was empty of copy the brochure could fill."
+        }${persisted ? "" : " Saved in this browser only, not in the database."}`,
+      );
+      await router.invalidate();
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "The stored brochure could not be read again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
    * Import a brochure and report what actually happened.
    *
    * The failures below are shown as a banner and do not throw, so a caller that
@@ -2722,6 +2804,22 @@ function ProjectsPage() {
                 above, or customize the built-in 23-page Studio Dossier below.
               </p>
             )}
+            <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border/70 pt-4">
+              <Button
+                disabled={busy || !projectPages.length}
+                onClick={() => void rereadBrochureText()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Read the brochure&apos;s text again
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Reads the brochure this project already stores and fills the spreads that have no
+                copy of their own from it. It writes no page, no image and no field you have
+                filled.
+              </p>
+            </div>
           </section>
 
           {dossierDraft ? (

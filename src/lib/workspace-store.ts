@@ -2386,7 +2386,7 @@ export function updateBrochurePage(
   patch: Partial<
     Pick<
       BrochurePage,
-      "page_type" | "slot_key" | "include_in_offer" | "page_number" | "use_studio_layout"
+      "page_type" | "slot_key" | "include_in_offer" | "page_number" | "use_studio_layout" | "text"
     >
   >,
 ): void {

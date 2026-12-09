@@ -354,3 +354,25 @@ export function runSupabaseSync(task: (client: SupabaseClient) => PromiseLike<un
     console.warn("[supabase-sync]", err instanceof Error ? err.message : err);
   });
 }
+
+/**
+ * A stored file, back in the browser.
+ *
+ * The brochure PDF is kept in storage, and the one thing that needs it again is reading a
+ * brochure that was imported before its text was kept: the page images are already stored,
+ * the words were never written down. Reading the file the project already holds is the
+ * only way to get them without asking anyone to import it a second time.
+ */
+export async function downloadSupabaseStorageAsset(path: string): Promise<File> {
+  const client = getSupabaseClient();
+  if (!client) throw new Error("Supabase is not configured.");
+  const objectPath = path.startsWith(SUPABASE_PATH_PREFIX)
+    ? path.slice(SUPABASE_PATH_PREFIX.length)
+    : path;
+  const { data, error } = await client.storage.from(SUPABASE_ASSET_BUCKET).download(objectPath);
+  if (error || !data) {
+    throw new Error(`The stored file could not be read: ${error?.message ?? "not found"}`);
+  }
+  const name = objectPath.split("/").pop() ?? "brochure.pdf";
+  return new File([data], name, { type: data.type || "application/pdf" });
+}
